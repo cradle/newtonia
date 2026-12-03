@@ -9,6 +9,8 @@ import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.net.wifi.WifiManager;
@@ -97,6 +99,114 @@ public class NewtoniaActivity extends SDLActivity {
         } catch (Exception e) {
             Log.w("Newtonia", "vibrate failed: " + e);
         }
+    }
+
+    // Audio focus. SDL plays through its own output stream and never asks
+    // the system for focus, so the game sounded OVER whatever was playing
+    // before it: a car's media source kept going under Newtonia (Visteon
+    // review ALLGO31084-20001, 2026-12-03), and a phone's music app did
+    // the same. Now the activity requests focus every time it comes to
+    // the front and gives it back when it leaves (the previous app may
+    // then resume), and tells the native mixer how loud it may be:
+    //   2 full    focus held
+    //   1 ducked  another app speaks over us for a moment (navigation,
+    //             assistant) — only below API 26, where the system leaves
+    //             ducking to the app; from 26 up it ducks us itself
+    //   0 silent  another app took playback (a call, the user starting
+    //             media), or the request was refused or delayed
+    // android_main.cpp applies the level through AudioVolume's focus
+    // scale. After a permanent loss the game stays silent until it is
+    // next brought to the front, as Android's focus guidance asks: the
+    // player chose the other app's audio.
+    static final int FOCUS_SILENT = 0, FOCUS_DUCKED = 1, FOCUS_FULL = 2;
+
+    private static native void nativeAudioFocus(int level);
+
+    private AudioManager mAudioManager;
+    private Object mFocusRequest;  // AudioFocusRequest on API 26+
+    private boolean mFocusRequested;
+
+    private final AudioManager.OnAudioFocusChangeListener mFocusListener =
+        new AudioManager.OnAudioFocusChangeListener() {
+            @Override
+            public void onAudioFocusChange(int change) {
+                switch (change) {
+                case AudioManager.AUDIOFOCUS_GAIN:
+                    reportAudioFocus(FOCUS_FULL);
+                    break;
+                case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK:
+                    reportAudioFocus(Build.VERSION.SDK_INT >= 26
+                                     ? FOCUS_FULL : FOCUS_DUCKED);
+                    break;
+                case AudioManager.AUDIOFOCUS_LOSS:
+                    // Permanent: the system will not hand focus back, so
+                    // drop the request; the next onResume asks again.
+                    abandonAudioFocus();
+                    reportAudioFocus(FOCUS_SILENT);
+                    break;
+                case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT:
+                default:
+                    reportAudioFocus(FOCUS_SILENT);
+                    break;
+                }
+            }
+        };
+
+    private void reportAudioFocus(int level) {
+        Log.i("Newtonia", "audio focus level " + level);
+        if (SDLActivity.mBrokenLibraries) return;
+        try {
+            nativeAudioFocus(level);
+        } catch (UnsatisfiedLinkError ignored) {}
+    }
+
+    @SuppressWarnings("deprecation")
+    private void requestAudioFocus() {
+        try {
+            if (mAudioManager == null)
+                mAudioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (mAudioManager == null) return;
+            int result;
+            if (Build.VERSION.SDK_INT >= 26) {
+                if (mFocusRequest == null) {
+                    AudioAttributes attrs = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_GAME)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build();
+                    mFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                        .setAudioAttributes(attrs)
+                        .setAcceptsDelayedFocusGain(true)
+                        .setOnAudioFocusChangeListener(mFocusListener)
+                        .build();
+                }
+                result = mAudioManager.requestAudioFocus((AudioFocusRequest) mFocusRequest);
+            } else {
+                result = mAudioManager.requestAudioFocus(
+                    mFocusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
+            }
+            mFocusRequested = true;
+            // DELAYED (a call in progress) and FAILED both start silent;
+            // a delayed grant arrives later as AUDIOFOCUS_GAIN.
+            reportAudioFocus(result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+                             ? FOCUS_FULL : FOCUS_SILENT);
+        } catch (Exception e) {
+            // Best-effort: without focus the game still plays, as before.
+            Log.w("Newtonia", "audio focus request failed: " + e);
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void abandonAudioFocus() {
+        if (!mFocusRequested || mAudioManager == null) return;
+        mFocusRequested = false;
+        try {
+            if (Build.VERSION.SDK_INT >= 26) {
+                if (mFocusRequest != null)
+                    mAudioManager.abandonAudioFocusRequest((AudioFocusRequest) mFocusRequest);
+            } else {
+                mAudioManager.abandonAudioFocus(mFocusListener);
+            }
+        } catch (Exception ignored) {}
     }
 
     // Android Auto (parked games, PR #586) runs the activity on the car's
@@ -506,6 +616,8 @@ public class NewtoniaActivity extends SDLActivity {
         // The display may have changed while away (a foldable's other
         // screen, a mode the system switched); ask again.
         requestHighRefreshRate();
+        // Take audio focus back from whatever played while we were away.
+        requestAudioFocus();
         try {
             if (multicastLock == null) {
                 WifiManager wm = (WifiManager)
@@ -524,6 +636,10 @@ public class NewtoniaActivity extends SDLActivity {
 
     @Override
     protected void onPause() {
+        // Hand audio focus back so the app the player switches to (or the
+        // one we interrupted) plays alone; SDL pauses our output anyway.
+        abandonAudioFocus();
+        reportAudioFocus(FOCUS_SILENT);
         try {
             if (multicastLock != null && multicastLock.isHeld())
                 multicastLock.release();
