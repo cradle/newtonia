@@ -110,8 +110,8 @@ public class NewtoniaActivity extends SDLActivity {
     // then resume), and tells the native mixer how loud it may be:
     //   2 full    focus held
     //   1 ducked  another app speaks over us for a moment (navigation,
-    //             assistant) — only below API 26, where the system leaves
-    //             ducking to the app; from 26 up it ducks us itself
+    //             assistant) and the system asked us to duck: from API 26
+    //             it usually ducks us itself without asking
     //   0 silent  another app took playback (a call, the user starting
     //             media), or the request was refused or delayed
     // android_main.cpp applies the level through AudioVolume's focus
@@ -135,8 +135,10 @@ public class NewtoniaActivity extends SDLActivity {
                     reportAudioFocus(FOCUS_FULL);
                     break;
                 case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK:
-                    reportAudioFocus(Build.VERSION.SDK_INT >= 26
-                                     ? FOCUS_FULL : FOCUS_DUCKED);
+                    // On API 26+ the system usually ducks us without
+                    // calling here; when it does call, the policy wants
+                    // the app to duck itself. AUDIOFOCUS_GAIN restores.
+                    reportAudioFocus(FOCUS_DUCKED);
                     break;
                 case AudioManager.AUDIOFOCUS_LOSS:
                     // Permanent: the system will not hand focus back, so
@@ -165,7 +167,10 @@ public class NewtoniaActivity extends SDLActivity {
         try {
             if (mAudioManager == null)
                 mAudioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
-            if (mAudioManager == null) return;
+            if (mAudioManager == null) {
+                reportAudioFocus(FOCUS_FULL);  // no audio service: play as before
+                return;
+            }
             int result;
             if (Build.VERSION.SDK_INT >= 26) {
                 if (mFocusRequest == null) {
@@ -191,7 +196,10 @@ public class NewtoniaActivity extends SDLActivity {
                              ? FOCUS_FULL : FOCUS_SILENT);
         } catch (Exception e) {
             // Best-effort: without focus the game still plays, as before.
+            // The native mixer starts muted until a level arrives, so say
+            // full here rather than leave the game silent.
             Log.w("Newtonia", "audio focus request failed: " + e);
+            reportAudioFocus(FOCUS_FULL);
         }
     }
 
