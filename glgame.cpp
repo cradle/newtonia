@@ -677,7 +677,7 @@ GLGame::~GLGame() {
   // The player accepted it in the platform's UI; this game only held it so
   // nothing pulled them out of play, so whoever comes next offers it.
   if (!invite_code_.empty()) {
-    Invites::note_accepted(invite_code_.c_str());
+    Invites::restore_held(invite_code_);
     SDL_Log("invite: handed on - the game ended before JOIN INVITE");
   }
   // Stop answering distance queries — no-op if a newer game already took
@@ -1541,7 +1541,7 @@ void GLGame::take_accepted_invite(int delta) {
   // Codes arriving now stay pending for it too.
   if (all_players_out() || replay_finished_) {
     if (!invite_code_.empty()) {
-      Invites::note_accepted(invite_code_.c_str());
+      Invites::restore_held(invite_code_);
       invite_code_.clear();
       SDL_Log("invite: play is over - the menu joins it");
     }

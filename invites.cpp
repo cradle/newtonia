@@ -102,6 +102,12 @@ void note_accepted(const char *connect_string) {
   s_focus_request = true;  // raise the window if we're already running
 }
 
+void restore_held(const std::string &code) {
+  if (code.empty()) return;
+  std::lock_guard<std::mutex> lock(s_mutex);
+  if (s_pending.empty()) s_pending = code;  // a newer acceptance wins
+}
+
 bool poll_accepted_invite(std::string &code_out) {
   std::lock_guard<std::mutex> lock(s_mutex);
   if (s_pending.empty()) return false;

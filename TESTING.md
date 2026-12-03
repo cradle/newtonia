@@ -223,6 +223,16 @@ continuations, remaps, and gamepad sampling. Both web JavaScript tests compile
 into a temporary directory when run standalone. In web CI they reuse the
 preceding TypeScript step's output via `NEWTONIA_WEB_JS=web/main.js`.
 
+### Invite seam unit test (no SDL needed)
+
+```sh
+g++ -std=c++11 -Wall -I. test/unit/invites_test.cpp invites.cpp -o /tmp/invites_test && /tmp/invites_test
+```
+
+The pending invite slot (`invites.cpp`): a code a game held and hands back
+with `restore_held` never overwrites a newer acceptance, in either order, and
+raises no window. Runs in `linux.yml`.
+
 ### Room members message unit test (no SDL needed)
 
 ```sh

@@ -2878,7 +2878,6 @@ void NetLobby::tick(int delta) {
     if (!invite_noted_) {
       invite_noted_ = true;
       NET_LOG("[lobby] invite accepted - joins once this room is left\n");
-      set_status("INVITE RECEIVED - LEAVE THIS ROOM TO JOIN IT", 6000);
     }
   }
 
@@ -4231,11 +4230,14 @@ void NetLobby::draw() {
   // everything the transient status could ("RECONNECTING", "ROOM
   // FOUND..."); two WAITING lines just read as clutter. Errors go to
   // LobbyFailed, so nothing informative is lost.
-  // ...except the pending-invite notice, which is news: it says how to
-  // take an invite accepted while waiting to reconnect (BACK TO MENU).
-  bool status_redundant = rejoin_mode_ && screen_ == RoomJoining &&
-                          !(invite_noted_ && Invites::has_pending());
-  if (status_ms_ > 0 && !status_.empty() && !status_redundant) {
+  // A pending invite has its own line instead of a timed status: it
+  // shows for as long as the invite waits, ahead of whatever transient
+  // status (RECONNECTING on a retry frame) would take the spot, and on the
+  // rejoin wait too, where it is news — it says how to take it.
+  bool invite_notice = invite_noted_ && Invites::has_pending();
+  bool status_redundant = rejoin_mode_ && screen_ == RoomJoining;
+  if (invite_notice ||
+      (status_ms_ > 0 && !status_.empty() && !status_redundant)) {
     // Touch code entry: the usual status spot is behind the soft
     // keyboard; tuck it under the hint line instead.
     // CodeEntry hoists the status out of the bottom half on touch (soft
@@ -4258,7 +4260,11 @@ void NetLobby::draw() {
       if (sy > -320) sy = -320;
       if (sy < -360) sy = -360;
     }
-    Typer::draw_centered(0, sy, status_.c_str(), 15);
+    Typer::draw_centered(
+        0, sy,
+        invite_notice ? "INVITE RECEIVED - LEAVE THIS ROOM TO JOIN IT"
+                      : status_.c_str(),
+        15);
   }
 
   // Touch: the bottom strip is a tap zone (see touch_tap). Desktop: on the

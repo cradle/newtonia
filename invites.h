@@ -48,6 +48,12 @@ bool poll_accepted_invite(std::string &code_out);
 // arrived; the menu picks it up once the player leaves.
 bool has_pending();
 
+// Hand back a code taken with poll_accepted_invite and never acted on (a
+// game held it for its pause menu and ended first). Only fills an EMPTY
+// slot, checked under the same lock: an acceptance that arrived since is
+// newer and wins. No focus request — the window is already ours.
+void restore_held(const std::string &code);
+
 // The platform has its own "invite friends" picker for the room currently
 // advertised with set_joinable (a console's shell UI). False on builds
 // without one, and until the platform has the room (advertising can be
