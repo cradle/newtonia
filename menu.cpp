@@ -356,7 +356,9 @@ static int menu_title_y() {
 static int menu_cluster_pad() { return (menu_half_height() - 600) / 12; }
 // Top of the menu-row band: below the title (size 80 descends 160) with
 // deliberate air under it.
-static int menu_rows_top()    { return menu_title_y() - 210; }
+static int menu_rows_top() {
+  return menu_title_y() - (menu_touch_landscape() ? 190 : 210);
+}
 // Bottom of the menu-row band: desktop packs rows above the high-score
 // block; touch spreads them over a taller band (they're finger targets)
 // and the score block moves down to make room.
@@ -364,13 +366,14 @@ static int menu_rows_top()    { return menu_title_y() - 210; }
 // band only the unstretched 600 half-height, and a full menu (CONTINUE
 // through STATS, seven rows) at the portrait row size packed the labels
 // almost edge to edge: an automotive review asked for more spacing on this
-// screen (2026-12-03). There the title rides 40 higher, the band reaches
-// 60 lower (the high-score / copyright cluster follows it down into the
-// empty bottom margin, the copyright a further 40), adding about 70% to
-// the air between them at the same row size. Portrait's stretched band
+// screen (2026-12-03). There the title rides 40 higher with the band's
+// top 20 closer under it, the band reaches 80 lower (the high-score /
+// copyright cluster follows it down into the empty bottom margin, the
+// copyright a little further), doubling the air between the rows at the
+// same row size. Portrait's stretched band
 // already spaces them well and is unchanged.
 static int menu_rows_bottom() {
-  if (menu_touch_landscape()) return -(menu_half_height() - 240);
+  if (menu_touch_landscape()) return -(menu_half_height() - 220);
   return is_touch_mode() ? -(menu_half_height() - 300)
                          : -(menu_half_height() - 320);
 }
@@ -393,7 +396,9 @@ static int menu_high_score_num_y() {
 // touch / 80 desktop reproduce the classic -420); the fixed near-bottom
 // anchor otherwise.
 static int menu_copyright_y(bool has_high_score) {
-  int drop = menu_touch_landscape() ? 40 : 0;  // see menu_rows_bottom
+  // See menu_rows_bottom. Less under the high-score cluster, which the
+  // lower band already pushed down, so its copyright keeps a margin.
+  int drop = !menu_touch_landscape() ? 0 : has_high_score ? 20 : 40;
   if (has_high_score)
     return menu_high_score_num_y() - (is_touch_mode() ? 50 : 80) -
            menu_cluster_pad() - drop;
