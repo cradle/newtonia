@@ -1652,12 +1652,17 @@ bool GLGame::touch_help_offer() const {
 // slot (landscape: its zone tops out at -234, this one bottoms out at
 // -176; portrait: a screen apart), and of the one-hand ring's rest
 // (portrait: ring top ~0.65h, this zone ends ~0.60h).
+//
+// 2026-12-03 (automotive review): the touch pause text grew — "Paused" 32,
+// the subtitle 14 with its descent at -48 (Overlay::paused) — and this
+// label grew to 20 with a wider gap under the subtitle, 60 units: the
+// zone is [-192, -64] in landscape, still clear of MANAGE PLAYERS' -234.
 TapBand GLGame::controls_band() const {
-  const int size = 16;
+  const int size = 20;
   float stretch = Typer::scaled_window_height / Typer::original_window_height;
   if (stretch < 1.0f) stretch = 1.0f;  // landscape: exactly the tuned units
-  float gap = 44.0f * stretch, pad = 44.0f * stretch;
-  return TapBand(0.5f, -56.0f - gap, size, pad);
+  float gap = 60.0f * stretch, pad = 44.0f * stretch;
+  return TapBand(0.5f, -48.0f - gap, size, pad);
 }
 
 void GLGame::touch_help_open(bool resume_on_close) {

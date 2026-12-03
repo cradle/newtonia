@@ -706,13 +706,18 @@ void Overlay::paused(const GLGame *glgame) {
     mesh.draw();
   }
 
-  Typer::draw_centered(0, 30, "Paused", 25);
   if(is_touch_mode()) {
     // Touch has no cursor on any screen: the pause button resumes and the
-    // EXIT TO MENU band below leaves.
-    Typer::draw_centered(0, -40, "press play to resume", 10);
+    // EXIT TO MENU band below leaves. Larger and more spread out than the
+    // desktop title (an automotive review asked for a more readable pause
+    // screen, 2026-12-03): the title rides above the camera-pinned ship
+    // (glyphs 80..16) and the subtitle below it (-20..-48), the descent
+    // GLGame::controls_band hangs the CONTROLS band from.
+    Typer::draw_centered(0, 80, "Paused", 32);
+    Typer::draw_centered(0, -20, "press play to resume", 14);
     return;
   }
+  Typer::draw_centered(0, 30, "Paused", 25);
   // Selectable rows carrying the shared menu cursor, sized so the stack
   // (size 13 rows at -42 and -80) bottoms out around -106, clear of the
   // disconnect card's row at y=-130. The two no longer show at once —
