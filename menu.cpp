@@ -351,7 +351,19 @@ static int menu_rows_top()    { return menu_title_y() - 210; }
 // Bottom of the menu-row band: desktop packs rows above the high-score
 // block; touch spreads them over a taller band (they're finger targets)
 // and the score block moves down to make room.
+// Landscape touch (a tablet or a car display held sideways) gives the row
+// band only the unstretched 600 half-height, and a full menu (CONTINUE
+// through STATS, seven rows) at the portrait row size packed the labels
+// almost edge to edge: an automotive review asked for more spacing on this
+// screen (2026-12-03). There the band reaches 40 lower (the high-score /
+// copyright cluster follows it down into the empty bottom margin) and the
+// rows draw at the desktop size, which roughly doubles the air between
+// them. Portrait's stretched band already spaces them well and is unchanged.
+static bool menu_touch_landscape() {
+  return is_touch_mode() && Typer::scaled_window_height <= 620.0f;
+}
 static int menu_rows_bottom() {
+  if (menu_touch_landscape()) return -(menu_half_height() - 260);
   return is_touch_mode() ? -(menu_half_height() - 300)
                          : -(menu_half_height() - 320);
 }
@@ -1956,7 +1968,9 @@ bool Menu::show_options_row() const {
   return true;  // always available (was beta-gated)
 }
 
-int Menu::menu_row_size() { return is_touch_mode() ? 26 : 22; }
+int Menu::menu_row_size() {
+  return (is_touch_mode() && !menu_touch_landscape()) ? 26 : 22;
+}
 
 // Touch draws bigger glyphs and no selection cursor; menu_row_at() mirrors
 // this exact geometry so taps land on what is drawn.

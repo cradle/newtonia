@@ -495,6 +495,38 @@ void Overlay::net_overlays(const GLGame *glgame) {
   }
 }
 
+// The touch pause screen: the game is paused under the "Paused" title with
+// its CONTROLS and EXIT TO MENU bands — not a finished game (the GAME OVER
+// card owns that), not a replay (its own chrome), and not under the roster
+// or the touch controls card, which draw their own dim. The OSD answers
+// nothing while paused, yet its joystick ring and action circles were
+// drawn across the pause text (the one-hand ring rests mid-screen, right
+// where the bands hang): an automotive reviewer flagged the screen as hard
+// to read (2026-12-03). So here the frame dims behind the pause text like
+// the desktop pause menu, and the OSD keeps only its play button — the
+// resume control the subtitle names.
+bool Overlay::touch_pause_screen(const GLGame *glgame) {
+  return is_touch_mode() && !glgame->running && !glgame->all_players_out() &&
+         glgame->net_mode_ != GLGame::NetReplay && !glgame->roster_open() &&
+         !glgame->touch_help_active();
+}
+
+// A dim over the current viewport, whatever its ortho (the quad overshoots
+// any extents and the viewport clips it).
+static void dim_viewport(float alpha) {
+  static MeshBuilder mb;
+  static Mesh mesh;
+  const float big = 1.0e6f;
+  mb.clear();
+  mb.begin(GL_TRIANGLES);
+  mb.color(0.0f, 0.0f, 0.0f, alpha);
+  mb.vertex(-big, -big); mb.vertex(big, -big); mb.vertex(big, big);
+  mb.vertex(-big, -big); mb.vertex(big, big); mb.vertex(-big, big);
+  mb.end();
+  mesh.upload(mb, GL_DYNAMIC_DRAW);
+  mesh.draw();
+}
+
 void Overlay::draw(const GLGame *glgame, const GLShip *glship) {
   // Replay playback: keep the run's own HUD (score/lives/weapons/level —
   // part of the story) but drop every overlay that invites input the
@@ -505,6 +537,10 @@ void Overlay::draw(const GLGame *glgame, const GLShip *glship) {
   // OSD circles under its dim collided with the blocks (the score/level
   // strip stays, matching what the desktop roster leaves visible).
   bool roster_up = is_touch_mode() && glgame->roster_open();
+  // First, so the world recedes while the HUD rows and the pause bands
+  // (title_text) stay bright on top of it.
+  bool touch_paused = touch_pause_screen(glgame);
+  if (touch_paused) dim_viewport(0.6f);
   if (!replaying && !roster_up) title_text(glgame, glship);
   level(glgame, glship);
   god_mode(glgame, glship);
@@ -517,7 +553,7 @@ void Overlay::draw(const GLGame *glgame, const GLShip *glship) {
   respawn_timer(glgame, glship);
   spectate(glgame, glship);
   if (!roster_up) net_badges(glgame, glship);
-  if (!replaying && !roster_up) touch_controls(glgame, glship);
+  if (!replaying && !roster_up) touch_controls(glgame, glship, touch_paused);
   if (!replaying && !roster_up) touch_zoom(glgame, glship);
   edge_indicators(glgame, glship);
   // Last on purpose: keymap dims this whole viewport under the card, so
@@ -674,7 +710,7 @@ void Overlay::paused(const GLGame *glgame) {
   if(is_touch_mode()) {
     // Touch has no cursor on any screen: the pause button resumes and the
     // EXIT TO MENU band below leaves.
-    Typer::draw_centered(0, -40, "press play to resume", 8);
+    Typer::draw_centered(0, -40, "press play to resume", 10);
     return;
   }
   // Selectable rows carrying the shared menu cursor, sized so the stack
@@ -1899,7 +1935,8 @@ void Overlay::touch_zoom(const GLGame *glgame, const GLShip *glship) {
   }
 }
 
-void Overlay::touch_controls(const GLGame *glgame, const GLShip *glship) {
+void Overlay::touch_controls(const GLGame *glgame, const GLShip *glship,
+                             bool pause_only) {
   // Touch platforms always; desktop only when the screenshot harness (or
   // the layout test hook) forces touch mode — see touch_osd_enabled().
   if (!touch_osd_enabled()) return;
@@ -1920,127 +1957,129 @@ void Overlay::touch_controls(const GLGame *glgame, const GLShip *glship) {
 
   const TouchControlsState &tc = g_touch_controls;
 
-  // ---- Virtual joystick ----
-  bool anchored = touch_one_handed() && tc.oh_anchor_valid;
-  float jox = ox(anchored ? tc.joy_cx : tc.joy_hint_cx);
-  float joy = oy(anchored ? tc.joy_cy : tc.joy_hint_cy);
-  float jr  = sr(tc.joy_radius);
+  if (!pause_only) {
+    // ---- Virtual joystick ----
+    bool anchored = touch_one_handed() && tc.oh_anchor_valid;
+    float jox = ox(anchored ? tc.joy_cx : tc.joy_hint_cx);
+    float joy = oy(anchored ? tc.joy_cy : tc.joy_hint_cy);
+    float jr  = sr(tc.joy_radius);
 
-  if(tc.joy_active) {
-    float bx = ox(tc.joy_cx);
-    float by = oy(tc.joy_cy);
-    draw_circle(bx, by, jr, 32, false, 0.5f, 0.65f, 1.0f, 0.75f);
-    float nx_off =  tc.joy_nx * jr;
-    float ny_off = -tc.joy_ny * jr;
-    draw_circle(bx + nx_off, by + ny_off, jr * 0.38f, 32, true, 0.7f, 0.85f, 1.0f, 0.90f);
-  } else if (touch_one_handed() && tc.oh_hold_valid) {
-    // One-hand held deflection with no finger down (touch_controls.h):
-    // retain the thrust preview during the lift window; dimmer while
-    // stopped, brighter once a tap resumes it. The resting ring shows that stick — the active nub, at the
-    // remembered deflection, a shade dimmer than under a finger — until
-    // the thumb re-takes it or the controls reset.
-    draw_circle(jox, joy, jr, 32, false, 0.5f, 0.65f, 1.0f, 0.55f);
-    draw_circle(jox + tc.oh_hold_nx * jr, joy - tc.oh_hold_ny * jr,
-                jr * 0.38f, 32, true, 0.7f, 0.85f, 1.0f,
-                tc.oh_hold_engaged ? 0.60f : 0.40f);
-  } else {
-    draw_circle(jox, joy, jr, 32, false, 0.4f, 0.55f, 1.0f, 0.55f);
-    draw_circle(jox, joy, jr * 0.25f, 20, true, 0.4f, 0.55f, 1.0f, 0.40f);
-  }
-
-  // ---- Shoot button ----
-  // One-handed mode draws no shoot circle: the stick is the trigger (tap
-  // = primary, tap-then-hold streams — the gesture layer in
-  // touch_controls.cpp), so a drawn fire button would be a control that
-  // answers no finger. The SECONDARY / BOOST / TELEPORT circles below DO
-  // draw there, on the action arc oh_layout_actions places around
-  // the latest joystick base — same fields, same colours, same glyphs as the
-  // two-hand diamond, so the help card's colour names hold on both.
-  if (!touch_one_handed()) {
-    float bx = ox(tc.shoot_cx);
-    float by = oy(tc.shoot_cy);
-    float br = sr(tc.shoot_radius);
-    float alpha_fill    = tc.shoot_pressed ? 0.55f : 0.25f;
-    float alpha_outline = tc.shoot_pressed ? 0.95f : 0.70f;
-    draw_circle(bx, by, br, 28, true,  1.0f, 0.35f, 0.35f, alpha_fill);
-    draw_circle(bx, by, br, 28, false, 1.0f, 0.35f, 0.35f, alpha_outline);
-    glLineWidth(2.5f);
-    draw_weapon_glyph(tc.primary_kind, bx, by, br * 0.45f, alpha_outline);
-  }
-
-  // ---- Mine button ----
-  // Only while a secondary is equipped (GLGame::tick keeps the flag; the
-  // entry points gate their hit test on the same flag, so the region and
-  // the circle appear and vanish together).
-  if (tc.mine_available) {
-    float bx = ox(tc.mine_cx);
-    float by = oy(tc.mine_cy);
-    float br = sr(tc.mine_radius);
-    bool active = tc.mine_pressed || (touch_one_handed() && tc.shield_engaged);
-    float alpha_fill    = active ? 0.55f : 0.25f;
-    float alpha_outline = active ? 0.95f : 0.70f;
-    draw_circle(bx, by, br, 28, true,  0.35f, 0.6f, 1.0f, alpha_fill);
-    draw_circle(bx, by, br, 28, false, 0.35f, 0.6f, 1.0f, alpha_outline);
-    glLineWidth(2.5f);
-    draw_weapon_glyph(tc.secondary_kind, bx, by, br * 0.45f, alpha_outline);
-  }
-
-  // ---- Teleport button ----
-  // Two portal rings, dimmed and inert during cooldown.
-  {
-    float bx = ox(tc.teleport_cx), by = oy(tc.teleport_cy);
-    float br = sr(tc.teleport_radius);
-    float dim = tc.teleport_ready ? 1.0f : 0.25f;
-    bool pressed = tc.teleport_pressed && tc.teleport_ready;
-    float outline = (pressed ? 0.95f : 0.70f) * dim;
-    draw_circle(bx, by, br, 28, true, 0.75f, 0.4f, 1.0f, (pressed ? 0.55f : 0.25f) * dim);
-    draw_circle(bx, by, br, 28, false, 0.75f, 0.4f, 1.0f, outline);
-    draw_circle(bx - br * 0.22f, by, br * 0.30f, 20, false, 0.75f, 0.4f, 1.0f, outline);
-    draw_circle(bx + br * 0.22f, by, br * 0.30f, 20, false, 0.75f, 0.4f, 1.0f, outline);
-  }
-
-  // ---- Boost button ----
-  // Above and between the shoot/mine pair (the arc's apex in one hand).
-  // Amber; dimmed while Ship's cooldown runs (boost_ready, mirrored by
-  // GLGame::tick). The icon is a double up-chevron — "more speed" in one
-  // glyph.
-  {
-    float bx = ox(tc.boost_cx);
-    float by = oy(tc.boost_cy);
-    float br = sr(tc.boost_radius);
-    float dim = tc.boost_ready ? 1.0f : 0.35f;
-    float alpha_fill    = (tc.boost_pressed ? 0.55f : 0.25f) * dim;
-    float alpha_outline = (tc.boost_pressed ? 0.95f : 0.70f) * dim;
-    draw_circle(bx, by, br, 28, true,  1.0f, 0.75f, 0.3f, alpha_fill);
-    draw_circle(bx, by, br, 28, false, 1.0f, 0.75f, 0.3f, alpha_outline);
-
-    static MeshBuilder mb;
-    static Mesh mesh_icon;
-    mb.clear();
-    mb.begin(GL_TRIANGLES);
-    mb.color(1.0f, 0.75f, 0.3f, alpha_outline);
-    // Two stacked chevrons pointing up, each a thin bent band of two quads.
-    float w2 = br * 0.42f, hh = br * 0.26f, th = br * 0.14f;
-    for (int c = 0; c < 2; c++) {
-      // Base offset chosen so the two-chevron ink block (spanning cy0-hh of
-      // the lower chevron to cy0+th of the upper, 0.82*br tall) is centred
-      // on the circle.
-      float cy0 = by - br * 0.15f + c * br * 0.42f;
-      // left stroke
-      mb.vertex(bx - w2, cy0 - hh);      mb.vertex(bx, cy0);
-      mb.vertex(bx - w2, cy0 - hh + th);
-      mb.vertex(bx - w2, cy0 - hh + th); mb.vertex(bx, cy0);
-      mb.vertex(bx, cy0 + th);
-      // right stroke
-      mb.vertex(bx + w2, cy0 - hh);      mb.vertex(bx, cy0);
-      mb.vertex(bx + w2, cy0 - hh + th);
-      mb.vertex(bx + w2, cy0 - hh + th); mb.vertex(bx, cy0);
-      mb.vertex(bx, cy0 + th);
+    if(tc.joy_active) {
+      float bx = ox(tc.joy_cx);
+      float by = oy(tc.joy_cy);
+      draw_circle(bx, by, jr, 32, false, 0.5f, 0.65f, 1.0f, 0.75f);
+      float nx_off =  tc.joy_nx * jr;
+      float ny_off = -tc.joy_ny * jr;
+      draw_circle(bx + nx_off, by + ny_off, jr * 0.38f, 32, true, 0.7f, 0.85f, 1.0f, 0.90f);
+    } else if (touch_one_handed() && tc.oh_hold_valid) {
+      // One-hand held deflection with no finger down (touch_controls.h):
+      // retain the thrust preview during the lift window; dimmer while
+      // stopped, brighter once a tap resumes it. The resting ring shows that stick — the active nub, at the
+      // remembered deflection, a shade dimmer than under a finger — until
+      // the thumb re-takes it or the controls reset.
+      draw_circle(jox, joy, jr, 32, false, 0.5f, 0.65f, 1.0f, 0.55f);
+      draw_circle(jox + tc.oh_hold_nx * jr, joy - tc.oh_hold_ny * jr,
+                  jr * 0.38f, 32, true, 0.7f, 0.85f, 1.0f,
+                  tc.oh_hold_engaged ? 0.60f : 0.40f);
+    } else {
+      draw_circle(jox, joy, jr, 32, false, 0.4f, 0.55f, 1.0f, 0.55f);
+      draw_circle(jox, joy, jr * 0.25f, 20, true, 0.4f, 0.55f, 1.0f, 0.40f);
     }
-    mb.end();
-    mesh_icon.upload(mb, GL_DYNAMIC_DRAW);
-    mesh_icon.draw();
-  }
+
+    // ---- Shoot button ----
+    // One-handed mode draws no shoot circle: the stick is the trigger (tap
+    // = primary, tap-then-hold streams — the gesture layer in
+    // touch_controls.cpp), so a drawn fire button would be a control that
+    // answers no finger. The SECONDARY / BOOST / TELEPORT circles below DO
+    // draw there, on the action arc oh_layout_actions places around
+    // the latest joystick base — same fields, same colours, same glyphs as the
+    // two-hand diamond, so the help card's colour names hold on both.
+    if (!touch_one_handed()) {
+      float bx = ox(tc.shoot_cx);
+      float by = oy(tc.shoot_cy);
+      float br = sr(tc.shoot_radius);
+      float alpha_fill    = tc.shoot_pressed ? 0.55f : 0.25f;
+      float alpha_outline = tc.shoot_pressed ? 0.95f : 0.70f;
+      draw_circle(bx, by, br, 28, true,  1.0f, 0.35f, 0.35f, alpha_fill);
+      draw_circle(bx, by, br, 28, false, 1.0f, 0.35f, 0.35f, alpha_outline);
+      glLineWidth(2.5f);
+      draw_weapon_glyph(tc.primary_kind, bx, by, br * 0.45f, alpha_outline);
+    }
+
+    // ---- Mine button ----
+    // Only while a secondary is equipped (GLGame::tick keeps the flag; the
+    // entry points gate their hit test on the same flag, so the region and
+    // the circle appear and vanish together).
+    if (tc.mine_available) {
+      float bx = ox(tc.mine_cx);
+      float by = oy(tc.mine_cy);
+      float br = sr(tc.mine_radius);
+      bool active = tc.mine_pressed || (touch_one_handed() && tc.shield_engaged);
+      float alpha_fill    = active ? 0.55f : 0.25f;
+      float alpha_outline = active ? 0.95f : 0.70f;
+      draw_circle(bx, by, br, 28, true,  0.35f, 0.6f, 1.0f, alpha_fill);
+      draw_circle(bx, by, br, 28, false, 0.35f, 0.6f, 1.0f, alpha_outline);
+      glLineWidth(2.5f);
+      draw_weapon_glyph(tc.secondary_kind, bx, by, br * 0.45f, alpha_outline);
+    }
+
+    // ---- Teleport button ----
+    // Two portal rings, dimmed and inert during cooldown.
+    {
+      float bx = ox(tc.teleport_cx), by = oy(tc.teleport_cy);
+      float br = sr(tc.teleport_radius);
+      float dim = tc.teleport_ready ? 1.0f : 0.25f;
+      bool pressed = tc.teleport_pressed && tc.teleport_ready;
+      float outline = (pressed ? 0.95f : 0.70f) * dim;
+      draw_circle(bx, by, br, 28, true, 0.75f, 0.4f, 1.0f, (pressed ? 0.55f : 0.25f) * dim);
+      draw_circle(bx, by, br, 28, false, 0.75f, 0.4f, 1.0f, outline);
+      draw_circle(bx - br * 0.22f, by, br * 0.30f, 20, false, 0.75f, 0.4f, 1.0f, outline);
+      draw_circle(bx + br * 0.22f, by, br * 0.30f, 20, false, 0.75f, 0.4f, 1.0f, outline);
+    }
+
+    // ---- Boost button ----
+    // Above and between the shoot/mine pair (the arc's apex in one hand).
+    // Amber; dimmed while Ship's cooldown runs (boost_ready, mirrored by
+    // GLGame::tick). The icon is a double up-chevron — "more speed" in one
+    // glyph.
+    {
+      float bx = ox(tc.boost_cx);
+      float by = oy(tc.boost_cy);
+      float br = sr(tc.boost_radius);
+      float dim = tc.boost_ready ? 1.0f : 0.35f;
+      float alpha_fill    = (tc.boost_pressed ? 0.55f : 0.25f) * dim;
+      float alpha_outline = (tc.boost_pressed ? 0.95f : 0.70f) * dim;
+      draw_circle(bx, by, br, 28, true,  1.0f, 0.75f, 0.3f, alpha_fill);
+      draw_circle(bx, by, br, 28, false, 1.0f, 0.75f, 0.3f, alpha_outline);
+
+      static MeshBuilder mb;
+      static Mesh mesh_icon;
+      mb.clear();
+      mb.begin(GL_TRIANGLES);
+      mb.color(1.0f, 0.75f, 0.3f, alpha_outline);
+      // Two stacked chevrons pointing up, each a thin bent band of two quads.
+      float w2 = br * 0.42f, hh = br * 0.26f, th = br * 0.14f;
+      for (int c = 0; c < 2; c++) {
+        // Base offset chosen so the two-chevron ink block (spanning cy0-hh of
+        // the lower chevron to cy0+th of the upper, 0.82*br tall) is centred
+        // on the circle.
+        float cy0 = by - br * 0.15f + c * br * 0.42f;
+        // left stroke
+        mb.vertex(bx - w2, cy0 - hh);      mb.vertex(bx, cy0);
+        mb.vertex(bx - w2, cy0 - hh + th);
+        mb.vertex(bx - w2, cy0 - hh + th); mb.vertex(bx, cy0);
+        mb.vertex(bx, cy0 + th);
+        // right stroke
+        mb.vertex(bx + w2, cy0 - hh);      mb.vertex(bx, cy0);
+        mb.vertex(bx + w2, cy0 - hh + th);
+        mb.vertex(bx + w2, cy0 - hh + th); mb.vertex(bx, cy0);
+        mb.vertex(bx, cy0 + th);
+      }
+      mb.end();
+      mesh_icon.upload(mb, GL_DYNAMIC_DRAW);
+      mesh_icon.draw();
+    }
+  }  // !pause_only
 
   // ---- Pause button ----
   {

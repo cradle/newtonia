@@ -55,13 +55,19 @@ public:
   static TapBand touch_help_hand_band();
   // Touch OSD (joystick, fire/mine, pause) — public so the intro screen can
   // draw it too; no-op off Android/iOS. Needs a full-window ortho of
-  // ±window extents to be current.
-  static void touch_controls(const GLGame *glgame, const GLShip *glship);
+  // ±window extents to be current. pause_only draws just the pause/play
+  // button — the touch pause screen, where the stick and the action
+  // circles answer nothing and sat over the pause text.
+  static void touch_controls(const GLGame *glgame, const GLShip *glship,
+                             bool pause_only = false);
   // The in-game touch zoom zones (TouchZone::zoom_*): drawn wherever touch
   // is the input, native OSD and web alike.
   static void touch_zoom(const GLGame *glgame, const GLShip *glship);
 
 private:
+  // The touch pause screen is up (overlay.cpp): dims the frame and strips
+  // the OSD down to its play button.
+  static bool touch_pause_screen(const GLGame *glgame);
   static void score(const GLGame *glgame, const GLShip *glship);
   static void level_cleared(const GLGame *glgame, const GLShip *glship);
   static void lives(const GLGame *glgame, const GLShip *glship);
