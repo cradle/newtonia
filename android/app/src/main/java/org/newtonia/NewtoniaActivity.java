@@ -168,7 +168,9 @@ public class NewtoniaActivity extends SDLActivity {
             if (mAudioManager == null)
                 mAudioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
             if (mAudioManager == null) {
-                reportAudioFocus(FOCUS_FULL);  // no audio service: play as before
+                // No audio service, no focus: stay muted like a refused
+                // request. The next onResume asks again.
+                reportAudioFocus(FOCUS_SILENT);
                 return;
             }
             int result;
@@ -195,11 +197,11 @@ public class NewtoniaActivity extends SDLActivity {
             reportAudioFocus(result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
                              ? FOCUS_FULL : FOCUS_SILENT);
         } catch (Exception e) {
-            // Best-effort: without focus the game still plays, as before.
-            // The native mixer starts muted until a level arrives, so say
-            // full here rather than leave the game silent.
+            // Treated like AUDIOFOCUS_REQUEST_FAILED: another app may still
+            // own focus, so playing over it is the bug this fixes. Stay
+            // muted; the next onResume asks again.
             Log.w("Newtonia", "audio focus request failed: " + e);
-            reportAudioFocus(FOCUS_FULL);
+            reportAudioFocus(FOCUS_SILENT);
         }
     }
 
