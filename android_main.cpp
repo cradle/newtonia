@@ -19,6 +19,7 @@
 #include "touch_controls.h"
 #include "typer.h"
 #include "asteroid.h"
+#include "audio_volume.h"
 #include "preferences.h"
 #include "invites.h"
 #include "world_sound.h"
@@ -398,6 +399,39 @@ float android_keyboard_cover_fraction() {
     return s_keyboard_fraction.load(std::memory_order_relaxed);
 }
 
+// Audio focus (NewtoniaActivity.requestAudioFocus): the activity requests
+// focus while it is in front and reports the system's answer as a
+// level — 2 full, 1 ducked (the system asked us to duck for another
+// app's prompt), 0 silent (another app owns playback, the request was
+// refused or delayed, or we are not in front). Without it the game
+// played over the user's music: a car's media source kept playing under
+// Newtonia (Visteon review ALLGO31084-20001, 2026-12-03). Written on the
+// Android UI thread, applied on the game thread by apply_audio_focus() —
+// hence the atomic. Starts SILENT: the mixer stays muted until the
+// activity reports a grant, so the title music can't start over a call
+// or the current media source on a cold launch (applied once before the
+// StateManager — whose Menu starts the music — and polled every loop).
+static std::atomic<int> s_audio_focus_level(0);
+static int s_audio_focus_applied = -1;
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_newtonia_NewtoniaActivity_nativeAudioFocus(JNIEnv *, jclass, jint level) {
+    s_audio_focus_level.store((int)level, std::memory_order_relaxed);
+}
+
+// Duck level: the ~-14 dB Android itself ducks to on API 26+.
+static const float AUDIO_FOCUS_DUCK_SCALE = 0.2f;
+
+static void apply_audio_focus() {
+    int level = s_audio_focus_level.load(std::memory_order_relaxed);
+    if (level == s_audio_focus_applied) return;
+    s_audio_focus_applied = level;
+    AudioVolume::set_focus_scale(level >= 2 ? 1.0f
+                                 : level == 1 ? AUDIO_FOCUS_DUCK_SCALE : 0.0f);
+    AudioVolume::apply();
+    SDL_Log("audio focus: %s", level >= 2 ? "gained" : level == 1 ? "ducked" : "lost");
+}
+
 static void finger_up(SDL_FingerID id, float x, float y) {
     // Forward tap position on finger-up so menu selections fire on release, not press
     s_game->touch_tap(x, y);
@@ -748,6 +782,10 @@ extern "C" int SDL_main(int argc, char *argv[]) {
     // exist. The first copy arrives asynchronously and merges in poll().
     CloudSync::init();
 
+    // Mixer level for the current focus grant, before Menu starts the
+    // title music (see s_audio_focus_level).
+    apply_audio_focus();
+
     // Create the game state machine
     s_game = new StateManager();
     s_game->resize(s_w, s_h);
@@ -760,6 +798,7 @@ extern "C" int SDL_main(int argc, char *argv[]) {
     Uint32 last_tick = SDL_GetTicks();
 
     while (s_running) {
+        apply_audio_focus();
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             switch (e.type) {

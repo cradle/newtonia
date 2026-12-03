@@ -29,7 +29,17 @@
 // measured on 2.8, and the field symptom was stored settings that
 // showed in the menu but never sounded on launch), and from the AUDIO
 // rows as they change so the menu music answers the adjustment audibly.
+//
+// One more factor rides under both: the platform's AUDIO FOCUS scale
+// (set_focus_scale). On Android the activity requests focus while it is
+// in front and reports what the system grants (android_main.cpp polls
+// it): 1 with focus, a duck level while another app speaks over us, 0
+// while another app owns playback — so the game never sounds over the
+// user's music or a car's media source. Every other platform leaves it
+// at 1.
 namespace AudioVolume {
   void apply();
   float music_scale();
+  // 0..1, multiplied into every level apply() sets. Call apply() after.
+  void set_focus_scale(float scale);
 }

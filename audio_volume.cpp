@@ -16,12 +16,20 @@ namespace AudioVolume {
 // because Mix_MasterVolume does not scale that stream.
 static const float HEADROOM = 0.75f;
 
+// Audio focus (audio_volume.h): 1 unless the platform says another app
+// owns the output. Game thread only, like apply().
+static float s_focus_scale = 1.0f;
+
+void set_focus_scale(float scale) {
+  s_focus_scale = scale < 0.0f ? 0.0f : (scale > 1.0f ? 1.0f : scale);
+}
+
 void apply() {
+  const float master = HEADROOM * g_prefs.master_volume * s_focus_scale;
 #if SDL_MIXER_VERSION_ATLEAST(2, 6, 0)
-  Mix_MasterVolume((int)(MIX_MAX_VOLUME * HEADROOM * g_prefs.master_volume + 0.5f));
+  Mix_MasterVolume((int)(MIX_MAX_VOLUME * master + 0.5f));
 #endif
-  Mix_VolumeMusic((int)(MIX_MAX_VOLUME * HEADROOM * g_prefs.master_volume *
-                            g_prefs.music_volume + 0.5f));
+  Mix_VolumeMusic((int)(MIX_MAX_VOLUME * master * g_prefs.music_volume + 0.5f));
 }
 
 float music_scale() { return g_prefs.music_volume; }
