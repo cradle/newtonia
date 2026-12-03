@@ -734,6 +734,7 @@ void NetLobby::host_room_lost(const std::string &reason) {
   room_token_.clear();
   mark_room_dead(room_code_);
   Invites::clear_joinable();
+  joinable_advertised_ = false;
   if (!seated_.empty() || session_) {
     set_status("THE ROOM CODE EXPIRED - NO ONE NEW CAN JOIN", 30000);
     return;
@@ -1727,6 +1728,29 @@ void NetLobby::host_report_seats() {
   signal_->send_seats(free);
 }
 
+// The platform's Join (a console profile, Steam's Join Game) must not offer
+// a room that would answer ROOM FULL: withdraw the advertisement while no
+// seat is free — next_free_seat(), the answer host_report_seats gives the
+// relay, counting handshakes that hold a seat — and put it back when one
+// opens again (a pending handshake dropped, a seated pilot left or was
+// kicked). Only the waiting room: a two-seat room hands off to the game
+// the moment it fills, and the destructor clears it there.
+void NetLobby::host_sync_joinable() {
+  if (!hosting_ || !signal_ || room_code_.empty() || !waiting_room() ||
+      host_reclaiming_ || handed_off_to_game_)
+    return;  // no socket: the room is lost or mid-reclaim
+  bool want = next_free_seat() != 0;
+  if (want == joinable_advertised_) return;
+  joinable_advertised_ = want;
+  if (want) {
+    Invites::set_joinable(room_code_);
+    NET_LOG("[lobby] invite - room joinable again (a seat opened)\n");
+  } else {
+    Invites::clear_joinable();
+    NET_LOG("[lobby] invite - room not joinable (no seat free)\n");
+  }
+}
+
 void NetLobby::install_admit_check(NetSession *s, const std::string &jid) {
   if (!s) return;
   s->set_admit_check([this, jid](const NetIdentity &claimed) {
@@ -2391,6 +2415,7 @@ void NetLobby::pump_signal(int delta) {
         // host leaves. The platform only ferries this code — the connection
         // still runs over signaling + WebRTC.
         Invites::set_joinable(room_code_);
+        joinable_advertised_ = true;
         NET_LOG("[lobby] room %s (%d turn servers)\n", room_code_.c_str(),
                (int)ice_servers_.size());
         if (waiting_room()) {
@@ -2883,6 +2908,7 @@ void NetLobby::tick(int delta) {
 
   pump_signal(delta);
   host_report_seats();
+  host_sync_joinable();
   // The credential was still minting when we announced: announce again the
   // moment it lands (peek starts no new mint while we wait).
   if (identity_reannounce_ && signal_ &&

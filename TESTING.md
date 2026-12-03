@@ -231,7 +231,9 @@ g++ -std=c++11 -Wall -I. test/unit/invites_test.cpp invites.cpp -o /tmp/invites_
 
 The pending invite slot (`invites.cpp`): a code a game held and hands back
 with `restore_held` never overwrites a newer acceptance, in either order, and
-raises no window. Runs in `linux.yml`.
+raises no window. Built a second time with `-DNEWTONIA_INVITES_BACKEND` and a
+counting backend: init/set_joinable/clear_joinable/send_available/show_send
+must all reach it. Runs in `linux.yml`.
 
 ### Room members message unit test (no SDL needed)
 

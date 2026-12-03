@@ -314,6 +314,11 @@ private:
   // change and again after every Room frame (NetSignal::send_seats).
   void host_report_seats();
   int seats_reported_ = -1;
+  // Whether the room is advertised to the platform invite system right
+  // now (Invites::set_joinable). The waiting room withdraws it while no
+  // seat is free and puts it back when one opens (host_sync_joinable).
+  bool joinable_advertised_ = false;
+  void host_sync_joinable();
   void waiting_room_update(int delta);  // pump handshakes + seated liveness
   void waiting_room_start();          // hand every seated session to GLGame
   void drop_pending(const std::string &key, const char *why);

@@ -110,6 +110,8 @@ jobs:
         run: |
           g++ -std=c++11 -Wall -I. test/unit/invites_test.cpp invites.cpp -o /tmp/invites_test
           /tmp/invites_test
+          g++ -std=c++11 -Wall -I. -DNEWTONIA_INVITES_BACKEND test/unit/invites_test.cpp invites.cpp -o /tmp/invites_backend_test
+          /tmp/invites_backend_test
 
       - name: Shield inventory and effect regression test
         run: CPATH=/usr/local/include/SDL2${CPATH:+:$CPATH} make NETPLAY=0 -j4 test-shield-empty
