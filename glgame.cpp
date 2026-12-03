@@ -3833,6 +3833,8 @@ void GLGame::net_host_signal_maintain(int delta) {
     switch (ev.kind) {
       case NetSignal::Event::Room:
         NET_LOG("net: room %s reclaimed\n", net_room_code_.c_str());
+        // The platform may have dropped the listing while we were offline.
+        if (net_invite_advertised_) Invites::set_joinable(net_room_code_);
         net_send_local_identity();  // re-attest for the (re)joiner
         net_seats_reported_ = -1;   // the reclaimed room forgot the count
         break;
@@ -4195,6 +4197,8 @@ void GLGame::net_host_rejoin_poll(int delta) {
       // Reclaimed mid-rejoin: the room's stored offer died with the old
       // socket — resend the current one.
       NET_LOG("net: room %s reclaimed (mid-rejoin)\n", net_room_code_.c_str());
+      // The platform may have dropped the listing while we were offline.
+      if (net_invite_advertised_) Invites::set_joinable(net_room_code_);
       net_rehost_offer_sent_ = false;
       net_send_local_identity();  // re-attest for the (re)joiner
       net_seats_reported_ = -1;   // the reclaimed room forgot the count

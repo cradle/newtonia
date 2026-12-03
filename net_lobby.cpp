@@ -2391,6 +2391,13 @@ void NetLobby::pump_signal(int delta) {
           status_ms_ = 0;  // drop any RECONNECTING line
           NET_LOG("[lobby] room %s reclaimed (%d turn servers)\n",
                   room_code_.c_str(), (int)ice_servers_.size());
+          // The platform may have dropped the room's listing while we were
+          // offline (seen on a console: the friend picker then had nothing
+          // to invite to). Name the room again so the backend re-lists it.
+          if (joinable_advertised_) {
+            Invites::set_joinable(room_code_);
+            NET_LOG("[lobby] invite - room re-advertised after the reclaim\n");
+          }
           break;
         }
         room_code_ = ev.text;
