@@ -5,7 +5,8 @@
 # keeps playing with the row still there; picking it saves, goes to the
 # menu and joins through the invite-accept lobby. The invite is injected by
 # the NEWTONIA_TEST_INVITE_MS hook (glgame.cpp take_accepted_invite), so no
-# relay is needed: the join itself just fails to reach one. Prints
+# relay is needed: the join itself just fails to reach one. A second run
+# leaves with the menu key instead, and the menu must still join it. Prints
 # INVITE-INGAME-OK on success.
 set -u
 if [ -z "${DISPLAY:-}" ]; then
@@ -49,6 +50,22 @@ echo "== pause again, pick JOIN INVITE (row 2)"
 key $W p; sleep 1
 key $W s; key $W Return
 wait_log "invite: joining from the pause menu" 5
+wait_log "\[lobby\] invite accepted - joining room HJKMN" 10
+alive $P game
+kill "$P" 2>/dev/null; sleep 1
+
+echo "== again, but leave with the menu key: the held invite is handed on"
+LOG="$OUT/invite_ingame_exit.log"
+P=$(launch invite_ingame_exit NEWTONIA_TEST_INVITE_MS=3000 \
+    NEWTONIA_TEST_INVITE_CODE=HJKMN)
+sleep 3
+W=$(newtonia_windows | tail -1)
+[ -n "$W" ] || { echo "NO WINDOW"; exit 1; }
+key $W Return; sleep 1; key $W Return; sleep 1
+wait_log "invite: accepted during a game" 15
+sleep 1
+key $W Escape
+wait_log "invite: handed on" 5
 wait_log "\[lobby\] invite accepted - joining room HJKMN" 10
 alive $P game
 echo INVITE-INGAME-OK

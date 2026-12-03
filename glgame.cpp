@@ -671,10 +671,15 @@ GLGame::GLGame(const Save::GameState &save, const std::string &room_code,
 }
 
 GLGame::~GLGame() {
-  // An invite taken by this game and never picked: the player left some
-  // other way (EXIT TO MENU), which is a no to it.
-  if (!invite_code_.empty())
-    SDL_Log("invite: not joined - the game was left another way");
+  // An invite taken by this game and never picked: hand it back, whatever
+  // replaced the game (EXIT TO MENU, the menu after game over or a replay's
+  // end, a client's automatic reconnect lobby, the connection-lost card).
+  // The player accepted it in the platform's UI; this game only held it so
+  // nothing pulled them out of play, so whoever comes next offers it.
+  if (!invite_code_.empty()) {
+    Invites::note_accepted(invite_code_.c_str());
+    SDL_Log("invite: handed on - the game ended before JOIN INVITE");
+  }
   // Stop answering distance queries — no-op if a newer game already took
   // the hook over (states are built before their predecessor is deleted).
   WorldSound::clear_listener(this);
@@ -1530,11 +1535,15 @@ bool GLGame::pause_send_invite_offered() const {
 // and the menu joins it when the player leaves the GAME OVER card.
 void GLGame::take_accepted_invite(int delta) {
   if (is_touch_mode()) return;
-  if (all_players_out()) {
+  // Play is over (game over, or a replay past its last record, where the
+  // ship can still be alive): nothing left to pull the player out of, so
+  // the code goes back to pending and the menu that follows joins it.
+  // Codes arriving now stay pending for it too.
+  if (all_players_out() || replay_finished_) {
     if (!invite_code_.empty()) {
       Invites::note_accepted(invite_code_.c_str());
       invite_code_.clear();
-      SDL_Log("invite: game over - the menu joins it");
+      SDL_Log("invite: play is over - the menu joins it");
     }
     return;
   }

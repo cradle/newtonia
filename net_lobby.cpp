@@ -1929,9 +1929,11 @@ void NetLobby::waiting_room_update(int delta) {
 bool NetLobby::host_invite_offered() const {
   // The platform's picker invites into the room it was told about
   // (set_joinable on the room code), so only once the room exists, and only
-  // while a seat is free to fill.
-  return !is_touch_mode() && !room_code_.empty() &&
-         (int)seated_.size() + 1 < MAX_PLAYERS && Invites::send_available();
+  // while a seat is free to fill: next_free_seat(), the same answer the
+  // relay hears (host_report_seats), counting handshakes that hold a seat
+  // and the room's effective cap, so an invite never lands on ROOM FULL.
+  return !is_touch_mode() && !room_code_.empty() && next_free_seat() != 0 &&
+         Invites::send_available();
 }
 int NetLobby::host_invite_row() const {
   if (!host_invite_offered()) return -1;
@@ -4229,7 +4231,10 @@ void NetLobby::draw() {
   // everything the transient status could ("RECONNECTING", "ROOM
   // FOUND..."); two WAITING lines just read as clutter. Errors go to
   // LobbyFailed, so nothing informative is lost.
-  bool status_redundant = rejoin_mode_ && screen_ == RoomJoining;
+  // ...except the pending-invite notice, which is news: it says how to
+  // take an invite accepted while waiting to reconnect (BACK TO MENU).
+  bool status_redundant = rejoin_mode_ && screen_ == RoomJoining &&
+                          !(invite_noted_ && Invites::has_pending());
   if (status_ms_ > 0 && !status_.empty() && !status_redundant) {
     // Touch code entry: the usual status spot is behind the soft
     // keyboard; tuck it under the hint line instead.
