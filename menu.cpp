@@ -366,8 +366,9 @@ static int menu_rows_top()    { return menu_title_y() - 210; }
 // almost edge to edge: an automotive review asked for more spacing on this
 // screen (2026-12-03). There the title rides 40 higher, the band reaches
 // 60 lower (the high-score / copyright cluster follows it down into the
-// empty bottom margin, the copyright a further 40) and the rows draw at
-// the desktop size, more than doubling the air between them. Portrait's stretched band already spaces them well and is unchanged.
+// empty bottom margin, the copyright a further 40) and the rows draw a
+// size smaller (24), nearly doubling the air between them. Portrait's
+// stretched band already spaces them well and is unchanged.
 static int menu_rows_bottom() {
   if (menu_touch_landscape()) return -(menu_half_height() - 240);
   return is_touch_mode() ? -(menu_half_height() - 300)
@@ -1976,7 +1977,8 @@ bool Menu::show_options_row() const {
 }
 
 int Menu::menu_row_size() {
-  return (is_touch_mode() && !menu_touch_landscape()) ? 26 : 22;
+  if (!is_touch_mode()) return 22;
+  return menu_touch_landscape() ? 24 : 26;
 }
 
 // Touch draws bigger glyphs and no selection cursor; menu_row_at() mirrors
