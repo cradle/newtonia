@@ -341,7 +341,16 @@ static const OptRow &opt_row(int r) {
 static int menu_half_height() {
   return 600 + ((int)Typer::scaled_window_height - 600) / 2;
 }
-static int menu_title_y()     { return menu_half_height() - 190; }
+// Window dimensions, not Typer's scaled height: Typer normalizes against
+// an 800x600 reference, so a 1280x1024 landscape panel reads 640 there.
+static bool menu_touch_landscape() {
+  return is_touch_mode() && Typer::window_width >= Typer::window_height;
+}
+// Landscape touch lifts the title 40 (the space between the rows comes
+// from there and from the bottom margin; see menu_rows_bottom).
+static int menu_title_y() {
+  return menu_half_height() - (menu_touch_landscape() ? 150 : 190);
+}
 // Breathing room between the high-score / copyright cluster's lines in
 // portrait (0 in landscape — the classic layout keeps its tight stack).
 static int menu_cluster_pad() { return (menu_half_height() - 600) / 12; }
@@ -355,17 +364,12 @@ static int menu_rows_top()    { return menu_title_y() - 210; }
 // band only the unstretched 600 half-height, and a full menu (CONTINUE
 // through STATS, seven rows) at the portrait row size packed the labels
 // almost edge to edge: an automotive review asked for more spacing on this
-// screen (2026-12-03). There the band reaches 40 lower (the high-score /
-// copyright cluster follows it down into the empty bottom margin) and the
-// rows draw at the desktop size, which roughly doubles the air between
-// them. Portrait's stretched band already spaces them well and is unchanged.
-// Window dimensions, not Typer's scaled height: Typer normalizes against
-// an 800x600 reference, so a 1280x1024 landscape panel reads 640 there.
-static bool menu_touch_landscape() {
-  return is_touch_mode() && Typer::window_width >= Typer::window_height;
-}
+// screen (2026-12-03). There the title rides 40 higher, the band reaches
+// 60 lower (the high-score / copyright cluster follows it down into the
+// empty bottom margin, the copyright a further 40) and the rows draw at
+// the desktop size, more than doubling the air between them. Portrait's stretched band already spaces them well and is unchanged.
 static int menu_rows_bottom() {
-  if (menu_touch_landscape()) return -(menu_half_height() - 260);
+  if (menu_touch_landscape()) return -(menu_half_height() - 240);
   return is_touch_mode() ? -(menu_half_height() - 300)
                          : -(menu_half_height() - 320);
 }
@@ -388,10 +392,11 @@ static int menu_high_score_num_y() {
 // touch / 80 desktop reproduce the classic -420); the fixed near-bottom
 // anchor otherwise.
 static int menu_copyright_y(bool has_high_score) {
+  int drop = menu_touch_landscape() ? 40 : 0;  // see menu_rows_bottom
   if (has_high_score)
     return menu_high_score_num_y() - (is_touch_mode() ? 50 : 80) -
-           menu_cluster_pad();
-  return -(menu_half_height() - 180);
+           menu_cluster_pad() - drop;
+  return -(menu_half_height() - 180) - drop;
 }
 
 // ---- sub-screen (options/replays/board) portrait anchors ----
