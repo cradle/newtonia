@@ -233,7 +233,13 @@ private:
   // ...then BACK TO MENU, which is the shared exit BAND rather than a line
   // in the list — but it is drawn on this screen, so the ladder has to
   // reach it (a drawn row the cursor walks past reads as broken).
-  enum HostRow { HostRowPeer, HostRowStart, HostRowAnon, HostRowExit };
+  // INVITE FRIENDS (HostRowInvite) sits between START and the policy row
+  // while the platform has its own invite picker for this room
+  // (Invites::send_available — a console shell; cursor screens only).
+  enum HostRow { HostRowPeer, HostRowStart, HostRowAnon, HostRowExit,
+                 HostRowInvite };
+  bool host_invite_offered() const;
+  int host_invite_row() const;  // -1 when not offered
   int host_row_count() const;
   int host_start_row() const;  // -1 when nobody is seated
   int host_anon_row() const;
@@ -242,7 +248,8 @@ private:
   int host_row_selected() const;      // current row in drawn order
   void host_row_select(int row);      // ...and move to one (clamped)
   // Which of the trailing rows holds the highlight when no peer does:
-  // 0 = START (the resting row), 1 = the policy row, 2 = the exit band.
+  // 0 = START (the resting row), 1 = the policy row, 2 = the exit band,
+  // 3 = INVITE FRIENDS.
   int host_tail_sel_ = 0;
   int host_kick_armed_ = -1;
   // Which removal the highlighted row offers: false = KICK (they may come
@@ -296,6 +303,7 @@ private:
   float list_origin_y_ = 0.0f;
   int list_line_h_ = 0, list_line_sz_ = 0, list_rows_ = 0;
   int host_peer_line0_ = -1, host_start_line_ = -1, host_anon_line_ = -1;
+  int host_invite_line_ = -1;
   int list_row_at(float ny) const;
   // Kicked sessions waiting for their goodbye to leave before the
   // transport is destroyed (ms left). See host_kick_selected.
@@ -402,6 +410,9 @@ private:
                                const std::vector<std::string> &seated_jids);
 
   Screen screen_;
+  // A platform invite arrived while this lobby was in a room: the status
+  // line said so once (tick).
+  bool invite_noted_ = false;
   int selection_;  // Choose: 0 = HOST, 1 = JOIN, 2 = BACK TO MENU band
   // CodeEntry's controller picker layout (grid + compact rows under it)
   // vs the keyboard layout — one flag for the draw and the mouse

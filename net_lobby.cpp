@@ -563,6 +563,7 @@ NetLobby::NetLobby(const std::string &rejoin_code, bool relay_rejoin)
 NetLobby::NetLobby(const std::string &invite_code, InviteAcceptTag)
     : NetLobby(invite_code, /*relay_rejoin=*/false) {
   cold_invite_ = true;
+  NET_LOG("[lobby] invite accepted - joining room %s\n", invite_code.c_str());
   if (screen_ == RoomJoining) set_status("JOINING THE ROOM");
   // e2e hook (relay_retry.sh mode 4): the invite's first attempt is
   // relay-only and so fails with no relay before the 15 s connect timer,
@@ -1110,7 +1111,10 @@ void NetLobby::confirm() {
       leave_to_menu();  // the band is a real row here, so confirm answers it
       return;
     }
-    if (host_row_kind(host_row_selected()) == HostRowAnon) {
+    if (host_row_kind(host_row_selected()) == HostRowInvite) {
+      NET_LOG("[lobby] opening the platform's invite picker\n");
+      Invites::show_send();
+    } else if (host_row_kind(host_row_selected()) == HostRowAnon) {
       // Two-state row: confirm toggles it, same as left/right (the in-game
       // roster's twin answers all three too).
       toggle_allow_anonymous();
@@ -1922,8 +1926,20 @@ void NetLobby::waiting_room_update(int delta) {
 // ---- waiting-room row geometry (see net_lobby.h) ----
 // Peers, then START (only with someone seated), then the policy row. One
 // definition feeds the draw, the ladder and the tap hit-test.
+bool NetLobby::host_invite_offered() const {
+  // The platform's picker invites into the room it was told about
+  // (set_joinable on the room code), so only once the room exists, and only
+  // while a seat is free to fill.
+  return !is_touch_mode() && !room_code_.empty() &&
+         (int)seated_.size() + 1 < MAX_PLAYERS && Invites::send_available();
+}
+int NetLobby::host_invite_row() const {
+  if (!host_invite_offered()) return -1;
+  return (int)seated_.size() + (seated_.empty() ? 0 : 1);
+}
 int NetLobby::host_row_count() const {
-  return (int)seated_.size() + (seated_.empty() ? 0 : 1) + 2;
+  return (int)seated_.size() + (seated_.empty() ? 0 : 1) +
+         (host_invite_offered() ? 1 : 0) + 2;
 }
 int NetLobby::host_start_row() const {
   return seated_.empty() ? -1 : (int)seated_.size();
@@ -1934,6 +1950,7 @@ int NetLobby::host_exit_row() const { return host_row_count() - 1; }
 NetLobby::HostRow NetLobby::host_row_kind(int row) const {
   if (row < (int)seated_.size()) return HostRowPeer;
   if (row == host_start_row()) return HostRowStart;
+  if (row == host_invite_row()) return HostRowInvite;
   if (row == host_anon_row()) return HostRowAnon;
   return HostRowExit;
 }
@@ -1942,11 +1959,15 @@ NetLobby::HostRow NetLobby::host_row_kind(int row) const {
 // peers), and host_anon_sel_ picks between the two trailing rows.
 int NetLobby::host_row_selected() const {
   if (host_sel_ >= 0 && host_sel_ < (int)seated_.size()) return host_sel_;
-  if (host_tail_sel_ > 0) {
+  if (host_tail_sel_ == 3 && host_invite_row() >= 0) return host_invite_row();
+  if (host_tail_sel_ == 1 || host_tail_sel_ == 2) {
     int row = host_anon_row() + host_tail_sel_ - 1;
     return row < host_row_count() ? row : host_row_count() - 1;
   }
-  return host_start_row() < 0 ? host_anon_row() : host_start_row();
+  // The resting row: START with someone seated, else INVITE FRIENDS where
+  // offered (an empty room is exactly when to invite), else the policy row.
+  if (host_start_row() >= 0) return host_start_row();
+  return host_invite_row() >= 0 ? host_invite_row() : host_anon_row();
 }
 
 void NetLobby::host_row_select(int row) {
@@ -1954,8 +1975,11 @@ void NetLobby::host_row_select(int row) {
   if (row >= host_row_count()) row = host_row_count() - 1;
   HostRow kind = host_row_kind(row);
   host_sel_ = kind == HostRowPeer ? row : -1;
-  // 0 = START (the resting row), 1 = the policy row, 2 = the exit band.
-  host_tail_sel_ = kind == HostRowAnon ? 1 : (kind == HostRowExit ? 2 : 0);
+  // 0 = START (the resting row), 1 = the policy row, 2 = the exit band,
+  // 3 = INVITE FRIENDS.
+  host_tail_sel_ = kind == HostRowAnon ? 1
+                 : kind == HostRowExit ? 2
+                 : kind == HostRowInvite ? 3 : 0;
   host_kick_armed_ = -1;  // moving off a row disarms it
   host_ban_ = false;      // ...and the next row opens on the softer action
 }
@@ -2838,6 +2862,24 @@ void NetLobby::tick(int delta) {
     }
   }
 
+  // A platform invite accepted while the lobby is up (Invites::note_accepted,
+  // e.g. from a console's shell). Nothing is lost by leaving before a room
+  // exists, so the lobby steps back to the menu, whose poll joins the
+  // invite. In a room it stays put and says so: leaving is the player's
+  // call, and the menu joins the invite once they do.
+  if (Invites::has_pending() && !handed_off_to_game_) {
+    if (screen_ == Choose || screen_ == CodeEntry || screen_ == LobbyFailed) {
+      NET_LOG("[lobby] invite accepted - back to the menu to join it\n");
+      leave_to_menu();
+      return;
+    }
+    if (!invite_noted_) {
+      invite_noted_ = true;
+      NET_LOG("[lobby] invite accepted - joins once this room is left\n");
+      set_status("INVITE RECEIVED - LEAVE THIS ROOM TO JOIN IT", 6000);
+    }
+  }
+
   pump_signal(delta);
   host_report_seats();
   // The credential was still minting when we announced: announce again the
@@ -3572,6 +3614,7 @@ void NetLobby::draw() {
   // Re-established below by whichever screen draws them; cleared here so a
   // stale row can never be clicked on a screen that no longer shows it.
   host_peer_line0_ = host_start_line_ = host_anon_line_ = -1;
+  host_invite_line_ = -1;
 
   switch (screen_) {
     case Choose: {
@@ -3785,6 +3828,11 @@ void NetLobby::draw() {
           // so it lives with the room, and its twin is the in-game roster's
           // row of the same name. Drawn even with nobody seated: setting it
           // BEFORE anyone arrives is the whole point.
+          if (host_invite_offered()) {
+            host_invite_line_ = (int)lines.size();
+            lines.push_back(Typer::cursored(
+                "INVITE FRIENDS", host_row_kind(sel_row) == HostRowInvite));
+          }
           host_anon_line_ = (int)lines.size();
           {
             std::string anon = "ALLOW ANONYMOUS PLAYERS   ";
@@ -4846,6 +4894,12 @@ void NetLobby::touch_tap(float nx, float ny) {
           } else {
             confirm();
           }
+          break;
+        }
+        if (host_invite_line_ >= 0 && row == host_invite_line_ &&
+            host_invite_row() >= 0) {
+          host_row_select(host_invite_row());
+          Invites::show_send();
           break;
         }
         if (host_anon_line_ >= 0 && row == host_anon_line_) {

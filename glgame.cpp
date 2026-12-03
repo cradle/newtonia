@@ -671,6 +671,10 @@ GLGame::GLGame(const Save::GameState &save, const std::string &room_code,
 }
 
 GLGame::~GLGame() {
+  // An invite taken by this game and never picked: the player left some
+  // other way (EXIT TO MENU), which is a no to it.
+  if (!invite_code_.empty())
+    SDL_Log("invite: not joined - the game was left another way");
   // Stop answering distance queries — no-op if a newer game already took
   // the hook over (states are built before their predecessor is deleted).
   WorldSound::clear_listener(this);
@@ -1511,6 +1515,63 @@ bool GLGame::pause_menu_active() const {
   return true;
 }
 
+bool GLGame::pause_send_invite_offered() const {
+  // The host's room is advertised only while it has a seat to fill (the
+  // tick's re-advertise, net_invite_advertised_), and the platform must
+  // have taken it (send_available) or its picker would invite into nothing.
+  return !is_touch_mode() && net_mode_ == NetHost && net_invite_advertised_ &&
+         Invites::send_available();
+}
+
+// Take a platform invite accepted while this game is on screen (see
+// glgame.h). Never leaves the game: offline it pauses so the JOIN INVITE row
+// is seen, online (pausing is shared with the room) a banner says where it
+// is. Once nothing is left to play, the invite goes back to the invite layer
+// and the menu joins it when the player leaves the GAME OVER card.
+void GLGame::take_accepted_invite(int delta) {
+  if (is_touch_mode()) return;
+  if (all_players_out()) {
+    if (!invite_code_.empty()) {
+      Invites::note_accepted(invite_code_.c_str());
+      invite_code_.clear();
+      SDL_Log("invite: game over - the menu joins it");
+    }
+    return;
+  }
+  // e2e hook (test/e2e/invite_ingame.sh): an invite "accepted" N ms of
+  // play into the first game, as a platform's callback would deliver it.
+  {
+    static int test_ms = [] {
+      const char *v = getenv("NEWTONIA_TEST_INVITE_MS");
+      return v && *v ? atoi(v) : -1;
+    }();
+    if (test_ms > 0 && running) {
+      test_ms -= delta;
+      if (test_ms <= 0) {
+        const char *c = getenv("NEWTONIA_TEST_INVITE_CODE");
+        SDL_Log("invite: TEST invite accepted");
+        Invites::note_accepted(c && *c ? c : "ABCDE");
+      }
+    }
+  }
+  if (!Invites::has_pending()) return;
+  std::string code;
+  if (!Invites::poll_accepted_invite(code)) return;
+  invite_code_ = code;  // a newer invite replaces an older one
+  SDL_Log("invite: accepted during a game - JOIN INVITE on the pause menu");
+  if (net_mode_ == NetOff || net_mode_ == NetReplay) {
+    if (running) toggle_pause(true, false);
+    // The invite usually lands while the platform's own UI has the game
+    // auto-paused (focus_lost): keep it paused when focus comes back, or
+    // focus_gained would resume straight past the row.
+    auto_paused = false;
+  } else {
+    net_banner_text_ = "INVITE RECEIVED - PAUSE TO JOIN";
+    net_banner_header_ = false;
+    net_banner_ms_ = 5000;
+  }
+}
+
 bool GLGame::pause_layout_offered() const {
   if (is_touch_mode()) return false;
   // Any pad Steam presents, seated or not, adopted or on a template: the
@@ -1554,6 +1615,22 @@ void GLGame::pause_nav(unsigned char key, PadId src) {
       break;
     case PAUSE_LAYOUT:
       show_pad_layout(src);
+      break;
+    case PAUSE_JOIN_INVITE: {
+      // Leave the way EXIT TO MENU does (save first), and hand the code back
+      // to the invite layer: the menu's poll then joins it through the same
+      // invite-accept lobby a cold accept takes.
+      std::string code;
+      code.swap(invite_code_);
+      SDL_Log("invite: joining from the pause menu");
+      save_progress();
+      Invites::note_accepted(code.c_str());
+      request_state_change(new Menu());
+      break;
+    }
+    case PAUSE_SEND_INVITE:
+      SDL_Log("invite: opening the platform's invite picker");
+      Invites::show_send();
       break;
     default:
       // Exactly what the menu key does — save first, then hand over.
@@ -9594,6 +9671,7 @@ void GLGame::tick(int delta) {
   // to is a SIMULATED one — draw() banks it from here rather than reading a
   // clock (see the note there).
   camera_delta_pending_ += delta;
+  take_accepted_invite(delta);
   // Touch OSD: the mine button only exists while the local pilot has a
   // secondary to fire (touch_controls.h). Written here — ahead of the mode
   // early-returns, so net clients and replay playback stay current too —

@@ -11,12 +11,19 @@
 // a platform integration carry zero cost — capture_launch still works, so a
 // "+connect <code>" on the command line joins even without one.
 
-#ifdef STEAM_BUILD
+#if defined(STEAM_BUILD) || defined(NEWTONIA_INVITES_BACKEND)
+#define NEWTONIA_HAS_INVITES_BACKEND
 namespace Invites {
-namespace Backend {  // steam_invites.cpp
+namespace Backend {  // steam_invites.cpp, or a NEWTONIA_INVITES_BACKEND TU
 void init();
 void set_joinable(const std::string &room_code);
 void clear_joinable();
+#ifdef NEWTONIA_INVITES_BACKEND
+// Only a NEWTONIA_INVITES_BACKEND has its own send picker so far; Steam's
+// overlay invite dialog could follow (ActivateGameOverlayInviteDialog...).
+bool send_available();
+void show_send();
+#endif
 }
 }
 #endif
@@ -54,13 +61,13 @@ std::string parse_connect(const char *s) {
 } // namespace
 
 void init() {
-#ifdef STEAM_BUILD
+#ifdef NEWTONIA_HAS_INVITES_BACKEND
   Backend::init();
 #endif
 }
 
 void set_joinable(const std::string &room_code) {
-#ifdef STEAM_BUILD
+#ifdef NEWTONIA_HAS_INVITES_BACKEND
   Backend::set_joinable(room_code);
 #else
   (void)room_code;
@@ -68,8 +75,22 @@ void set_joinable(const std::string &room_code) {
 }
 
 void clear_joinable() {
-#ifdef STEAM_BUILD
+#ifdef NEWTONIA_HAS_INVITES_BACKEND
   Backend::clear_joinable();
+#endif
+}
+
+bool send_available() {
+#ifdef NEWTONIA_INVITES_BACKEND
+  return Backend::send_available();
+#else
+  return false;
+#endif
+}
+
+void show_send() {
+#ifdef NEWTONIA_INVITES_BACKEND
+  if (Backend::send_available()) Backend::show_send();
 #endif
 }
 
@@ -87,6 +108,11 @@ bool poll_accepted_invite(std::string &code_out) {
   code_out = s_pending;
   s_pending.clear();
   return true;
+}
+
+bool has_pending() {
+  std::lock_guard<std::mutex> lock(s_mutex);
+  return !s_pending.empty();
 }
 
 bool take_focus_request() {

@@ -8,8 +8,10 @@
 // from host to joiner (and hand it back on accept) — the actual connection
 // still runs over our own signaling + WebRTC path, so no platform networking
 // is involved. The default backend is a no-op; Steam slots in behind
-// STEAM_BUILD (steam_invites.cpp), and GDK / others can follow behind their
-// own build flags.
+// STEAM_BUILD (steam_invites.cpp), and any other platform behind
+// NEWTONIA_INVITES_BACKEND, which supplies the Invites::Backend functions
+// declared in invites.cpp (the Xbox fork's console backend lands there with
+// no shared-layer edit, like NEWTONIA_NET_POLICY_BACKEND).
 //
 // Flow:
 //   host gets a room code   -> Invites::set_joinable(code)   (friends see "Join Game")
@@ -40,6 +42,22 @@ void clear_joinable();
 // room code is pending, move it into code_out and return true (draining it).
 // Poll from the menu each frame; feed the code to a new NetLobby(code_out).
 bool poll_accepted_invite(std::string &code_out);
+
+// True while an accepted invite waits for poll_accepted_invite. Screens that
+// cannot take it themselves (a lobby already in a room) use this to say one
+// arrived; the menu picks it up once the player leaves.
+bool has_pending();
+
+// The platform has its own "invite friends" picker for the room currently
+// advertised with set_joinable (a console's shell UI). False on builds
+// without one, and until the platform has the room (advertising can be
+// async), so a row offering it only shows once it would work.
+bool send_available();
+
+// Open that picker. The platform sends the invites itself; an accepted one
+// comes back through note_accepted like any other. No-op when
+// send_available() is false.
+void show_send();
 
 // Cold launch: called once at startup with argc/argv so a "+connect <code>"
 // the platform appended to the command line becomes a pending accepted

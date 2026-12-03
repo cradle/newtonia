@@ -264,20 +264,47 @@ private:
   // bindings — STEAMINPUT.md §4) sits between PLAYERS and the exit, and
   // only while a player's pad is a Steam Input pad: an SDL pad has no
   // panel to show.
+  // JOIN INVITE sits under RESUME while a platform invite accepted during
+  // this game waits (invite_code_), and INVITE FRIENDS (the platform's own
+  // picker, Invites::show_send) under PLAYERS while the host's room is
+  // advertised as joinable. Values are appended, never renumbered.
   enum PauseRow { PAUSE_RESUME = 0, PAUSE_PLAYERS = 1, PAUSE_LAYOUT = 2,
-                  PAUSE_EXIT = 3, PAUSE_ROWS = 4 };
+                  PAUSE_EXIT = 3, PAUSE_JOIN_INVITE = 4,
+                  PAUSE_SEND_INVITE = 5, PAUSE_ROWS = 6 };
   int pause_selection_ = PAUSE_RESUME;
   bool pause_layout_offered() const;
+  bool pause_join_invite_offered() const { return !invite_code_.empty(); }
+  bool pause_send_invite_offered() const;
   int pause_row_count() const {
-    return 2 + (roster_available() ? 1 : 0) + (pause_layout_offered() ? 1 : 0);
+    return 2 + (pause_join_invite_offered() ? 1 : 0) +
+           (roster_available() ? 1 : 0) +
+           (pause_send_invite_offered() ? 1 : 0) +
+           (pause_layout_offered() ? 1 : 0);
   }
   PauseRow pause_row_at(int sel) const {
     if (sel <= 0) return PAUSE_RESUME;
     int i = 1;
+    if (pause_join_invite_offered()) {
+      if (sel == i) return PAUSE_JOIN_INVITE;
+      i++;
+    }
     if (roster_available()) { if (sel == i) return PAUSE_PLAYERS; i++; }
+    if (pause_send_invite_offered()) {
+      if (sel == i) return PAUSE_SEND_INVITE;
+      i++;
+    }
     if (pause_layout_offered()) { if (sel == i) return PAUSE_LAYOUT; i++; }
     return PAUSE_EXIT;
   }
+  // A platform invite (Invites::note_accepted) accepted while this game is
+  // on screen. The game never leaves on its own for one: it is taken here,
+  // offered as the pause menu's JOIN INVITE row (offline the game pauses so
+  // the row is seen; online a banner says so, since pausing is shared), and
+  // dropped if the game ends without the player choosing it. Cursor
+  // platforms only: touch has no pause rows, so there the invite stays
+  // pending and the menu joins it once the player leaves, as before.
+  std::string invite_code_;
+  void take_accepted_invite(int delta);
   // Open the configurator for `src` when it is a player's Steam pad, else
   // for the first player's Steam pad (a keyboard confirm on the row).
   void show_pad_layout(PadId src);

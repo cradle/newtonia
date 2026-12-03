@@ -27,9 +27,10 @@ SHARDS="solo-replay solo-misc leaderboard lobby-and-lan netplay-core netplay-res
 shard_drivers() {
   case "$1" in
     join-links) echo "join_link_scenarios" ;;
-    # tutorial.sh (the new-player start screen + tutorial) is solo and
-    # never touches wrangler, so it rides the one shard that skips it.
-    solo-replay)  echo "replay_keyframe replay_menu fourplayer replay replay_playback tutorial" ;;
+    # tutorial.sh (the new-player start screen + tutorial) and
+    # invite_ingame.sh are solo and never touch wrangler, so they ride the
+    # one shard that skips it.
+    solo-replay)  echo "replay_keyframe replay_menu fourplayer replay replay_playback tutorial invite_ingame" ;;
     # door_hold_ban and door_hold_queue (policy_members' siblings) ride
     # solo-misc for load: lobby-and-lan decides this suite's wall clock,
     # and each driver brings its own FAKE_VERIFY relay, so here they cost
