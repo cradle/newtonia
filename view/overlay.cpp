@@ -713,6 +713,13 @@ void Overlay::paused(const GLGame *glgame) {
     // screen, 2026-12-03): the title rides above the camera-pinned ship
     // (glyphs 80..16) and the subtitle below it (-20..-48), the descent
     // GLGame::controls_band hangs the CONTROLS band from.
+    // A paused replay keeps the classic layout under its own chrome
+    // (replay_hud draws first; this screen's bands aren't up there).
+    if (glgame->net_mode_ == GLGame::NetReplay) {
+      Typer::draw_centered(0, 30, "Paused", 25);
+      Typer::draw_centered(0, -40, "press play to resume", 8);
+      return;
+    }
     Typer::draw_centered(0, 80, "Paused", 32);
     Typer::draw_centered(0, -20, "press play to resume", 14);
     return;

@@ -359,8 +359,10 @@ static int menu_rows_top()    { return menu_title_y() - 210; }
 // copyright cluster follows it down into the empty bottom margin) and the
 // rows draw at the desktop size, which roughly doubles the air between
 // them. Portrait's stretched band already spaces them well and is unchanged.
+// Window dimensions, not Typer's scaled height: Typer normalizes against
+// an 800x600 reference, so a 1280x1024 landscape panel reads 640 there.
 static bool menu_touch_landscape() {
-  return is_touch_mode() && Typer::scaled_window_height <= 620.0f;
+  return is_touch_mode() && Typer::window_width >= Typer::window_height;
 }
 static int menu_rows_bottom() {
   if (menu_touch_landscape()) return -(menu_half_height() - 260);
