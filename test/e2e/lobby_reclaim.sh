@@ -73,6 +73,10 @@ grep -aq "reclaiming room" "$OUT/host.log" &&
 
 wait_log host "room $ROOM_CODE reclaimed" 30 ||
   room_fail "HOST NEVER RECLAIMED THE ROOM" host
+# The platform listing is named again after a reclaim (a console's service
+# drops it while the host is offline).
+wait_log host "invite - room re-advertised after the reclaim" 5 ||
+  room_fail "RECLAIMED HOST DID NOT RE-ADVERTISE THE ROOM" host
 wait_log host "was waiting during the reclaim" 10 ||
   room_fail "RECLAIMED HOST WAS NOT TOLD ABOUT THE WAITING JOINER" host
 wait_log host "seat 2 filled" 40 ||

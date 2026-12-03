@@ -693,6 +693,8 @@ void Overlay::paused(const GLGame *glgame) {
       case GLGame::PAUSE_RESUME:  label = "RESUME"; break;
       case GLGame::PAUSE_PLAYERS: label = "PLAYERS"; break;
       case GLGame::PAUSE_LAYOUT:  label = "CONTROLLER LAYOUT"; break;
+      case GLGame::PAUSE_JOIN_INVITE: label = "JOIN INVITE"; break;
+      case GLGame::PAUSE_SEND_INVITE: label = "INVITE FRIENDS"; break;
       default: break;
     }
     MenuSelect::draw_row(PAUSE_ROW_Y0 - i * PAUSE_ROW_GAP, label, PAUSE_ROW_SZ,

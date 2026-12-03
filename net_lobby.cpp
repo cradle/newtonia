@@ -563,6 +563,7 @@ NetLobby::NetLobby(const std::string &rejoin_code, bool relay_rejoin)
 NetLobby::NetLobby(const std::string &invite_code, InviteAcceptTag)
     : NetLobby(invite_code, /*relay_rejoin=*/false) {
   cold_invite_ = true;
+  NET_LOG("[lobby] invite accepted - joining room %s\n", invite_code.c_str());
   if (screen_ == RoomJoining) set_status("JOINING THE ROOM");
   // e2e hook (relay_retry.sh mode 4): the invite's first attempt is
   // relay-only and so fails with no relay before the 15 s connect timer,
@@ -733,6 +734,7 @@ void NetLobby::host_room_lost(const std::string &reason) {
   room_token_.clear();
   mark_room_dead(room_code_);
   Invites::clear_joinable();
+  joinable_advertised_ = false;
   if (!seated_.empty() || session_) {
     set_status("THE ROOM CODE EXPIRED - NO ONE NEW CAN JOIN", 30000);
     return;
@@ -1110,7 +1112,10 @@ void NetLobby::confirm() {
       leave_to_menu();  // the band is a real row here, so confirm answers it
       return;
     }
-    if (host_row_kind(host_row_selected()) == HostRowAnon) {
+    if (host_row_kind(host_row_selected()) == HostRowInvite) {
+      NET_LOG("[lobby] opening the platform's invite picker\n");
+      Invites::show_send();
+    } else if (host_row_kind(host_row_selected()) == HostRowAnon) {
       // Two-state row: confirm toggles it, same as left/right (the in-game
       // roster's twin answers all three too).
       toggle_allow_anonymous();
@@ -1723,6 +1728,29 @@ void NetLobby::host_report_seats() {
   signal_->send_seats(free);
 }
 
+// The platform's Join (a console profile, Steam's Join Game) must not offer
+// a room that would answer ROOM FULL: withdraw the advertisement while no
+// seat is free — next_free_seat(), the answer host_report_seats gives the
+// relay, counting handshakes that hold a seat — and put it back when one
+// opens again (a pending handshake dropped, a seated pilot left or was
+// kicked). Only the waiting room: a two-seat room hands off to the game
+// the moment it fills, and the destructor clears it there.
+void NetLobby::host_sync_joinable() {
+  if (!hosting_ || !signal_ || room_code_.empty() || !waiting_room() ||
+      host_reclaiming_ || handed_off_to_game_)
+    return;  // no socket: the room is lost or mid-reclaim
+  bool want = next_free_seat() != 0;
+  if (want == joinable_advertised_) return;
+  joinable_advertised_ = want;
+  if (want) {
+    Invites::set_joinable(room_code_);
+    NET_LOG("[lobby] invite - room joinable again (a seat opened)\n");
+  } else {
+    Invites::clear_joinable();
+    NET_LOG("[lobby] invite - room not joinable (no seat free)\n");
+  }
+}
+
 void NetLobby::install_admit_check(NetSession *s, const std::string &jid) {
   if (!s) return;
   s->set_admit_check([this, jid](const NetIdentity &claimed) {
@@ -1922,8 +1950,22 @@ void NetLobby::waiting_room_update(int delta) {
 // ---- waiting-room row geometry (see net_lobby.h) ----
 // Peers, then START (only with someone seated), then the policy row. One
 // definition feeds the draw, the ladder and the tap hit-test.
+bool NetLobby::host_invite_offered() const {
+  // The platform's picker invites into the room it was told about
+  // (set_joinable on the room code), so only once the room exists, and only
+  // while a seat is free to fill: next_free_seat(), the same answer the
+  // relay hears (host_report_seats), counting handshakes that hold a seat
+  // and the room's effective cap, so an invite never lands on ROOM FULL.
+  return !is_touch_mode() && !room_code_.empty() && next_free_seat() != 0 &&
+         Invites::send_available();
+}
+int NetLobby::host_invite_row() const {
+  if (!host_invite_offered()) return -1;
+  return (int)seated_.size() + (seated_.empty() ? 0 : 1);
+}
 int NetLobby::host_row_count() const {
-  return (int)seated_.size() + (seated_.empty() ? 0 : 1) + 2;
+  return (int)seated_.size() + (seated_.empty() ? 0 : 1) +
+         (host_invite_offered() ? 1 : 0) + 2;
 }
 int NetLobby::host_start_row() const {
   return seated_.empty() ? -1 : (int)seated_.size();
@@ -1934,6 +1976,7 @@ int NetLobby::host_exit_row() const { return host_row_count() - 1; }
 NetLobby::HostRow NetLobby::host_row_kind(int row) const {
   if (row < (int)seated_.size()) return HostRowPeer;
   if (row == host_start_row()) return HostRowStart;
+  if (row == host_invite_row()) return HostRowInvite;
   if (row == host_anon_row()) return HostRowAnon;
   return HostRowExit;
 }
@@ -1942,11 +1985,15 @@ NetLobby::HostRow NetLobby::host_row_kind(int row) const {
 // peers), and host_anon_sel_ picks between the two trailing rows.
 int NetLobby::host_row_selected() const {
   if (host_sel_ >= 0 && host_sel_ < (int)seated_.size()) return host_sel_;
-  if (host_tail_sel_ > 0) {
+  if (host_tail_sel_ == 3 && host_invite_row() >= 0) return host_invite_row();
+  if (host_tail_sel_ == 1 || host_tail_sel_ == 2) {
     int row = host_anon_row() + host_tail_sel_ - 1;
     return row < host_row_count() ? row : host_row_count() - 1;
   }
-  return host_start_row() < 0 ? host_anon_row() : host_start_row();
+  // The resting row: START with someone seated, else INVITE FRIENDS where
+  // offered (an empty room is exactly when to invite), else the policy row.
+  if (host_start_row() >= 0) return host_start_row();
+  return host_invite_row() >= 0 ? host_invite_row() : host_anon_row();
 }
 
 void NetLobby::host_row_select(int row) {
@@ -1954,8 +2001,11 @@ void NetLobby::host_row_select(int row) {
   if (row >= host_row_count()) row = host_row_count() - 1;
   HostRow kind = host_row_kind(row);
   host_sel_ = kind == HostRowPeer ? row : -1;
-  // 0 = START (the resting row), 1 = the policy row, 2 = the exit band.
-  host_tail_sel_ = kind == HostRowAnon ? 1 : (kind == HostRowExit ? 2 : 0);
+  // 0 = START (the resting row), 1 = the policy row, 2 = the exit band,
+  // 3 = INVITE FRIENDS.
+  host_tail_sel_ = kind == HostRowAnon ? 1
+                 : kind == HostRowExit ? 2
+                 : kind == HostRowInvite ? 3 : 0;
   host_kick_armed_ = -1;  // moving off a row disarms it
   host_ban_ = false;      // ...and the next row opens on the softer action
 }
@@ -2341,6 +2391,13 @@ void NetLobby::pump_signal(int delta) {
           status_ms_ = 0;  // drop any RECONNECTING line
           NET_LOG("[lobby] room %s reclaimed (%d turn servers)\n",
                   room_code_.c_str(), (int)ice_servers_.size());
+          // The platform may have dropped the room's listing while we were
+          // offline (seen on a console: the friend picker then had nothing
+          // to invite to). Name the room again so the backend re-lists it.
+          if (joinable_advertised_) {
+            Invites::set_joinable(room_code_);
+            NET_LOG("[lobby] invite - room re-advertised after the reclaim\n");
+          }
           break;
         }
         room_code_ = ev.text;
@@ -2365,6 +2422,7 @@ void NetLobby::pump_signal(int delta) {
         // host leaves. The platform only ferries this code — the connection
         // still runs over signaling + WebRTC.
         Invites::set_joinable(room_code_);
+        joinable_advertised_ = true;
         NET_LOG("[lobby] room %s (%d turn servers)\n", room_code_.c_str(),
                (int)ice_servers_.size());
         if (waiting_room()) {
@@ -2838,8 +2896,26 @@ void NetLobby::tick(int delta) {
     }
   }
 
+  // A platform invite accepted while the lobby is up (Invites::note_accepted,
+  // e.g. from a console's shell). Nothing is lost by leaving before a room
+  // exists, so the lobby steps back to the menu, whose poll joins the
+  // invite. In a room it stays put and says so: leaving is the player's
+  // call, and the menu joins the invite once they do.
+  if (Invites::has_pending() && !handed_off_to_game_) {
+    if (screen_ == Choose || screen_ == CodeEntry || screen_ == LobbyFailed) {
+      NET_LOG("[lobby] invite accepted - back to the menu to join it\n");
+      leave_to_menu();
+      return;
+    }
+    if (!invite_noted_) {
+      invite_noted_ = true;
+      NET_LOG("[lobby] invite accepted - joins once this room is left\n");
+    }
+  }
+
   pump_signal(delta);
   host_report_seats();
+  host_sync_joinable();
   // The credential was still minting when we announced: announce again the
   // moment it lands (peek starts no new mint while we wait).
   if (identity_reannounce_ && signal_ &&
@@ -3572,6 +3648,7 @@ void NetLobby::draw() {
   // Re-established below by whichever screen draws them; cleared here so a
   // stale row can never be clicked on a screen that no longer shows it.
   host_peer_line0_ = host_start_line_ = host_anon_line_ = -1;
+  host_invite_line_ = -1;
 
   switch (screen_) {
     case Choose: {
@@ -3785,6 +3862,11 @@ void NetLobby::draw() {
           // so it lives with the room, and its twin is the in-game roster's
           // row of the same name. Drawn even with nobody seated: setting it
           // BEFORE anyone arrives is the whole point.
+          if (host_invite_offered()) {
+            host_invite_line_ = (int)lines.size();
+            lines.push_back(Typer::cursored(
+                "INVITE FRIENDS", host_row_kind(sel_row) == HostRowInvite));
+          }
           host_anon_line_ = (int)lines.size();
           {
             std::string anon = "ALLOW ANONYMOUS PLAYERS   ";
@@ -4181,8 +4263,14 @@ void NetLobby::draw() {
   // everything the transient status could ("RECONNECTING", "ROOM
   // FOUND..."); two WAITING lines just read as clutter. Errors go to
   // LobbyFailed, so nothing informative is lost.
+  // A pending invite has its own line instead of a timed status: it
+  // shows for as long as the invite waits, ahead of whatever transient
+  // status (RECONNECTING on a retry frame) would take the spot, and on the
+  // rejoin wait too, where it is news — it says how to take it.
+  bool invite_notice = invite_noted_ && Invites::has_pending();
   bool status_redundant = rejoin_mode_ && screen_ == RoomJoining;
-  if (status_ms_ > 0 && !status_.empty() && !status_redundant) {
+  if (invite_notice ||
+      (status_ms_ > 0 && !status_.empty() && !status_redundant)) {
     // Touch code entry: the usual status spot is behind the soft
     // keyboard; tuck it under the hint line instead.
     // CodeEntry hoists the status out of the bottom half on touch (soft
@@ -4205,7 +4293,11 @@ void NetLobby::draw() {
       if (sy > -320) sy = -320;
       if (sy < -360) sy = -360;
     }
-    Typer::draw_centered(0, sy, status_.c_str(), 15);
+    Typer::draw_centered(
+        0, sy,
+        invite_notice ? "INVITE RECEIVED - LEAVE THIS ROOM TO JOIN IT"
+                      : status_.c_str(),
+        15);
   }
 
   // Touch: the bottom strip is a tap zone (see touch_tap). Desktop: on the
@@ -4846,6 +4938,12 @@ void NetLobby::touch_tap(float nx, float ny) {
           } else {
             confirm();
           }
+          break;
+        }
+        if (host_invite_line_ >= 0 && row == host_invite_line_ &&
+            host_invite_row() >= 0) {
+          host_row_select(host_invite_row());
+          Invites::show_send();
           break;
         }
         if (host_anon_line_ >= 0 && row == host_anon_line_) {

@@ -34,6 +34,12 @@ for i in $(seq 1 $((SEATS - 1))); do
       room_fail "joiner$i never learned seat $s identity" "joiner$i"
   done
 done
+# The platform invite advertisement (Invites::set_joinable) comes down
+# once no seat is free: the last joiner's handshake holds the final seat
+# before the room fills and starts, so a shell Join can't answer ROOM FULL.
+grep -aq "invite - room not joinable (no seat free)" "$OUT/host.log" ||
+  room_fail "host never withdrew the invite advertisement when full" host
+
 for i in "${!ROOM_WINS[@]}"; do
   shot "${ROOM_WINS[$i]}" "nseat$SEATS-$(room_name "$i")"
 done

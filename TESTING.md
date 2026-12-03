@@ -223,6 +223,18 @@ continuations, remaps, and gamepad sampling. Both web JavaScript tests compile
 into a temporary directory when run standalone. In web CI they reuse the
 preceding TypeScript step's output via `NEWTONIA_WEB_JS=web/main.js`.
 
+### Invite seam unit test (no SDL needed)
+
+```sh
+g++ -std=c++11 -Wall -I. test/unit/invites_test.cpp invites.cpp -o /tmp/invites_test && /tmp/invites_test
+```
+
+The pending invite slot (`invites.cpp`): a code a game held and hands back
+with `restore_held` never overwrites a newer acceptance, in either order, and
+raises no window. Built a second time with `-DNEWTONIA_INVITES_BACKEND` and a
+counting backend: init/set_joinable/clear_joinable/send_available/show_send
+must all reach it. Runs in `linux.yml`.
+
 ### Room members message unit test (no SDL needed)
 
 ```sh
@@ -839,6 +851,10 @@ test/e2e/invite.sh   # host re-advertises the open slot on peer loss, clears on 
 test/e2e/invite_deadroom.sh # a +connect invite to a never-hosted code fast-fails to
                         # LobbyFailed ("cold invite failed") and never enters the
                         # rejoin retry/budget loop (the 60 s "waiting for host" hang)
+test/e2e/invite_ingame.sh # an invite accepted DURING a game (NEWTONIA_TEST_INVITE_MS
+                        # hook) pauses it and offers JOIN INVITE on the pause menu;
+                        # RESUME keeps playing, the row joins the room (no relay
+                        # needed: the join just finds no room)
 test/e2e/weapons_net.sh # PROTO 18: lance pulses + beam clones both ways (normal
                         # default netplay build; the driver sets the runtime hook
                         # NEWTONIA_NET_TEST_GRANT_WEAPONS=1 to stock both weapons.
