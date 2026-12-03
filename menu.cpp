@@ -369,8 +369,8 @@ static int menu_rows_top() {
 // screen (2026-12-03). There the title rides 40 higher with the band's
 // top 20 closer under it, the band reaches 80 lower (the high-score /
 // copyright cluster follows it down into the empty bottom margin, the
-// copyright a little further), doubling the air between the rows at the
-// same row size. Portrait's stretched band
+// copyright a little further), and the rows draw at 28: bigger labels
+// with nearly twice the air between them. Portrait's stretched band
 // already spaces them well and is unchanged.
 static int menu_rows_bottom() {
   if (menu_touch_landscape()) return -(menu_half_height() - 220);
@@ -1981,7 +1981,10 @@ bool Menu::show_options_row() const {
   return true;  // always available (was beta-gated)
 }
 
-int Menu::menu_row_size() { return is_touch_mode() ? 26 : 22; }
+int Menu::menu_row_size() {
+  if (!is_touch_mode()) return 22;
+  return menu_touch_landscape() ? 28 : 26;  // see menu_rows_bottom
+}
 
 // Touch draws bigger glyphs and no selection cursor; menu_row_at() mirrors
 // this exact geometry so taps land on what is drawn.
