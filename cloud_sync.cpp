@@ -1,5 +1,24 @@
 #include "cloud_sync.h"
 
+// The storage switch (cloud_sync.h) is shared by every backend: only a
+// console port installs one, so it lives outside the no-op guard below.
+namespace CloudSync {
+namespace {
+bool (*g_switch_pending)() = nullptr;
+void (*g_switch_apply)() = nullptr;
+}  // namespace
+void set_storage_switch(bool (*pending)(), void (*apply)()) {
+  g_switch_pending = pending;
+  g_switch_apply = apply;
+}
+bool storage_switch_pending() {
+  return g_switch_pending && g_switch_apply && g_switch_pending();
+}
+void switch_storage() {
+  if (g_switch_apply) g_switch_apply();
+}
+}  // namespace CloudSync
+
 // No-op backend for every build without a cloud store. iOS supplies the
 // real one in ios_cloud_sync.mm and Android in android_cloud_sync.cpp (both
 // builds compile this file too, hence the guard).

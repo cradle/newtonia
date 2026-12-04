@@ -59,4 +59,19 @@ void local_written(File f);
 void app_background();
 void app_foreground();
 
+// Storage that moves while the game runs. On a console the roaming files
+// live in a folder that belongs to the signed-in player, so a player who
+// signs in after launch (or signs out) changes which files are "the" save,
+// high score and stats. The platform installs two callbacks: pending()
+// says a move is waiting, apply() makes it. The menu asks only while its
+// top-level list is showing with nothing else open — the one point where
+// no game holds the files and nothing read from them is half on screen —
+// then flushes stats before the move and re-reads everything after it, so
+// a game in progress always finishes on the files it started with. With
+// nothing installed (every build but the console port) both are no-ops.
+// Shared by every backend; main thread only.
+void set_storage_switch(bool (*pending)(), void (*apply)());
+bool storage_switch_pending();
+void switch_storage();
+
 }  // namespace CloudSync

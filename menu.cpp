@@ -1370,11 +1370,23 @@ void Menu::draw() {
 // (the first iCloud sync on a new phone arrives a few seconds after
 // launch). Re-read what the ctor cached — only on the plain top-level
 // menu, so no row moves under a sub-screen or a confirm.
+//
+// The same re-read follows a storage switch (cloud_sync.h): a console
+// player who signed in after launch gets their own save and high score
+// here, and one who signed out gets the local files back. Stats are
+// flushed to the old files first and re-read from the new ones.
 void Menu::refresh_from_cloud() {
-  if (cloud_gen_ == CloudSync::local_generation()) return;
   if (options_mode_ || replays_mode_ || stats_mode_ || board_mode_ ||
-      quit_confirm_ || new_confirm_)
+      quit_confirm_ || new_confirm_ || is_finished())
     return;
+  bool moved = false;
+  if (CloudSync::storage_switch_pending()) {
+    Stats::flush();
+    CloudSync::switch_storage();
+    Stats::reload();
+    moved = true;
+  }
+  if (!moved && cloud_gen_ == CloudSync::local_generation()) return;
   cloud_gen_ = CloudSync::local_generation();
   bool had_save = has_save_, was_new = new_player_;
   high_score = load_high_score();
