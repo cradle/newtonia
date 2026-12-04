@@ -565,6 +565,10 @@ public class NewtoniaActivity extends SDLActivity {
     private static final String TAG = "Newtonia";
     private static final long RETIRE_WAIT_MS = 3000;
     private volatile boolean mRetired;
+    // Set once SDLActivity.onCreate has run SDL's JNI setup (the
+    // pause/resume semaphores and activity mutex), cleared when they are
+    // freed: by SDL's own onDestroy, or by the handoff below.
+    private boolean mOwnsJni;
 
     private void retireEarlierInstance() {
         SDLActivity earlier = mSingleton;
@@ -596,15 +600,32 @@ public class NewtoniaActivity extends SDLActivity {
                 Log.e(TAG, "the earlier game screen did not end; closing the app");
                 android.os.Process.killProcess(android.os.Process.myPid());
             }
-            // The rest of SDL's own onDestroy, which the retired instance
-            // skips: free the pause/resume semaphores and activity mutex
-            // before this instance's JNI setup makes new ones.
+            Log.i(TAG, "earlier game screen ended");
+        }
+        // The rest of SDL's own onDestroy, which the retired instance skips:
+        // free the pause/resume semaphores and activity mutex before this
+        // instance's JNI setup makes new ones. SDLActivity.onCreate sets
+        // them up before any surface exists, so an earlier screen owns them
+        // even when its SDL thread never started.
+        if (earlier instanceof NewtoniaActivity && ((NewtoniaActivity) earlier).mOwnsJni) {
+            ((NewtoniaActivity) earlier).mOwnsJni = false;
             try {
                 nativeQuit();
             } catch (Throwable t) {
                 Log.w(TAG, "native teardown of the earlier game screen failed: " + t);
             }
-            Log.i(TAG, "earlier game screen ended");
+        }
+        // SDL's HID manager is one static, reference-counted per activity:
+        // drop the earlier screen's reference now, before this instance
+        // acquires its own, and keep the retired screen's callbacks away
+        // from the replacement's (withoutHid below).
+        if (mHIDDeviceManager != null) {
+            try {
+                org.libsdl.app.HIDDeviceManager.release(mHIDDeviceManager);
+            } catch (Exception e) {
+                Log.w(TAG, "releasing the earlier HID manager failed: " + e);
+            }
+            mHIDDeviceManager = null;
         }
         // SDLMain.run finishes it when its thread ends; one whose thread
         // never started (a second launch before its surface was ready)
@@ -632,13 +653,31 @@ public class NewtoniaActivity extends SDLActivity {
     // calls (pause/resume of the SDL thread, focus, the onDestroy join and
     // nativeQuit). UI thread only, like every caller and like the new
     // instance's own SDL calls, so the switch can't be seen by anyone else.
-    private void retiredCall(Runnable r) {
-        boolean was = mBrokenLibraries;
-        mBrokenLibraries = true;
+    private void retiredCall(final Runnable r) {
+        withoutHid(new Runnable() {
+            public void run() {
+                boolean was = mBrokenLibraries;
+                mBrokenLibraries = true;
+                try {
+                    r.run();
+                } finally {
+                    mBrokenLibraries = was;
+                }
+            }
+        });
+    }
+
+    // SDLActivity's onPause/onResume freeze and thaw the static HID
+    // manager, and its onDestroy releases and clears it, all before any
+    // libraries check. For a retired screen that manager is the
+    // replacement's: hide it for the call. UI thread only, like the rest.
+    private static void withoutHid(Runnable r) {
+        org.libsdl.app.HIDDeviceManager held = mHIDDeviceManager;
+        mHIDDeviceManager = null;
         try {
             r.run();
         } finally {
-            mBrokenLibraries = was;
+            mHIDDeviceManager = held;
         }
     }
 
@@ -679,6 +718,8 @@ public class NewtoniaActivity extends SDLActivity {
     @Override
     protected void onDestroy() {
         if (!mRetired) {
+            // SDL's onDestroy frees the JNI resources (nativeQuit).
+            mOwnsJni = false;
             super.onDestroy();
             return;
         }
@@ -703,6 +744,7 @@ public class NewtoniaActivity extends SDLActivity {
         exportDeviceName();
         exportPcMode();
         super.onCreate(savedInstanceState);
+        mOwnsJni = !mBrokenLibraries;
 
         AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         if (am != null) {
@@ -773,7 +815,10 @@ public class NewtoniaActivity extends SDLActivity {
 
     @Override
     protected void onResume() {
-        if (mRetired) { super.onResume(); return; }
+        if (mRetired) {
+            withoutHid(new Runnable() { public void run() { NewtoniaActivity.super.onResume(); } });
+            return;
+        }
         super.onResume();
         // Refresh the Play Games backend's activity reference (a recreated
         // activity resumes before the native side re-runs its init) and
@@ -812,7 +857,7 @@ public class NewtoniaActivity extends SDLActivity {
                 if (multicastLock != null && multicastLock.isHeld())
                     multicastLock.release();
             } catch (Exception ignored) {}
-            super.onPause();
+            withoutHid(new Runnable() { public void run() { NewtoniaActivity.super.onPause(); } });
             return;
         }
         // Hand audio focus back so the app the player switches to (or the
