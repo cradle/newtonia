@@ -253,6 +253,21 @@ the turn-away rule: a refused member who joined later is listed to turn
 away and held, one who was there first refuses the room.
 Runs in linux.yml.
 
+### Mesh across a GL context restart (Linux, Xvfb)
+
+```sh
+bash test/unit/mesh_context.sh   # wraps itself in xvfb-run without a DISPLAY
+```
+
+Android re-enters `SDL_main` in the same process after a quit, so a static
+`Mesh` can outlive its GL context. The test uploads a mesh in one SDL GL
+context, shuts it down (`gles2_shutdown`) and opens a second, uploads a new
+mesh there, re-uploads the old one and checks the new mesh's GPU buffer
+still holds its own vertices. Before `Mesh::stale()` the old mesh wrote into
+buffer names the new context had handed out again, which is how the car's
+menu drew the animated copyright glyph in place of the high score
+(2026-12-04). Runs in linux.yml.
+
 ### One-hand touch gesture layer unit test (Linux, no SDL runtime needed)
 
 ```sh

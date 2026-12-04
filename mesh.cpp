@@ -331,7 +331,8 @@ Mesh::Mesh(Mesh&& o) noexcept
 #ifdef DESKTOP_COMPAT_GL
       vao_(o.vao_),
 #endif
-      groups_(std::move(o.groups_)), vertex_count_(o.vertex_count_) {
+      groups_(std::move(o.groups_)), vertex_count_(o.vertex_count_),
+      gen_(o.gen_) {
     o.vbo_pos_ = 0; o.vbo_col_ = 0;
 #ifdef DESKTOP_COMPAT_GL
     o.vao_ = 0;
@@ -345,7 +346,7 @@ Mesh::Mesh() : vbo_pos_(0), vbo_col_(0),
 #ifdef DESKTOP_COMPAT_GL
                vao_(0),
 #endif
-               vertex_count_(0) {
+               vertex_count_(0), gen_(gles2_context_generation()) {
     glGenBuffers(1, &vbo_pos_);
     glGenBuffers(1, &vbo_col_);
 #ifdef DESKTOP_COMPAT_GL
@@ -353,7 +354,14 @@ Mesh::Mesh() : vbo_pos_(0), vbo_col_(0),
 #endif
 }
 
+bool Mesh::stale() const {
+    return gen_ != gles2_context_generation();
+}
+
 Mesh::~Mesh() {
+    // A stale mesh's names were freed with their context; deleting them now
+    // would free whatever the current context has since given those names.
+    if (stale()) return;
     if (vbo_pos_) glDeleteBuffers(1, &vbo_pos_);
     if (vbo_col_) glDeleteBuffers(1, &vbo_col_);
 #ifdef DESKTOP_COMPAT_GL
@@ -367,6 +375,24 @@ Mesh::~Mesh() {
 }
 
 void Mesh::upload(const MeshBuilder& mb, GLenum usage) {
+    // Buffers from a context that has been shut down are not ours any more:
+    // the new context may already have handed the same names to other
+    // meshes, and writing into them draws THIS geometry in their place (a
+    // static copyright glyph showing up as the menu's high score after an
+    // Android quit and relaunch in one process). Forget them, never delete.
+    if (stale()) {
+#ifndef DESKTOP_COMPAT_GL
+        for (MeshGroup& g : groups_) { g.vbo_pos = 0; g.vbo_col = 0; }
+#endif
+        vbo_pos_ = 0; vbo_col_ = 0;
+        glGenBuffers(1, &vbo_pos_);
+        glGenBuffers(1, &vbo_col_);
+#ifdef DESKTOP_COMPAT_GL
+        vao_ = 0;
+        glGenVertexArrays(1, &vao_);
+#endif
+        gen_ = gles2_context_generation();
+    }
     // Keep existing per-group VBO ids so re-uploads (dynamic meshes rebuild
     // every frame) reuse them instead of a delete+gen pair per group — the
     // churn is measurable on mobile GL drivers. Extra old buffers are
@@ -470,7 +496,7 @@ void Mesh::upload(const MeshBuilder& mb, GLenum usage) {
 }
 
 void Mesh::draw_with_mvp(const float mvp[16], float point_size) const {
-    if (groups_.empty()) return;
+    if (groups_.empty() || stale()) return;
 
     const GLCompatProg* p = gles2_program_info();
 

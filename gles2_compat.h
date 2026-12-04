@@ -151,6 +151,14 @@ typedef double  GLclampd;
 void gles2_init();
 void gles2_shutdown();
 
+// Bumped by gles2_shutdown(): every GL object made before it belongs to a
+// context that is gone. Android re-enters SDL_main in the SAME process after
+// a quit (the car display's EXIT row), so a static Mesh can outlive its
+// context holding buffer names the new context hands out again to other
+// meshes. Mesh stamps this at upload and treats an older stamp as holding
+// no buffers at all (see Mesh::stale()).
+unsigned gles2_context_generation();
+
 // Returns the combined Projection × ModelView matrix (column-major, 16 floats).
 // Used by WarpPass on all platforms.
 void gles2_get_mvp(float mvp[16]);
