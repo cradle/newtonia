@@ -572,22 +572,59 @@ public class NewtoniaActivity extends SDLActivity {
         if (earlier == null || earlier == this || mBrokenLibraries) return;
         if (earlier instanceof NewtoniaActivity)
             ((NewtoniaActivity) earlier).mRetired = true;
-        if (thread == null || !thread.isAlive()) return;
-        Log.w(TAG, "an earlier game screen is still running; ending it first");
+        // SDL's audio-device callback is one static object, and this
+        // instance's SDL setup replaces it: unregister the earlier one now,
+        // while SDL still holds it (the earlier onDestroy could only reach
+        // the replacement).
         try {
-            nativeSendQuit();
-            thread.join(RETIRE_WAIT_MS);
-        } catch (Throwable t) {
-            Log.w(TAG, "ending the earlier game screen failed: " + t);
+            SDLAudioManager.release(earlier);
+        } catch (Exception e) {
+            Log.w(TAG, "releasing the earlier audio device callback failed: " + e);
         }
-        if (thread.isAlive()) {
-            // Starting a second SDL_main beside it is the deadlock above.
-            // Closing the app is better than a frozen screen: the next tap
-            // starts clean.
-            Log.e(TAG, "the earlier game screen did not end; closing the app");
-            android.os.Process.killProcess(android.os.Process.myPid());
+        if (thread != null && thread.isAlive()) {
+            Log.w(TAG, "an earlier game screen is still running; ending it first");
+            try {
+                nativeSendQuit();
+                thread.join(RETIRE_WAIT_MS);
+            } catch (Throwable t) {
+                Log.w(TAG, "ending the earlier game screen failed: " + t);
+            }
+            if (thread.isAlive()) {
+                // Starting a second SDL_main beside it is the deadlock above.
+                // Closing the app is better than a frozen screen: the next
+                // tap starts clean.
+                Log.e(TAG, "the earlier game screen did not end; closing the app");
+                android.os.Process.killProcess(android.os.Process.myPid());
+            }
+            // The rest of SDL's own onDestroy, which the retired instance
+            // skips: free the pause/resume semaphores and activity mutex
+            // before this instance's JNI setup makes new ones.
+            try {
+                nativeQuit();
+            } catch (Throwable t) {
+                Log.w(TAG, "native teardown of the earlier game screen failed: " + t);
+            }
+            Log.i(TAG, "earlier game screen ended");
         }
-        Log.i(TAG, "earlier game screen ended");
+        // SDLMain.run finishes it when its thread ends; one whose thread
+        // never started (a second launch before its surface was ready)
+        // must be finished here, or returning to it would show a screen
+        // whose callbacks are all switched off.
+        if (!earlier.isFinishing()) earlier.finish();
+    }
+
+    // SDLActivity.onStart/onStop/onPause/onResume write SDL's static
+    // native state (next state, "resume called") before they look at the
+    // libraries switch, so a retired instance's late call would stop the
+    // replacement's SDL thread from starting. Retired instances skip them.
+    @Override
+    protected void pauseNativeThread() {
+        if (!mRetired) super.pauseNativeThread();
+    }
+
+    @Override
+    protected void resumeNativeThread() {
+        if (!mRetired) super.resumeNativeThread();
     }
 
     // Runs a retired instance's SDLActivity callback with SDL's "libraries
@@ -628,18 +665,6 @@ public class NewtoniaActivity extends SDLActivity {
     }
 
     @Override
-    protected void onStart() {
-        if (mRetired) { retiredCall(new Runnable() { public void run() { NewtoniaActivity.super.onStart(); } }); return; }
-        super.onStart();
-    }
-
-    @Override
-    protected void onStop() {
-        if (mRetired) { retiredCall(new Runnable() { public void run() { NewtoniaActivity.super.onStop(); } }); return; }
-        super.onStop();
-    }
-
-    @Override
     public void onWindowFocusChanged(final boolean hasFocus) {
         if (mRetired) { retiredCall(new Runnable() { public void run() { NewtoniaActivity.super.onWindowFocusChanged(hasFocus); } }); return; }
         super.onWindowFocusChanged(hasFocus);
@@ -659,7 +684,8 @@ public class NewtoniaActivity extends SDLActivity {
         }
         retiredCall(new Runnable() { public void run() { NewtoniaActivity.super.onDestroy(); } });
         // SDLActivity.onDestroy unregisters SDL's audio-device callback,
-        // which is static and now belongs to the new instance: put it back.
+        // which is static and now the replacement's (the earlier one was
+        // released at the handoff): put the replacement's back.
         SDLActivity current = mSingleton;
         if (current != null && current != this) {
             try {
@@ -747,7 +773,7 @@ public class NewtoniaActivity extends SDLActivity {
 
     @Override
     protected void onResume() {
-        if (mRetired) { retiredCall(new Runnable() { public void run() { NewtoniaActivity.super.onResume(); } }); return; }
+        if (mRetired) { super.onResume(); return; }
         super.onResume();
         // Refresh the Play Games backend's activity reference (a recreated
         // activity resumes before the native side re-runs its init) and
@@ -786,7 +812,7 @@ public class NewtoniaActivity extends SDLActivity {
                 if (multicastLock != null && multicastLock.isHeld())
                     multicastLock.release();
             } catch (Exception ignored) {}
-            retiredCall(new Runnable() { public void run() { NewtoniaActivity.super.onPause(); } });
+            super.onPause();
             return;
         }
         // Hand audio focus back so the app the player switches to (or the

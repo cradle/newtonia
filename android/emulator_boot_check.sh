@@ -115,8 +115,19 @@ log2=logcat-second-screen.txt
 adb logcat -c || true
 adb logcat -b main,system,events,crash -v time > "$log2" 2>&1 &
 log2pid=$!
-adb shell am start --display "$display" -n "$ACTIVITY" > /dev/null
+start_out=$(adb shell am start -W --display "$display" -n "$ACTIVITY" 2>&1 | tr -d '\r')
+echo "$start_out" | sed 's/^/  am: /'
+if echo "$start_out" | grep -qE "^Error|Exception|Status: (error|timeout)"; then
+  kill "$log2pid" 2>/dev/null
+  echo "FAIL: the launch on display $display was refused"
+  exit 1
+fi
 sleep "${SECOND_SETTLE_S:-15}"
+# Newtonia must be the resumed activity ON that display: covers a refused
+# launch that left the original game running, and Android moving the task.
+on_display=$(adb shell dumpsys activity activities | tr -d '\r' | \
+  awk -v d="Display #$display" 'index($0, d)==1 {inside=1; next} /^ *Display #[0-9]+/ {inside=0} inside' | \
+  grep -E "ResumedActivity|mResumedActivity" | grep -c "$PKG")
 # A blocked main thread only becomes an ANR once input waits on it: tap the
 # new screen (the game ignores a lone tap on the menu's background), then
 # give the input timeout time to fire.
@@ -136,6 +147,7 @@ fail=
 grep -qE "am_anr.*$PKG|ANR in $PKG" "$log2" && { echo "FAIL: ANR on the second launch"; fail=1; }
 grep -A2 "FATAL EXCEPTION" "$log2" | grep -q "Process: $PKG" && { echo "FAIL: crash on the second launch"; fail=1; }
 [ -n "$pid2" ] || { echo "FAIL: $PKG is not running after the second launch"; fail=1; }
+[ "${on_display:-0}" -gt 0 ] || { echo "FAIL: $PKG is not the resumed activity on display $display"; fail=1; }
 if [ -n "$fail" ]; then
   grep -E "am_anr|wm_(on_|create|destroy|finish|task_moved)|earlier game screen|SDL|$PKG" "$log2" | tail -80
   exit 1
