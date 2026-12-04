@@ -341,17 +341,39 @@ static const OptRow &opt_row(int r) {
 static int menu_half_height() {
   return 600 + ((int)Typer::scaled_window_height - 600) / 2;
 }
-static int menu_title_y()     { return menu_half_height() - 190; }
+// Window dimensions, not Typer's scaled height: Typer normalizes against
+// an 800x600 reference, so a 1280x1024 landscape panel reads 640 there.
+static bool menu_touch_landscape() {
+  return is_touch_mode() && Typer::window_width >= Typer::window_height;
+}
+// Landscape touch lifts the title 40 (the space between the rows comes
+// from there and from the bottom margin; see menu_rows_bottom).
+static int menu_title_y() {
+  return menu_half_height() - (menu_touch_landscape() ? 150 : 190);
+}
 // Breathing room between the high-score / copyright cluster's lines in
 // portrait (0 in landscape — the classic layout keeps its tight stack).
 static int menu_cluster_pad() { return (menu_half_height() - 600) / 12; }
 // Top of the menu-row band: below the title (size 80 descends 160) with
 // deliberate air under it.
-static int menu_rows_top()    { return menu_title_y() - 210; }
+static int menu_rows_top() {
+  return menu_title_y() - (menu_touch_landscape() ? 180 : 210);
+}
 // Bottom of the menu-row band: desktop packs rows above the high-score
 // block; touch spreads them over a taller band (they're finger targets)
 // and the score block moves down to make room.
+// Landscape touch (a tablet or a car display held sideways) gives the row
+// band only the unstretched 600 half-height, and a full menu (CONTINUE
+// through STATS, seven rows) at the portrait row size packed the labels
+// almost edge to edge: an automotive review asked for more spacing on this
+// screen (2026-12-03). There the title rides 40 higher with the band's
+// top 30 closer under it, the band reaches 100 lower (the high-score /
+// copyright cluster follows it down into the empty bottom margin, the
+// copyright a little further), and the rows draw at 28: bigger labels
+// with nearly twice the air between them. Portrait's stretched band
+// already spaces them well and is unchanged.
 static int menu_rows_bottom() {
+  if (menu_touch_landscape()) return -(menu_half_height() - 200);
   return is_touch_mode() ? -(menu_half_height() - 300)
                          : -(menu_half_height() - 320);
 }
@@ -374,10 +396,13 @@ static int menu_high_score_num_y() {
 // touch / 80 desktop reproduce the classic -420); the fixed near-bottom
 // anchor otherwise.
 static int menu_copyright_y(bool has_high_score) {
+  // See menu_rows_bottom. None under the high-score cluster: the lower
+  // band already pushed it down, and the copyright keeps a margin.
+  int drop = (menu_touch_landscape() && !has_high_score) ? 40 : 0;
   if (has_high_score)
     return menu_high_score_num_y() - (is_touch_mode() ? 50 : 80) -
-           menu_cluster_pad();
-  return -(menu_half_height() - 180);
+           menu_cluster_pad() - drop;
+  return -(menu_half_height() - 180) - drop;
 }
 
 // ---- sub-screen (options/replays/board) portrait anchors ----
@@ -1956,7 +1981,10 @@ bool Menu::show_options_row() const {
   return true;  // always available (was beta-gated)
 }
 
-int Menu::menu_row_size() { return is_touch_mode() ? 26 : 22; }
+int Menu::menu_row_size() {
+  if (!is_touch_mode()) return 22;
+  return menu_touch_landscape() ? 28 : 26;  // see menu_rows_bottom
+}
 
 // Touch draws bigger glyphs and no selection cursor; menu_row_at() mirrors
 // this exact geometry so taps land on what is drawn.

@@ -122,10 +122,13 @@ NEWTONIA_FORCE_TOUCH=1 ./newtonia > "$GAMELOG" 2>&1 & PID=$!
 wait_for_menu || fail "touch: the game never reached the menu"
 W=$(xdotool search --name . 2>/dev/null | tail -1)
 # The touch menu ignores keys (touch_tap owns it): tap NEW GAME, the top
-# row, at its place in this driver's 1400x900 window. Retried: the
+# row, at its place in this driver's 1400x900 window. y=300 sits inside
+# NEW GAME's slot for 4-6 menu rows in the landscape touch layout (with
+# six rows the slot spans ~265..343 px; the old y=360 landed on ONLINE
+# once the 2026-12-03 spacing pass opened the rows up). Retried: the
 # first click into a fresh window can be spent on focus.
 for i in 1 2 3 4 5; do
-  xdotool mousemove --window $W 700 360 click 1; sleep 2
+  xdotool mousemove --window $W 700 300 click 1; sleep 2
   grep -aq "Presence: Level 1" "$GAMELOG" && break
 done
 grep -aq "Presence: Level 1" "$GAMELOG" || fail "touch: no game started"
