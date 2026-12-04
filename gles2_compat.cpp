@@ -847,7 +847,11 @@ const GLCompatProg* gles2_program_info() {
     return &info;
 }
 
+static unsigned s_context_generation = 0;
+unsigned gles2_context_generation() { return s_context_generation; }
+
 void gles2_shutdown() {
+    s_context_generation++;
     if (s_prog)    { glDeleteProgram(s_prog);    s_prog    = 0; }
     if (s_vbo_pos) { glDeleteBuffers(1, &s_vbo_pos); s_vbo_pos = 0; }
     if (s_vbo_col) { glDeleteBuffers(1, &s_vbo_col); s_vbo_col = 0; }

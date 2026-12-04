@@ -60,10 +60,27 @@ public final class PlayGamesSaves {
     private static final Handler sUiHandler = new Handler(Looper.getMainLooper());
 
     private static volatile Activity sActivity;
+    // Which native launch the next operation answers. Android can run
+    // SDL_main again in this same process after a quit; native counts its
+    // launches and passes the number to init(). Every copy and failure is
+    // tagged with the launch current when its operation STARTED, so a
+    // result of the last launch (an open still in flight at the quit, or a
+    // resume pull that began before native init) can't release the next
+    // launch's hold (PR #652 review).
+    private static volatile int sLaunch;
+    // UI thread only: the launch of the operation in progress. Taken when
+    // the saved game is actually opened (after the sign-in check), from the
+    // pull request it serves, so a request a newer launch made while an
+    // older operation was still checking sign-in is answered under the
+    // newer launch's tag instead of being consumed under the old one.
+    private static int sOpLaunch;
 
     // UI thread only.
     private static boolean sBusy;
-    private static boolean sPullWanted;
+    // The newest launch that wants a pull, -1 for none. A request and its
+    // launch are reserved together: a newer launch's request overwrites an
+    // older one still waiting (its pull serves both).
+    private static int sPullLaunch = -1;
     private static byte[] sPush;
     // Retries after a failure: sign-in often completes a few seconds after
     // launch, and a lost startup pull would leave the whole run unsynced
@@ -74,17 +91,17 @@ public final class PlayGamesSaves {
     private static boolean sRetryPosted;
 
     // android_cloud_sync.cpp: the saved game's bytes (empty = just created).
-    private static native void nativeCloudData(byte[] data);
+    private static native void nativeCloudData(byte[] data, int launch);
     // android_cloud_sync.cpp: two bundles folded into one. Any thread.
     private static native byte[] nativeMergeBundles(byte[] a, byte[] b);
     // android_cloud_sync.cpp: an attempt ended without a copy, so the
     // menu's launch hold (CloudSync::first_sync_pending) stops waiting.
-    private static native void nativeSyncFailed();
+    private static native void nativeSyncFailed(int launch);
 
     // UI thread only. Never throws: it runs inside listeners.
     private static void syncFailed() {
         try {
-            nativeSyncFailed();
+            nativeSyncFailed(sOpLaunch);
         } catch (Throwable t) {
             Log.w(TAG, "reporting the failed sync failed", t);
         }
@@ -92,9 +109,12 @@ public final class PlayGamesSaves {
 
     private PlayGamesSaves() {}
 
-    // Native entry point (game thread), from CloudSync::init().
-    public static void init(Activity activity) {
+    // Native entry point (game thread), from CloudSync::init(), which arms
+    // the launch hold first. Runs on every launch, re-entries included: the
+    // pull it asks for is the one that answers this launch.
+    public static void init(Activity activity, int launch) {
         sActivity = activity;
+        sLaunch = launch;
         requestPull();
     }
 
@@ -117,9 +137,10 @@ public final class PlayGamesSaves {
     }
 
     private static void requestPull() {
+        final int launch = sLaunch;
         sUiHandler.post(new Runnable() {
             @Override public void run() {
-                sPullWanted = true;
+                if (launch > sPullLaunch) sPullLaunch = launch;
                 sRetry = 0;
                 pump();
             }
@@ -128,10 +149,11 @@ public final class PlayGamesSaves {
 
     // UI thread only: start the next operation if none is running.
     private static void pump() {
-        if (sBusy || (!sPullWanted && sPush == null)) return;
+        if (sBusy || (sPullLaunch < 0 && sPush == null)) return;
         final Activity activity = sActivity;
         if (activity == null) return;
         sBusy = true;
+        sOpLaunch = sPullLaunch >= 0 ? sPullLaunch : sLaunch;
         try {
             // Executor-less listener on purpose, as in PlayGamesAchievements:
             // the activity-scoped overload detaches at onStop and would wedge
@@ -156,10 +178,12 @@ public final class PlayGamesSaves {
                     if (sRetry > 0) Log.i(TAG, "signed in to Play Games after "
                             + (sRetry + 1) + " attempts");
                     SnapshotsClient client = PlayGames.getSnapshotsClient(activity);
-                    if (sPullWanted) {
-                        sPullWanted = false;
+                    if (sPullLaunch >= 0) {
+                        sOpLaunch = sPullLaunch;
+                        sPullLaunch = -1;
                         open(client, null);
                     } else {
+                        sOpLaunch = sLaunch;
                         byte[] data = sPush;
                         sPush = null;
                         open(client, data);
@@ -234,6 +258,16 @@ public final class PlayGamesSaves {
         Log.i(TAG, "this Play Games profile has no Saved Games access; sync waits for the next resume");
         syncFailed();
         sBusy = false;
+        // This launch's retry stays parked, but a newer launch's pull that
+        // queued behind the open gets its own attempt now, so its hold sees
+        // a failure (or a copy) at once instead of waiting out the cap.
+        if (newerPullWaiting()) pump();
+    }
+
+    // UI thread only: a pull is waiting for a launch newer than the
+    // operation that just ended.
+    private static boolean newerPullWaiting() {
+        return sPullLaunch > sOpLaunch;
     }
 
     // UI thread only. ok: move on to whatever else is waiting now. After a
@@ -247,8 +281,15 @@ public final class PlayGamesSaves {
             return;
         }
         syncFailed();
+        // A newer launch's pull is waiting behind the attempt that just
+        // failed: it doesn't inherit this launch's backoff.
+        if (newerPullWaiting()) {
+            sRetry = 0;
+            pump();
+            return;
+        }
         if (sRetryPosted || sRetry >= RETRY_MS.length) return;
-        if (!sPullWanted && sPush == null) return;
+        if (sPullLaunch < 0 && sPush == null) return;
         sRetryPosted = true;
         sUiHandler.postDelayed(new Runnable() {
             @Override public void run() {
@@ -379,7 +420,7 @@ public final class PlayGamesSaves {
     }
 
     private static void deliver(byte[] data) {
-        nativeCloudData(data);
+        nativeCloudData(data, sOpLaunch);
     }
 
     // A push that failed waits for the next resume or write; folding makes
@@ -387,7 +428,7 @@ public final class PlayGamesSaves {
     private static void failed(byte[] push) {
         // pump() cleared the want before opening: put a failed pull back,
         // or the startup read is lost and this run never syncs.
-        if (push == null) sPullWanted = true;
+        if (push == null && sPullLaunch < sOpLaunch) sPullLaunch = sOpLaunch;
         if (push != null) {
             // Merge into whatever newer push arrived meanwhile.
             sPush = sPush == null ? push : merge(sPush, push);

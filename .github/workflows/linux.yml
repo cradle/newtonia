@@ -98,6 +98,15 @@ jobs:
       - name: Private relay startup regression test
         run: python3 test/unit/e2e_relay_startup.py
 
+      - name: Android cloud-save launch hold across relaunches
+        run: bash test/unit/android_cloud_sync.sh
+
+      - name: Play Games saved-game scheduler across relaunches
+        run: bash test/unit/play_games_saves.sh
+
+      - name: Mesh across a GL context restart regression test
+        run: xvfb-run -a bash test/unit/mesh_context.sh
+
       - name: One-hand touch gesture layer unit test
         run: bash test/unit/touch_one_hand.sh
 

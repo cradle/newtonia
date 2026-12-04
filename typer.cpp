@@ -649,7 +649,9 @@ void Typer::init_meshes() {
 void Typer::draw_button(float x, float y, char c, float size) {
   static Mesh circle_mesh;
   static bool circle_initialized = false;
-  if (!circle_initialized) {
+  // stale(): built once per GL context, not once per process (Android
+  // re-enters SDL_main in the same process after a quit).
+  if (!circle_initialized || circle_mesh.stale()) {
     circle_initialized = true;
     MeshBuilder mb;
     mb.begin(GL_LINE_LOOP); mb.color(1,1,1);
@@ -766,7 +768,7 @@ void Typer::draw(float x, float y, char character, float size, int time) {
       static Mesh q_arc;
       static Mesh q_dot;
       static bool q_init = false;
-      if (!q_init) {
+      if (!q_init || q_arc.stale()) {  // once per GL context, as draw_button
         q_init = true;
         { MeshBuilder mb; mb.color(1,1,1);
           mb.begin(GL_LINE_STRIP);

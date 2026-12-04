@@ -150,6 +150,13 @@ public:
 
     bool empty() const { return groups_.empty(); }
 
+    // True when this mesh's buffers belong to a GL context that has since
+    // been shut down (gles2_context_generation moved on). A stale mesh draws
+    // nothing, deletes nothing, and its next upload() starts from fresh
+    // buffer names. Meshes built once and kept (static glyphs) re-upload
+    // when this is set.
+    bool stale() const;
+
 private:
     void draw_internal(float point_size) const;
     void draw_with_mvp(const float mvp[16], float point_size) const;
@@ -161,6 +168,7 @@ private:
 #endif
     std::vector<MeshGroup> groups_;
     int vertex_count_;
+    unsigned gen_;  // gles2_context_generation() its buffers belong to
 
     // CPU-side copy of vertex data retained for line-mode groups so that
     // draw_with_mvp() can call gles2_draw_thick_lines_mvp() at draw time.

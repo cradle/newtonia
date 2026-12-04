@@ -527,6 +527,9 @@ extern "C" int SDL_main(int argc, char *argv[]) {
     (void)argc; (void)argv;
     SDL_SetAssertionHandler(android_assert_handler, NULL);  // before any SDL call that can assert
     s_running = true;  // reset in case process was kept alive after a previous quit
+    // Same reason: the last run's applied focus level would make the first
+    // apply below a no-op against a mixer that has just been reopened.
+    s_audio_focus_applied = -1;
     srand(time(NULL));
 
     // Let SDL2 auto-select the best audio backend: AAudio on API 26+ (which
@@ -1016,8 +1019,14 @@ extern "C" int SDL_main(int argc, char *argv[]) {
         }
     }
 
-    // Cleanup
+    // Cleanup. Release any held touch input first: g_touch_controls is a
+    // global that outlives this run (SDL_main can run again in the same
+    // process), and its stamps are SDL ticks, which restart at zero with
+    // the next SDL_Init, so a held-deflection window or deferred key-up left
+    // armed here would read as live for as long as this run lasted.
+    touch_controls_reset(s_game);
     delete s_game;
+    s_game = nullptr;
     Asteroid::free_sounds();
     Typer::cleanup();
     gles2_shutdown();
