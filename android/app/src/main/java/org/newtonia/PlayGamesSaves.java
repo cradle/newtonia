@@ -60,6 +60,16 @@ public final class PlayGamesSaves {
     private static final Handler sUiHandler = new Handler(Looper.getMainLooper());
 
     private static volatile Activity sActivity;
+    // Which native launch the next operation answers. Android can run
+    // SDL_main again in this same process after a quit; native counts its
+    // launches and passes the number to init(). Every copy and failure is
+    // tagged with the launch current when its operation STARTED, so a
+    // result of the last launch (an open still in flight at the quit, or a
+    // resume pull that began before native init) can't release the next
+    // launch's hold (PR #652 review).
+    private static volatile int sLaunch;
+    // UI thread only: the launch of the operation in progress.
+    private static int sOpLaunch;
 
     // UI thread only.
     private static boolean sBusy;
@@ -74,17 +84,17 @@ public final class PlayGamesSaves {
     private static boolean sRetryPosted;
 
     // android_cloud_sync.cpp: the saved game's bytes (empty = just created).
-    private static native void nativeCloudData(byte[] data);
+    private static native void nativeCloudData(byte[] data, int launch);
     // android_cloud_sync.cpp: two bundles folded into one. Any thread.
     private static native byte[] nativeMergeBundles(byte[] a, byte[] b);
     // android_cloud_sync.cpp: an attempt ended without a copy, so the
     // menu's launch hold (CloudSync::first_sync_pending) stops waiting.
-    private static native void nativeSyncFailed();
+    private static native void nativeSyncFailed(int launch);
 
     // UI thread only. Never throws: it runs inside listeners.
     private static void syncFailed() {
         try {
-            nativeSyncFailed();
+            nativeSyncFailed(sOpLaunch);
         } catch (Throwable t) {
             Log.w(TAG, "reporting the failed sync failed", t);
         }
@@ -92,9 +102,12 @@ public final class PlayGamesSaves {
 
     private PlayGamesSaves() {}
 
-    // Native entry point (game thread), from CloudSync::init().
-    public static void init(Activity activity) {
+    // Native entry point (game thread), from CloudSync::init(), which arms
+    // the launch hold first. Runs on every launch, re-entries included: the
+    // pull it asks for is the one that answers this launch.
+    public static void init(Activity activity, int launch) {
         sActivity = activity;
+        sLaunch = launch;
         requestPull();
     }
 
@@ -132,6 +145,7 @@ public final class PlayGamesSaves {
         final Activity activity = sActivity;
         if (activity == null) return;
         sBusy = true;
+        sOpLaunch = sLaunch;
         try {
             // Executor-less listener on purpose, as in PlayGamesAchievements:
             // the activity-scoped overload detaches at onStop and would wedge
@@ -379,7 +393,7 @@ public final class PlayGamesSaves {
     }
 
     private static void deliver(byte[] data) {
-        nativeCloudData(data);
+        nativeCloudData(data, sOpLaunch);
     }
 
     // A push that failed waits for the next resume or write; folding makes

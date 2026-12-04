@@ -253,6 +253,21 @@ the turn-away rule: a refused member who joined later is listed to turn
 away and held, one who was there first refuses the room.
 Runs in linux.yml.
 
+### Android cloud-save launch hold across relaunches (Linux, JDK headers)
+
+```sh
+bash test/unit/android_cloud_sync.sh
+```
+
+Builds `android_cloud_sync.cpp` for the host with the Android defines
+against a fake `JNIEnv` that plays `PlayGamesSaves`, and walks four
+launches in one process: the hold is armed before each launch's pull is
+asked for; a copy from the last launch (in flight at the quit) neither
+releases the new hold nor lets it push; a failure from the last launch
+(the resume pull that starts before native init) doesn't release it while
+this launch's own failure does at once; and the five-second cap still
+bounds a pull that never answers. Runs in linux.yml.
+
 ### Mesh across a GL context restart (Linux, Xvfb)
 
 ```sh

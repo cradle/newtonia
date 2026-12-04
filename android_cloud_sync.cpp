@@ -57,21 +57,31 @@ bool g_dirty = false;      // g_val differs from what the cloud holds
 bool g_started = false;
 uint32_t g_generation = 0;
 
+// This launch's number. Android runs SDL_main again in the same process
+// after a quit (the car display's EXIT row), with this file's state intact;
+// init() counts the launches and hands the number to the Java side, which
+// tags every copy and failure with the launch its operation STARTED under.
+// Only this launch's results release this launch's hold or let it push: a
+// copy from the last launch can still be in flight at the quit, and the
+// resume pull NewtoniaActivity starts before native init belongs to the
+// last launch too (PR #652 review). Game thread only.
+int g_launch = 0;
+
 // The launch hold (cloud_sync.h first_sync_pending): set when the bridge
 // starts, cleared for good by the first copy, by the Java side's first
 // failed attempt (g_sync_failed), or by the CLOUD_HOLD_MS cap.
 bool g_first_pending = false;
 bool g_first_copy = false;  // any copy drained this run, readable or not
 Uint32 g_hold_start = 0;
-std::atomic<bool> g_sync_failed(false);
+std::atomic<int> g_sync_failed(-1);  // launch of the last failed attempt
 
 // Copies delivered by the Java side (UI thread), drained by poll().
 std::mutex g_inbox_mutex;
-std::vector<std::string> g_inbox;
+std::vector<std::pair<int, std::string> > g_inbox;  // (launch, bytes)
 std::atomic<bool> g_pending(false);
 
 jclass g_bridge = NULL;     // global ref to PlayGamesSaves
-jmethodID g_init = NULL;    // static void init(Activity)
+jmethodID g_init = NULL;    // static void init(Activity, int launch)
 jmethodID g_push = NULL;    // static void push(byte[])
 
 bool clear_exception(JNIEnv *env) {
@@ -180,7 +190,8 @@ void push_if_dirty() {
 // for one just created.
 extern "C" JNIEXPORT void JNICALL
 Java_org_newtonia_PlayGamesSaves_nativeCloudData(JNIEnv *env, jclass,
-                                                 jbyteArray data) {
+                                                 jbyteArray data,
+                                                 jint launch) {
   std::string b;
   if (data) {
     jsize n = env->GetArrayLength(data);
@@ -192,7 +203,7 @@ Java_org_newtonia_PlayGamesSaves_nativeCloudData(JNIEnv *env, jclass,
     }
   }
   std::lock_guard<std::mutex> lock(g_inbox_mutex);
-  g_inbox.push_back(b);
+  g_inbox.push_back(std::make_pair((int)launch, b));
   g_pending = true;
 }
 
@@ -200,8 +211,9 @@ Java_org_newtonia_PlayGamesSaves_nativeCloudData(JNIEnv *env, jclass,
 // copy (offline, signed out, sign-in declined, no Saved Games access). The
 // Java side keeps retrying, but the launch hold stops waiting for it.
 extern "C" JNIEXPORT void JNICALL
-Java_org_newtonia_PlayGamesSaves_nativeSyncFailed(JNIEnv *, jclass) {
-  g_sync_failed = true;
+Java_org_newtonia_PlayGamesSaves_nativeSyncFailed(JNIEnv *, jclass,
+                                                  jint launch) {
+  g_sync_failed = (int)launch;
 }
 
 // PlayGamesSaves.nativeMergeBundles (UI thread): two copies of the bundle
@@ -235,45 +247,42 @@ namespace CloudSync {
 // SDK the Java side relies on). The first copy arrives asynchronously, so
 // nothing merges here; poll() does it when the copy lands.
 void init() {
-  if (g_started) {
-    // Re-entry: Android runs SDL_main again in the same process after a
-    // quit (the car display's EXIT row), with this file's state intact.
-    // The bridge is already up and NewtoniaActivity.onResume has asked for
-    // a fresh copy, but the launch hold must arm again, or NEW GAME is open
-    // over a local save another device may have moved past while we were
-    // away, the case the hold exists for. A copy from the last run doesn't
-    // count either: pushes wait for this run's.
-    if (g_bridge) {
-      g_have_copy = false;
-      g_first_copy = false;
-      g_sync_failed = false;
-      g_first_pending = true;
-      g_hold_start = SDL_GetTicks();
-    }
-    return;
-  }
-  g_started = true;
   JNIEnv *env = (JNIEnv *)SDL_AndroidGetJNIEnv();
   jobject activity = (jobject)SDL_AndroidGetActivity();
+  if (g_started) {
+    // Re-entry: a new launch in the same process. The last launch's copy
+    // proves nothing about now, so pushes wait and the hold arms again.
+    g_launch++;
+    g_have_copy = false;
+  }
+  g_started = true;
   if (!env || !activity) {
     SDL_Log("cloud-sync: no JNI activity, sync off");
+    g_first_pending = false;
     return;
   }
-  jclass cls = resolve_bridge_class(env, activity);
-  if (cls) {
-    g_init = env->GetStaticMethodID(cls, "init", "(Landroid/app/Activity;)V");
-    clear_exception(env);
-    g_push = env->GetStaticMethodID(cls, "push", "([B)V");
-    if (!clear_exception(env) && g_init && g_push)
-      g_bridge = (jclass)env->NewGlobalRef(cls);
-    env->DeleteLocalRef(cls);
+  if (!g_bridge) {
+    jclass cls = resolve_bridge_class(env, activity);
+    if (cls) {
+      g_init = env->GetStaticMethodID(cls, "init",
+                                      "(Landroid/app/Activity;I)V");
+      clear_exception(env);
+      g_push = env->GetStaticMethodID(cls, "push", "([B)V");
+      if (!clear_exception(env) && g_init && g_push)
+        g_bridge = (jclass)env->NewGlobalRef(cls);
+      env->DeleteLocalRef(cls);
+    }
   }
   if (g_bridge) {
+    // Arm the hold BEFORE asking for the pull that answers it, so a fast
+    // failure or copy can only ever land on an armed hold.
     g_first_pending = true;
+    g_first_copy = false;
     g_hold_start = SDL_GetTicks();
-    env->CallStaticVoidMethod(g_bridge, g_init, activity);
+    env->CallStaticVoidMethod(g_bridge, g_init, activity, (jint)g_launch);
     clear_exception(env);
   } else {
+    g_first_pending = false;
     SDL_Log("cloud-sync: PlayGamesSaves bridge unavailable, sync off");
   }
   env->DeleteLocalRef(activity);
@@ -281,10 +290,20 @@ void init() {
 
 bool poll() {
   if (!g_started || !g_pending.exchange(false)) return false;
-  std::vector<std::string> copies;
+  std::vector<std::pair<int, std::string> > tagged;
   {
     std::lock_guard<std::mutex> lock(g_inbox_mutex);
-    copies.swap(g_inbox);
+    tagged.swap(g_inbox);
+  }
+  // A copy from an earlier launch is dropped: this launch's own pull is
+  // already on its way and carries everything it did.
+  std::vector<std::string> copies;
+  for (size_t i = 0; i < tagged.size(); i++) {
+    if (tagged[i].first == g_launch)
+      copies.push_back(tagged[i].second);
+    else
+      SDL_Log("cloud-sync: dropped a copy from launch %d (this is %d)",
+              tagged[i].first, g_launch);
   }
   if (!copies.empty()) g_first_copy = true;
   // Pending in-memory counters go to disk first, so the merge sees them.
@@ -320,7 +339,8 @@ bool first_sync_pending() {
   if (!g_first_pending) return false;
   Uint32 waited = SDL_GetTicks() - g_hold_start;
   const char *why = g_first_copy             ? "first copy merged"
-                    : g_sync_failed.load()   ? "first attempt failed"
+                    : g_sync_failed.load() == g_launch
+                                             ? "first attempt failed"
                     : waited >= CLOUD_HOLD_MS ? "timed out"
                                               : NULL;
   if (!why) return true;
