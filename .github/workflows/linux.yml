@@ -101,6 +101,9 @@ jobs:
       - name: Android cloud-save launch hold across relaunches
         run: bash test/unit/android_cloud_sync.sh
 
+      - name: Play Games saved-game scheduler across relaunches
+        run: bash test/unit/play_games_saves.sh
+
       - name: Mesh across a GL context restart regression test
         run: xvfb-run -a bash test/unit/mesh_context.sh
 

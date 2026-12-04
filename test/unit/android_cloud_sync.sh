@@ -7,7 +7,14 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 OUT=$(mktemp -d /tmp/newtonia-acs-build.XXXXXX)
 trap 'rm -rf "$OUT"' EXIT
-JNI_H=$(find /usr/lib/jvm "${JAVA_HOME:-/nonexistent}" -name jni.h 2>/dev/null | head -1)
+# Search only the directories that exist: under pipefail a find over a
+# missing JAVA_HOME (or no /usr/lib/jvm) would end the script right here.
+JNI_H=
+for d in "${JAVA_HOME:-}" /usr/lib/jvm; do
+  [ -n "$d" ] && [ -d "$d" ] || continue
+  JNI_H=$(find "$d" -name jni.h -print -quit 2>/dev/null || true)
+  [ -n "$JNI_H" ] && break
+done
 [ -n "$JNI_H" ] || { echo "android_cloud_sync.sh: no jni.h (install a JDK)"; exit 1; }
 JNIDIR=$(dirname "$JNI_H")
 SDL_CFLAGS=$(sdl2-config --cflags 2>/dev/null || echo -I/usr/include/SDL2)

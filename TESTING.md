@@ -268,6 +268,24 @@ releases the new hold nor lets it push; a failure from the last launch
 this launch's own failure does at once; and the five-second cap still
 bounds a pull that never answers. Runs in linux.yml.
 
+### Play Games saved-game scheduler across relaunches (Linux, JDK)
+
+```sh
+bash test/unit/play_games_saves.sh
+```
+
+Compiles the real `PlayGamesSaves.java` for the JVM against hand-written
+stubs of the Android and Play Games classes it touches
+(`test/unit/play_games_saves/stubs`), with its three natives redirected to
+a recorder, and completes the sign-in and open tasks by hand. Each
+scenario runs in a fresh JVM, since the class's statics surviving a
+relaunch are the point: an ordinary launch shares one open; a relaunch
+while the last launch's sign-in check is pending still gets a copy tagged
+with its own launch; a relaunch while the last launch's open is in flight
+gets its own attempt as soon as that open fails, instead of waiting for
+the next resume; and a sign-in failure doesn't push the new launch onto
+the retry timer. Runs in linux.yml.
+
 ### Mesh across a GL context restart (Linux, Xvfb)
 
 ```sh
