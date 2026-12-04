@@ -235,7 +235,23 @@ namespace CloudSync {
 // SDK the Java side relies on). The first copy arrives asynchronously, so
 // nothing merges here; poll() does it when the copy lands.
 void init() {
-  if (g_started) return;
+  if (g_started) {
+    // Re-entry: Android runs SDL_main again in the same process after a
+    // quit (the car display's EXIT row), with this file's state intact.
+    // The bridge is already up and NewtoniaActivity.onResume has asked for
+    // a fresh copy, but the launch hold must arm again, or NEW GAME is open
+    // over a local save another device may have moved past while we were
+    // away, the case the hold exists for. A copy from the last run doesn't
+    // count either: pushes wait for this run's.
+    if (g_bridge) {
+      g_have_copy = false;
+      g_first_copy = false;
+      g_sync_failed = false;
+      g_first_pending = true;
+      g_hold_start = SDL_GetTicks();
+    }
+    return;
+  }
   g_started = true;
   JNIEnv *env = (JNIEnv *)SDL_AndroidGetJNIEnv();
   jobject activity = (jobject)SDL_AndroidGetActivity();

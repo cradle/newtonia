@@ -29,6 +29,9 @@ const Feel FEEL[Haptics::EVENT_COUNT] = {
   { 0xFFFF, 0x9000, 450, 180, 255 },  // DEATH
 };
 
+// The longest window any feel above opens (DEATH on a pad).
+const Uint32 MAX_FEEL_MS = 1000;
+
 // One buzz at a time per motor: a weaker event inside a stronger one's
 // window is dropped rather than replacing it.
 struct Busy {
@@ -36,7 +39,14 @@ struct Busy {
   int strength = -1;
   bool take(Haptics::Event e, Uint32 ms) {
     Uint32 now = SDL_GetTicks();
-    if ((int)e < strength && (Sint32)(until - now) > 0) return false;
+    // A window can only run as long as the longest feel; one further out
+    // than that is a stamp from before SDL's clock restarted (Android
+    // re-enters SDL_main in one process, and SDL_Init starts the ticks at
+    // zero again), which would otherwise mute every weaker buzz for as long
+    // as the last run had been going.
+    Sint32 left = (Sint32)(until - now);
+    if ((int)e < strength && left > 0 && left <= (Sint32)MAX_FEEL_MS)
+      return false;
     strength = (int)e;
     until = now + ms;
     return true;
