@@ -279,5 +279,8 @@ jobs:
             logcat-automotive-full.txt
             dumpsys-activities.txt
             automotive.png
+            logcat-second-screen.txt
+            dumpsys-second-screen.txt
+            second-screen.png
           retention-days: 7
           if-no-files-found: ignore

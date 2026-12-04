@@ -88,3 +88,68 @@ if [ -n "$fail" ]; then
 fi
 grep -E "SDL_CreateWindow|GL|Mix opened|Car display" "$log" | head -10
 echo "AUTOMOTIVE BOOT PASS"
+
+# Second screen. Android can create a second NewtoniaActivity while the first
+# is alive (an Android Auto car launch did, 2026-12-04): SDL2 runs one native
+# game per process, so the two deadlocked and the phone showed a black screen
+# and then "isn't responding". NewtoniaActivity.retireEarlierInstance ends the
+# old game before the new one starts. Here the game is started again on a
+# second display while it runs on the first, which is how a car launch
+# reaches a running game; fail on an ANR or on a game that is no longer
+# running. The emulator may instead MOVE the existing screen to the new
+# display (no second instance), which the log says.
+[ "${SECOND_SCREEN:-1}" = 1 ] || exit 0
+adb shell settings put global overlay_display_devices 1280x720/160
+display=
+for _ in $(seq 1 20); do
+  display=$(adb shell dumpsys display | grep -oE "mDisplayId=[0-9]+" | grep -v "mDisplayId=0$" | head -1 | cut -d= -f2)
+  [ -n "$display" ] && break
+  sleep 1
+done
+if [ -z "$display" ]; then
+  echo "NOTE: no second display appeared; second-screen check skipped"
+  exit 0
+fi
+echo "Second display $display"
+log2=logcat-second-screen.txt
+adb logcat -c || true
+adb logcat -b main,system,events,crash -v time > "$log2" 2>&1 &
+log2pid=$!
+start_out=$(adb shell am start -W --display "$display" -n "$ACTIVITY" 2>&1 | tr -d '\r')
+echo "$start_out" | sed 's/^/  am: /'
+if echo "$start_out" | grep -qE "^Error|Exception|Status: (error|timeout)"; then
+  kill "$log2pid" 2>/dev/null
+  echo "FAIL: the launch on display $display was refused"
+  exit 1
+fi
+sleep "${SECOND_SETTLE_S:-15}"
+# Newtonia must be the resumed activity ON that display: covers a refused
+# launch that left the original game running, and Android moving the task.
+on_display=$(adb shell dumpsys activity activities | tr -d '\r' | \
+  awk -v d="Display #$display" 'index($0, d)==1 {inside=1; next} /^ *Display #[0-9]+/ {inside=0} inside' | \
+  grep -E "ResumedActivity|mResumedActivity" | grep -c "$PKG")
+# A blocked main thread only becomes an ANR once input waits on it: tap the
+# new screen (the game ignores a lone tap on the menu's background), then
+# give the input timeout time to fire.
+adb shell input -d "$display" tap 5 5 > /dev/null 2>&1 || adb shell input tap 5 5 > /dev/null 2>&1
+sleep 15
+adb exec-out screencap -p > second-screen.png 2>/dev/null || true
+pid2=$(adb shell pidof "$PKG" | tr -d '\r')
+adb shell dumpsys activity activities > dumpsys-second-screen.txt 2>&1
+kill "$log2pid" 2>/dev/null
+wait "$log2pid" 2>/dev/null
+adb shell settings delete global overlay_display_devices > /dev/null 2>&1
+
+grep -q "earlier game screen ended" "$log2" && \
+  echo "Second instance created: the earlier game screen was ended first"
+grep -q "wm_task_moved\|wm_task_to_front" "$log2" && echo "NOTE: Android moved the running screen"
+fail=
+grep -qE "am_anr.*$PKG|ANR in $PKG" "$log2" && { echo "FAIL: ANR on the second launch"; fail=1; }
+grep -A2 "FATAL EXCEPTION" "$log2" | grep -q "Process: $PKG" && { echo "FAIL: crash on the second launch"; fail=1; }
+[ -n "$pid2" ] || { echo "FAIL: $PKG is not running after the second launch"; fail=1; }
+[ "${on_display:-0}" -gt 0 ] || { echo "FAIL: $PKG is not the resumed activity on display $display"; fail=1; }
+if [ -n "$fail" ]; then
+  grep -E "am_anr|wm_(on_|create|destroy|finish|task_moved)|earlier game screen|SDL|$PKG" "$log2" | tail -80
+  exit 1
+fi
+echo "SECOND SCREEN PASS"
