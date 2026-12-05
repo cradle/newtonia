@@ -74,4 +74,15 @@ void set_storage_switch(bool (*pending)(), void (*apply)());
 bool storage_switch_pending();
 void switch_storage();
 
+// The account switch, for a platform whose rules want the player able to
+// change who is playing from inside the game. While `offered` says yes the
+// menu shows a SWITCH PROFILE row, and picking it calls `request`: the
+// platform shows its own account picker and, when another player is picked,
+// moves the files through the storage switch above. Offered only on the
+// menu, so no game is running when the player changes. With nothing
+// installed the row never shows. Main thread only.
+void set_account_switch(bool (*offered)(), void (*request)());
+bool account_switch_offered();
+void request_account_switch();
+
 }  // namespace CloudSync

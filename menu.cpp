@@ -1313,6 +1313,7 @@ void Menu::draw() {
       if (show_replays_row()) rows.push_back("REPLAYS");
       if (show_board_row()) rows.push_back("LEADERBOARD");
       if (show_stats_row()) rows.push_back("STATS");
+      if (show_account_row()) rows.push_back("SWITCH PROFILE");
       if (show_exit_row()) rows.push_back("EXIT");
       const bool held = CloudSync::first_sync_pending();
       std::vector<bool> dimmed(rows.size(), false);
@@ -1715,6 +1716,8 @@ void Menu::nav_input(unsigned char key, PadId src) {
         open_board();
       } else if (menu_selection == stats_row_index()) {
         stats_mode_ = true;
+      } else if (menu_selection == account_row_index()) {
+        CloudSync::request_account_switch();
       } else if (menu_selection == exit_row_index()) {
         quit_app();
       } else {
@@ -1933,6 +1936,10 @@ void Menu::touch_tap(float nx, float ny) {
     stats_mode_ = true;
     return;
   }
+  if (row == account_row_index()) {
+    CloudSync::request_account_switch();
+    return;
+  }
   if (row == exit_row_index()) {
     quit_app();
     return;
@@ -1966,6 +1973,22 @@ bool Menu::show_exit_row() const {
 #endif
 }
 
+// SWITCH PROFILE row: only where the platform installed an account switch
+// (cloud_sync.h), under STATS and above EXIT.
+bool Menu::show_account_row() const {
+  return CloudSync::account_switch_offered();
+}
+
+int Menu::account_row_index() const {
+  if (!show_account_row()) return -1;
+  int i = stats_row_index();
+  if (i < 0) i = board_row_index();
+  if (i < 0) i = replays_row_index();
+  if (i < 0) i = options_row_index();
+  if (i < 0) i = base_menu_rows() + (show_online_row() ? 1 : 0) - 1;
+  return i + 1;
+}
+
 int Menu::exit_row_index() const {
   if (!show_exit_row()) return -1;
   return max_menu_items() - 1;
@@ -1978,6 +2001,7 @@ int Menu::max_menu_items() const {
   if (show_replays_row()) n++;
   if (show_board_row()) n++;
   if (show_stats_row()) n++;
+  if (show_account_row()) n++;
   if (show_exit_row()) n++;
   return n;
 }

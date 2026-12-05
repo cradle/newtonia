@@ -17,6 +17,20 @@ bool storage_switch_pending() {
 void switch_storage() {
   if (g_switch_apply) g_switch_apply();
 }
+namespace {
+bool (*g_account_offered)() = nullptr;
+void (*g_account_request)() = nullptr;
+}  // namespace
+void set_account_switch(bool (*offered)(), void (*request)()) {
+  g_account_offered = offered;
+  g_account_request = request;
+}
+bool account_switch_offered() {
+  return g_account_offered && g_account_request && g_account_offered();
+}
+void request_account_switch() {
+  if (account_switch_offered()) g_account_request();
+}
 }  // namespace CloudSync
 
 // No-op backend for every build without a cloud store. iOS supplies the

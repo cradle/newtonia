@@ -9683,6 +9683,14 @@ void GLGame::perf_report() {
   perf_objs_pc_ = perf_stars_pc_ = perf_osd_pc_ = 0;
 }
 
+void GLGame::leave_to_menu() {
+  // Same guards as the exit band: a finished state is already leaving, and
+  // a committed hand-off to the lobby must not be overwritten.
+  if (is_finished() || net_handed_to_lobby_) return;
+  save_progress();
+  request_state_change(new Menu());
+}
+
 void GLGame::tick(int delta) {
   PerfScope perf_scope_(&perf_tick_ms_, &perf_tick_max_);
   // The camera's follow rate is a per-frame amount, and the frame it belongs

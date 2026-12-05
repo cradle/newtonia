@@ -80,6 +80,8 @@ private:
   int  stats_row_index() const;    // -1 when hidden
   // EXIT row (last): only on the Android Auto car display, which has no
   // Back/Home route out of the app (see menu.cpp).
+  bool show_account_row() const;   // SWITCH PROFILE (cloud_sync.h)
+  int  account_row_index() const;  // -1 when hidden
   bool show_exit_row() const;
   int  exit_row_index() const;     // -1 when hidden
   void quit_app();                 // leave the app (platform-appropriate)
