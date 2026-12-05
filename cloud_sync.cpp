@@ -1,5 +1,7 @@
 #include "cloud_sync.h"
 
+#include <SDL.h>
+
 // The storage switch (cloud_sync.h) is shared by every backend: only a
 // console port installs one, so it lives outside the no-op guard below.
 namespace CloudSync {
@@ -20,16 +22,36 @@ void switch_storage() {
 namespace {
 bool (*g_account_offered)() = nullptr;
 void (*g_account_request)() = nullptr;
+// Test hook: NEWTONIA_TEST_ACCOUNT="text" shows the SWITCH PROFILE row and
+// the who-is-playing line with that text on a build with no platform
+// behind them (screenshot, e2e); picking the row only logs.
+const char *test_account() {
+  static const char *v = SDL_getenv("NEWTONIA_TEST_ACCOUNT");
+  return v && v[0] ? v : nullptr;
+}
 }  // namespace
 void set_account_switch(bool (*offered)(), void (*request)()) {
   g_account_offered = offered;
   g_account_request = request;
 }
 bool account_switch_offered() {
-  return g_account_offered && g_account_request && g_account_offered();
+  if (g_account_offered && g_account_request) return g_account_offered();
+  return test_account() != nullptr;
 }
 void request_account_switch() {
-  if (account_switch_offered()) g_account_request();
+  if (g_account_offered && g_account_request) {
+    if (g_account_offered()) g_account_request();
+  } else if (test_account()) {
+    SDL_Log("account switch requested (test hook)");
+  }
+}
+namespace {
+const char *(*g_account_label)() = nullptr;
+}  // namespace
+void set_account_label(const char *(*label)()) { g_account_label = label; }
+const char *account_label() {
+  const char *s = g_account_label ? g_account_label() : test_account();
+  return s ? s : "";
 }
 }  // namespace CloudSync
 

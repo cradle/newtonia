@@ -85,4 +85,11 @@ void set_account_switch(bool (*offered)(), void (*request)());
 bool account_switch_offered();
 void request_account_switch();
 
+// Who is playing, for a platform that must show it before anything is
+// saved for them: a short line the menu draws above the copyright on its
+// top level (the attract screen included). "" or nothing installed draws
+// nothing. The text is the platform's, in glyphs Typer has.
+void set_account_label(const char *(*label)());
+const char *account_label();
+
 }  // namespace CloudSync

@@ -1337,9 +1337,15 @@ void Menu::draw() {
                              is_touch_mode() ? 10 : 8);
     }
   }
-  if (!options_mode_ && !replays_mode_ && !board_mode_ && !stats_mode_)
+  if (!options_mode_ && !replays_mode_ && !board_mode_ && !stats_mode_) {
     Typer::draw_centered(0, menu_copyright_y(show_high_score()),
                          "© 2008-2026 METONYMOUS", 13, currentTime);
+    // Who is playing (cloud_sync.h), in the gap above the copyright: the
+    // high score number ends 44 above it, this size-8 line spans 28..12.
+    const char *who = CloudSync::account_label();
+    if (who[0])
+      Typer::draw_centered(0, menu_copyright_y(show_high_score()) + 28, who, 8);
+  }
 
   if (s_resolution_failed >= 0) {
     // The failed-switch notice: a dim over the whole frame (darker than the
