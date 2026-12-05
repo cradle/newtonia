@@ -1,4 +1,5 @@
 #pragma once
+#include <string>
 #include <cstdint>
 
 // Cloud sync of the three files that roam — savegame.dat, stats.dat and
@@ -67,12 +68,22 @@ void app_foreground();
 // top-level list is showing with nothing else open — the one point where
 // no game holds the files and nothing read from them is half on screen —
 // then flushes stats before the move and re-reads everything after it, so
-// a game in progress always finishes on the files it started with. With
+// a game in progress always finishes on the files it started with. While
+// a move is pending the menu starts nothing from the rows on screen (they
+// are the outgoing owner's): a confirm is dropped until the move is made. With
 // nothing installed (every build but the console port) both are no-ops.
 // Shared by every backend; main thread only.
 void set_storage_switch(bool (*pending)(), void (*apply)());
 bool storage_switch_pending();
 void switch_storage();
+// Whose files the storage holds right now: the platform's stable name for
+// that player ("" for the device's own, signed-out files, and on every
+// build with nothing installed). Asked before and after switch_storage(),
+// so a stats batch the outgoing owner's storage refused can wait for that
+// owner instead of being lost or written to someone else's file
+// (Stats::storage_leaving). Never shown and never sent anywhere.
+void set_storage_owner(const char *(*owner)());
+std::string storage_owner();
 
 // The account switch, for a platform whose rules want the player able to
 // change who is playing from inside the game. While `offered` says yes the

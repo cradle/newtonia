@@ -5,6 +5,7 @@
 #include <SDL.h>
 #include <string>
 #include <cstdio>
+#include <vector>
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
@@ -64,6 +65,30 @@ uint32_t play_secs = 0;
 uint32_t secondaries = 0;
 uint32_t novas = 0;
 
+// What the file held when it was last read or written, so the part of the
+// counters above that is NOT on disk can be told apart from the part that
+// is (Stats::storage_leaving parks exactly that part).
+struct Counters {
+  uint32_t kills, special_mask, shots, shipk, death_count, games, best_level,
+           play_secs, secondaries, novas;
+};
+Counters on_disk = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+
+Counters current() {
+  Counters c = {kills, special_mask, shots, shipk, death_count, games,
+                best_level, play_secs, secondaries, novas};
+  return c;
+}
+
+// Changes an owner's storage would not take, kept for that owner until the
+// storage is theirs again (storage_leaving / storage_changed). The additive
+// counters are differences; the mask and the best level are whole values.
+struct Parked {
+  std::string owner;
+  Counters d;
+};
+std::vector<Parked> parked;
+
 std::string stats_path() {
   char *dir = SDL_GetPrefPath(ST_ORG, ST_APP);
   if (!dir) return "";
@@ -100,6 +125,7 @@ void load() {
     if (fread(&v, sizeof(v), 1, f) == 1) novas = v;
   }
   fclose(f);
+  on_disk = current();
 }
 
 bool save() {
@@ -126,6 +152,7 @@ bool save() {
         && fwrite(&novas, sizeof(novas), 1, f) == 1;
   }, "stats");
   if (!ok) return false;
+  on_disk = current();
   dirty = false;
   unsaved_kills = 0;
   unsaved_shots = 0;
@@ -177,6 +204,7 @@ void note_special_kill(Special s) {
   uint32_t bit = 1u << (int)s;
   if (special_mask & bit) return;
   special_mask |= bit;
+  dirty = true;
   save();  // first kill of a type is rare — write through immediately
 }
 
@@ -186,14 +214,16 @@ void add_ship_kill()      { load(); shipk++;       dirty = true; }
 void add_secondary_used() { load(); secondaries++; dirty = true; }
 
 // Rare events write through, like note_special_kill.
-void add_death()       { load(); death_count++; save(); }
-void add_game_played() { load(); games++;       save(); }
-void add_nova()        { load(); novas++;       save(); }
+// (dirty first: a write that fails must still be pending for flush().)
+void add_death()       { load(); death_count++; dirty = true; save(); }
+void add_game_played() { load(); games++;       dirty = true; save(); }
+void add_nova()        { load(); novas++;       dirty = true; save(); }
 
 void note_level_reached(uint32_t displayed_level) {
   load();
   if (displayed_level <= best_level) return;
   best_level = displayed_level;
+  dirty = true;
   save();  // a new personal best is rare — write through
 }
 
@@ -224,7 +254,41 @@ void reload() {
   load();
 }
 
-void storage_changed() {
+bool storage_leaving(const std::string &owner) {
+  if (!loaded) return true;
+  if (flush()) return true;
+  // The write did not land. What the file lacks stays with this owner, in
+  // memory, until their storage is back; the counters it does hold are
+  // read again from it then, so only the difference is kept.
+  Counters c = current();
+  Parked *p = nullptr;
+  for (size_t i = 0; i < parked.size(); i++)
+    if (parked[i].owner == owner) p = &parked[i];
+  if (!p) {
+    Parked fresh = {owner, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0}};
+    parked.push_back(fresh);
+    p = &parked.back();
+  }
+  p->d.kills        += c.kills - on_disk.kills;
+  p->d.shots        += c.shots - on_disk.shots;
+  p->d.shipk        += c.shipk - on_disk.shipk;
+  p->d.death_count  += c.death_count - on_disk.death_count;
+  p->d.games        += c.games - on_disk.games;
+  p->d.play_secs    += c.play_secs - on_disk.play_secs;
+  p->d.secondaries  += c.secondaries - on_disk.secondaries;
+  p->d.novas        += c.novas - on_disk.novas;
+  p->d.special_mask |= c.special_mask;
+  if (c.best_level > p->d.best_level) p->d.best_level = c.best_level;
+  SDL_Log("stats: not written before the storage moved; kept for their "
+          "owner (%u kills, %u shots)", (unsigned)p->d.kills,
+          (unsigned)p->d.shots);
+  // Nothing is pending against the storage that comes next.
+  dirty = false;
+  unsaved_kills = unsaved_shots = unsaved_play_seconds = 0;
+  return false;
+}
+
+void storage_changed(const std::string &owner) {
   // Unlike reload(), nothing in memory survives: these were the previous
   // owner's counters, and a field the new file lacks is zero for them.
   dirty = false;
@@ -232,8 +296,28 @@ void storage_changed() {
   play_ms_accum = 0;
   kills = special_mask = shots = shipk = death_count = games = 0;
   best_level = play_secs = secondaries = novas = 0;
+  on_disk = current();
   loaded = false;
   load();
+  // Changes this owner's storage refused earlier come back on top of
+  // whatever the file holds now, and are written at once; a write that
+  // fails again leaves them pending like any other batch.
+  for (size_t i = 0; i < parked.size(); i++) {
+    if (parked[i].owner != owner) continue;
+    const Counters d = parked[i].d;
+    parked.erase(parked.begin() + i);
+    kills += d.kills;             shots += d.shots;
+    shipk += d.shipk;             death_count += d.death_count;
+    games += d.games;             play_secs += d.play_secs;
+    secondaries += d.secondaries; novas += d.novas;
+    special_mask |= d.special_mask;
+    if (d.best_level > best_level) best_level = d.best_level;
+    dirty = true;
+    bool ok = save();
+    SDL_Log("stats: changes kept for this owner are back%s",
+            ok ? " and written" : "; the write is still pending");
+    break;
+  }
 }
 
 } // namespace Stats

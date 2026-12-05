@@ -1,6 +1,7 @@
 #include "cloud_sync.h"
 
 #include <SDL.h>
+#include <cstdio>
 #include <string>
 
 // The storage switch (cloud_sync.h) is shared by every backend: only a
@@ -36,11 +37,29 @@ void test_switch_apply() {
 }  // namespace
 bool storage_switch_pending() {
   if (g_switch_pending && g_switch_apply) return g_switch_pending();
+  // Test hook: NEWTONIA_TEST_ACCOUNT_TRIGGER=<file> queues the same switch
+  // when that file appears (and removes it) — a platform's player change
+  // arrives on its own time, whatever screen the menu is on.
+  static const char *trigger = SDL_getenv("NEWTONIA_TEST_ACCOUNT_TRIGGER");
+  if (trigger && trigger[0] && !g_test_switch &&
+      SDL_getenv("NEWTONIA_TEST_ACCOUNT_DIR") && remove(trigger) == 0)
+    g_test_switch = true;
   return g_test_switch;
 }
 void switch_storage() {
   if (g_switch_apply) g_switch_apply();
   else if (g_test_switch) test_switch_apply();
+}
+namespace {
+const char *(*g_storage_owner)() = nullptr;
+}  // namespace
+void set_storage_owner(const char *(*owner)()) { g_storage_owner = owner; }
+std::string storage_owner() {
+  const char *s = nullptr;
+  if (g_storage_owner) s = g_storage_owner();
+  // The test hook's two owners are its two directories.
+  else if (SDL_getenv("NEWTONIA_TEST_ACCOUNT_DIR")) s = SDL_getenv("XDG_DATA_HOME");
+  return s ? s : "";
 }
 namespace {
 bool (*g_account_offered)() = nullptr;

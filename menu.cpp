@@ -1388,22 +1388,14 @@ void Menu::refresh_from_cloud() {
     return;
   bool moved = false;
   if (CloudSync::storage_switch_pending()) {
-    // The outgoing owner's last batch has to reach THEIR file: once the
-    // location moves it can only be dropped (never written to the next
-    // owner's). A failed write is retried for a short while, since a busy
-    // disk recovers; past that the move goes ahead without it, because a
-    // location that is gone (a console player's folder after their
-    // sign-out) never will, and the menu must not stay on it.
-    if (!Stats::flush()) {
-      Uint32 now = SDL_GetTicks();
-      if (!stats_hold_since_) stats_hold_since_ = now ? now : 1;
-      if ((Uint32)(now - stats_hold_since_) < STATS_SWITCH_HOLD_MS) return;
-      SDL_Log("menu: stats not written before the storage switch; "
-              "the pending batch is dropped");
-    }
-    stats_hold_since_ = 0;
+    // The outgoing owner's last batch belongs in THEIR file. When that
+    // write fails the move still happens at once (the next player never
+    // waits on someone else's disk, and never sees their rows): Stats
+    // keeps what the file lacks under the owner's name and adds it back
+    // when the storage is theirs again.
+    Stats::storage_leaving(CloudSync::storage_owner());
     CloudSync::switch_storage();
-    Stats::storage_changed();
+    Stats::storage_changed(CloudSync::storage_owner());
     moved = true;
   }
   if (!moved && cloud_gen_ == CloudSync::local_generation()) return;
@@ -1439,6 +1431,9 @@ bool Menu::take_launch_shortcut() {
   // Left pending through the launch cloud hold (well inside the
   // shortcut's own 15 s age limit), so CONTINUE resumes the cloud's run.
   if (CloudSync::first_sync_pending()) return false;
+  // Nor while the storage is about to move (confirm_selection's gate): it
+  // waits for the rows of the player it is for.
+  if (CloudSync::storage_switch_pending()) return false;
   LaunchShortcut::Kind k = LaunchShortcut::take();
   if (k == LaunchShortcut::NONE) return false;
   if (options_mode_ || replays_mode_ || stats_mode_ || board_mode_ ||
@@ -2861,6 +2856,17 @@ void Menu::decline_net_resume() {
 }
 
 void Menu::confirm_selection(PadId pad) {
+  // A storage switch is waiting (cloud_sync.h): the rows on screen, and the
+  // save behind CONTINUE and the "New game?" question, are the OUTGOING
+  // player's. Nothing here starts a game from them. The press is dropped,
+  // an open question is closed so the move can happen now, and the next
+  // press answers the rows of whoever the storage belongs to then.
+  if (CloudSync::storage_switch_pending()) {
+    SDL_Log("menu: confirm dropped, the storage is moving");
+    new_confirm_ = false;
+    refresh_from_cloud();
+    return;
+  }
   // Held until the launch's cloud copy lands (cloud_held_row): ignored, the
   // row is drawn dim and the notice under the rows says why.
   if (!new_confirm_ && cloud_held_row(menu_selection)) return;
@@ -2924,6 +2930,7 @@ void Menu::confirm_selection(PadId pad) {
 #ifdef __EMSCRIPTEN__
       EM_ASM(if (window.setMenuMode) window.setMenuMode(0););
 #endif
+      SDL_Log("menu: continue");
       decline_net_resume();
       // Same reached-level note as the RESUME HOSTING path above.
       if (!s.cheated) Stats::note_level_reached((uint32_t)s.generation + 1);
