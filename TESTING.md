@@ -160,10 +160,12 @@ added back and written when the storage is theirs again. The menu side is
 `NEWTONIA_TEST_ACCOUNT` + `NEWTONIA_TEST_ACCOUNT_DIR` (and
 `NEWTONIA_TEST_ACCOUNT_TRIGGER`, a file whose appearance queues the
 switch): REPLAYS offered only while the current owner has one, both
-directions in one menu; then a switch that arrives with the stats write
-blocked and a "New game?" question open — the confirm is dropped, nothing
-starts from the outgoing owner's rows, the move does not wait, and the kept
-counters reach their owner's file on the way back.
+directions in one menu; a change of owner with REPLAYS open and a run
+under the cursor — the list closes and the confirm that follows starts
+nothing; then a switch that arrives with the stats write blocked and a
+"New game?" question open — the question closes, nothing starts from the
+outgoing owner's rows, the move does not wait, and the kept counters reach
+their owner's file on the way back.
 
 ### Save write failure regression test (Linux)
 

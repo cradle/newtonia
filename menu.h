@@ -162,6 +162,7 @@ private:
   // refreshes them on the top-level menu.
   uint32_t cloud_gen_ = 0;
   void refresh_from_cloud();
+  bool storage_moving();
   bool has_net_resume_ = false;      // RESUME HOSTING row shown
   bool net_resume_scanned_ = false;  // ticket checked (first tick, not ctor)
   std::string net_resume_code_;      // its room code, for the row label

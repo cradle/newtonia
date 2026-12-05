@@ -69,8 +69,9 @@ void app_foreground();
 // no game holds the files and nothing read from them is half on screen —
 // then flushes stats before the move and re-reads everything after it, so
 // a game in progress always finishes on the files it started with. While
-// a move is pending the menu starts nothing from the rows on screen (they
-// are the outgoing owner's): a confirm is dropped until the move is made. With
+// a move is pending the menu starts nothing from what is on screen (it is
+// the outgoing owner's): their replay list, stats screen and "New game?"
+// question are closed, and a confirm is dropped until the move is made. With
 // nothing installed (every build but the console port) both are no-ops.
 // Shared by every backend; main thread only.
 void set_storage_switch(bool (*pending)(), void (*apply)());

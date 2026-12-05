@@ -70,7 +70,52 @@ for i in $(seq 1 10); do key "$W" s; done
 kill -0 $P 2>/dev/null || fail "died after the switches"
 stop_hard $P
 
-echo "== a switch with the outgoing stats unwritten, and a confirm while it waits"
+echo "== the owner changes with their replay highlighted"
+# Owner B has REPLAYS open with the recorded run under the cursor when the
+# player changes (to A, who has none). The list is B's: it has to close,
+# and the confirm that follows must not start B's recording.
+export XDG_DATA_HOME="$B"
+NEWTONIA_TEST_ACCOUNT="TEST PILOT" NEWTONIA_TEST_ACCOUNT_DIR="$A" \
+  NEWTONIA_TEST_ACCOUNT_TRIGGER="$OUT/switch-now" \
+  "$ROOT/newtonia" > "$OUT/replays.log" 2>&1 & P=$!
+sleep 2; W=$(win)
+key "$W" Return; sleep 0.5                 # attract
+# REPLAYS sits one to three rows above SWITCH PROFILE (STATS and, on a
+# netplay build, LEADERBOARD lie between); the rows in between open
+# read-only screens that one Escape closes.
+open_replays() {
+  local i k before
+  for i in $(seq 1 10); do key "$W" s; done
+  for k in 1 2 3; do
+    key "$W" w
+    before=$(grep -c "menu: replays open" "$OUT/replays.log")
+    key "$W" Return; sleep 0.7
+    [ "$(grep -c "menu: replays open" "$OUT/replays.log")" != "$before" ] && return 0
+    key "$W" Escape; sleep 0.5
+  done
+  return 1
+}
+# Control: the run under the cursor does play from this list.
+open_replays || fail "control: REPLAYS did not open for owner B"
+key "$W" Return; sleep 1.5
+grep -q "replay: playback started" "$OUT/replays.log" || fail "control: owner B's replay did not play"
+STARTS=$(grep -c "replay: playback started" "$OUT/replays.log")
+key "$W" Escape; sleep 2                   # leave the playback
+key "$W" Return; sleep 0.5                 # attract
+kill -0 $P 2>/dev/null || fail "died leaving the control playback"
+open_replays || fail "REPLAYS did not open the second time"
+shot "$W" replays-open
+touch "$OUT/switch-now"; sleep 1.0
+key "$W" Return; sleep 1.5                 # the confirm that would play it
+grep -q "menu: closed for the storage move (replays=1" "$OUT/replays.log" \
+  || fail "owner B's replay list stayed open over the move"
+grep -q "menu: storage moved (save=0 stats=[01] replays=0)" "$OUT/replays.log" \
+  || fail "the storage did not move with the replay list open"
+[ "$(grep -c 'replay: playback started' "$OUT/replays.log")" = "$STARTS" ] \
+  || fail "the outgoing owner's recording started after the owner changed"
+stop_hard $P
+
+echo "== a switch with the outgoing stats unwritten, and their New game? question open"
 # Owner C plays a little with stats.dat unwritable (a directory sits where
 # the atomic writer's temporary file goes), leaves a save, and the profile
 # switches to D while C's "New game?" question is open. The move must not
@@ -95,12 +140,12 @@ key "$W" Return; sleep 0.5                     # attract
 [ -f "$CP/savegame.dat" ] || fail "owner C left no save"
 [ -f "$CP/stats.dat" ] && fail "the stats write was not blocked"
 # The player changes while C's "New game?" question is open (the trigger
-# file stands in for the platform's own event): the switch has to wait for
-# the top-level list, so YES is pressed with it still pending.
+# file stands in for the platform's own event): the question is about C's
+# save, so it closes and the move is made without a key being pressed.
 key "$W" s; key "$W" Return                     # NEW GAME -> "New game?"
-touch "$OUT/switch-now"; sleep 0.7
-key "$W" w; key "$W" Return; sleep 1.5          # YES
-grep -q "menu: confirm dropped" "$OUT/hold.log" || fail "a confirm during a pending switch was not dropped"
+touch "$OUT/switch-now"; sleep 1.5
+grep -q "menu: closed for the storage move (replays=0 stats=0 question=1)" "$OUT/hold.log" \
+  || fail "the outgoing owner's New game? question stayed open over the move"
 grep -q "menu: storage moved" "$OUT/hold.log" || fail "the storage did not move with stats unwritten"
 grep -q "menu: continue" "$OUT/hold.log" && fail "the outgoing owner's CONTINUE opened during the switch"
 [ "$(grep -c 'replay: recording started' "$OUT/hold.log")" = 1 ] || fail "a game started over the outgoing owner's save"

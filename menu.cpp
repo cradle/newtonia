@@ -1382,7 +1382,27 @@ void Menu::draw() {
 // player who signed in after launch gets their own save and high score
 // here, and one who signed out gets the local files back. Stats are
 // flushed to the old files first and re-read from the new ones.
+// A storage switch is waiting (cloud_sync.h): everything on screen that
+// was read from the files is the OUTGOING player's. Close the screens that
+// show or act on it (their replay list, their stats, the question about
+// their save — refresh_from_cloud does), make the move, and report true so
+// the caller drops the input it was about to act on.
+bool Menu::storage_moving() {
+  if (!CloudSync::storage_switch_pending()) return false;
+  refresh_from_cloud();
+  return true;
+}
+
 void Menu::refresh_from_cloud() {
+  // Not left open over a pending move: the per-tick call closes them, and
+  // the input paths ask storage_moving() first for a press that beats it.
+  if (CloudSync::storage_switch_pending()) {
+    if (replays_mode_ || stats_mode_ || new_confirm_)
+      SDL_Log("menu: closed for the storage move (replays=%d stats=%d "
+              "question=%d)", (int)replays_mode_, (int)stats_mode_,
+              (int)new_confirm_);
+    replays_mode_ = stats_mode_ = new_confirm_ = false;
+  }
   if (options_mode_ || replays_mode_ || stats_mode_ || board_mode_ ||
       quit_confirm_ || new_confirm_ || is_finished())
     return;
@@ -1650,6 +1670,7 @@ void Menu::nav_input(unsigned char key, PadId src) {
     }
     return;
   }
+  if ((stats_mode_ || replays_mode_) && storage_moving()) return;
   if (stats_mode_) {
     // Read-only screen: any exit gesture leaves (the band is the only
     // interactive element, so confirm needs no row test).
@@ -1867,6 +1888,7 @@ void Menu::touch_tap(float nx, float ny) {
     }
     return;
   }
+  if ((stats_mode_ || replays_mode_) && storage_moving()) return;
   if (stats_mode_) {
     if (menu_exit_hit().contains(nx, ny)) stats_mode_ = false;
     return;
@@ -2218,6 +2240,7 @@ void Menu::open_replays() {
   if (replay_rows_.empty()) return;  // raced away — row disappears next draw
   replay_sel_ = 0;
   replays_mode_ = true;
+  SDL_Log("menu: replays open");
 }
 
 // ---- LEADERBOARD screen (LEADERBOARD.md L3) -----------------------------
@@ -2861,10 +2884,8 @@ void Menu::confirm_selection(PadId pad) {
   // player's. Nothing here starts a game from them. The press is dropped,
   // an open question is closed so the move can happen now, and the next
   // press answers the rows of whoever the storage belongs to then.
-  if (CloudSync::storage_switch_pending()) {
+  if (storage_moving()) {
     SDL_Log("menu: confirm dropped, the storage is moving");
-    new_confirm_ = false;
-    refresh_from_cloud();
     return;
   }
   // Held until the launch's cloud copy lands (cloud_held_row): ignored, the
