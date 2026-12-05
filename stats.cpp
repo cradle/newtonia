@@ -223,4 +223,16 @@ void reload() {
   load();
 }
 
+void storage_changed() {
+  // Unlike reload(), nothing in memory survives: these were the previous
+  // owner's counters, and a field the new file lacks is zero for them.
+  dirty = false;
+  unsaved_kills = unsaved_shots = unsaved_play_seconds = 0;
+  play_ms_accum = 0;
+  kills = special_mask = shots = shipk = death_count = games = 0;
+  best_level = play_secs = secondaries = novas = 0;
+  loaded = false;
+  load();
+}
+
 } // namespace Stats

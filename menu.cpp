@@ -1390,7 +1390,7 @@ void Menu::refresh_from_cloud() {
   if (CloudSync::storage_switch_pending()) {
     Stats::flush();
     CloudSync::switch_storage();
-    Stats::reload();
+    Stats::storage_changed();
     moved = true;
   }
   if (!moved && cloud_gen_ == CloudSync::local_generation()) return;
