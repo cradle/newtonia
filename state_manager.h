@@ -42,6 +42,10 @@ public:
   // Console suspend is next: close live net links (GLGame or Intro).
   // Returns true if anything was closed.
   bool platform_suspending();
+  // The platform says whoever was playing is gone (a console profile signed
+  // out): a game or intro saves and returns to the menu, where a platform's
+  // storage and account switches act (cloud_sync.h). Nothing on the menu.
+  void player_left();
   // Pad hot-plug, by PadId (pad.h) — the SDL entry points pass instance
   // ids, the Steam Input backend its own range; neither hands over an SDL
   // object.

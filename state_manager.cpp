@@ -179,6 +179,13 @@ bool StateManager::platform_suspending() {
   return false;
 }
 
+void StateManager::player_left() {
+  GLGame *game = dynamic_cast<GLGame*>(state);
+  Intro *intro = dynamic_cast<Intro*>(state);
+  if(game) game->leave_to_menu();
+  else if(intro) intro->back_pressed();  // leaves; ~Intro saves the game
+}
+
 void StateManager::focus_gained() {
   GLGame *game = dynamic_cast<GLGame*>(state);
   Intro *intro = dynamic_cast<Intro*>(state);

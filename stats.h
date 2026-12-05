@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <string>
 
 // Lifetime gameplay stats backing the long-horizon achievements — see
 // ACHIEVEMENTS.md §4. Deliberately a standalone roaming stats.dat next to
@@ -62,9 +63,23 @@ void note_level_reached(uint32_t displayed_level);  // writes through on a new m
 void add_play_time(int ms);         // accumulates; writes every ~60 s accrued
 void add_secondary_used();          // batched
 void add_nova();                    // rare: writes through
-void flush();                       // persist pending changes to stats.dat now
+// Persist pending changes to stats.dat now. False when there was something
+// to write and the write failed: the batch is kept for the next flush.
+bool flush();
 // Re-read stats.dat after something outside this module rewrote it (the
 // cloud merge, cloud_sync.h). Flushes pending changes first.
 void reload();
+// The files behind this module are about to belong to someone else (a
+// platform moves the save location to another player's, cloud_sync.h's
+// storage switch). Call storage_leaving(owner) BEFORE the move: it flushes,
+// and when the write fails it keeps what the file lacks for `owner` (false).
+// Call storage_changed(owner) AFTER it: memory is dropped and the new
+// stats.dat read, zeros when there is none, and anything kept for that
+// owner earlier is added back and written. `owner` is the platform's
+// stable name for whose files they are (CloudSync::storage_owner); nothing
+// kept for one owner is ever written to another's file. Kept changes live
+// in memory, so they last as long as the process does.
+bool storage_leaving(const std::string &owner);
+void storage_changed(const std::string &owner);
 
 } // namespace Stats

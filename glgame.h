@@ -175,6 +175,9 @@ public:
   // every live net link so the peer fails fast and this side wakes already
   // in its rejoin flow. Returns true if a link was closed.
   bool net_platform_suspending();
+  // Save and return to the menu, as EXIT TO MENU does (StateManager::
+  // player_left).
+  void leave_to_menu();
   bool back_pressed() override;
   void controller_added(PadId id);
   void controller_removed(PadId id);

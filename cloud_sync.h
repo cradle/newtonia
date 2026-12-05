@@ -1,4 +1,5 @@
 #pragma once
+#include <string>
 #include <cstdint>
 
 // Cloud sync of the three files that roam — savegame.dat, stats.dat and
@@ -58,5 +59,49 @@ void local_written(File f);
 // App lifecycle: flush on the way out, re-check on the way back.
 void app_background();
 void app_foreground();
+
+// Storage that moves while the game runs. On a console the roaming files
+// live in a folder that belongs to the signed-in player, so a player who
+// signs in after launch (or signs out) changes which files are "the" save,
+// high score and stats. The platform installs two callbacks: pending()
+// says a move is waiting, apply() makes it. The menu asks only while its
+// top-level list is showing with nothing else open — the one point where
+// no game holds the files and nothing read from them is half on screen —
+// then flushes stats before the move and re-reads everything after it, so
+// a game in progress always finishes on the files it started with. While
+// a move is pending the menu starts nothing from what is on screen (it is
+// the outgoing owner's): their replay list, stats screen and "New game?"
+// question are closed, and a confirm is dropped until the move is made. With
+// nothing installed (every build but the console port) both are no-ops.
+// Shared by every backend; main thread only.
+void set_storage_switch(bool (*pending)(), void (*apply)());
+bool storage_switch_pending();
+void switch_storage();
+// Whose files the storage holds right now: the platform's stable name for
+// that player ("" for the device's own, signed-out files, and on every
+// build with nothing installed). Asked before and after switch_storage(),
+// so a stats batch the outgoing owner's storage refused can wait for that
+// owner instead of being lost or written to someone else's file
+// (Stats::storage_leaving). Never shown and never sent anywhere.
+void set_storage_owner(const char *(*owner)());
+std::string storage_owner();
+
+// The account switch, for a platform whose rules want the player able to
+// change who is playing from inside the game. While `offered` says yes the
+// menu shows a SWITCH PROFILE row, and picking it calls `request`: the
+// platform shows its own account picker and, when another player is picked,
+// moves the files through the storage switch above. Offered only on the
+// menu, so no game is running when the player changes. With nothing
+// installed the row never shows. Main thread only.
+void set_account_switch(bool (*offered)(), void (*request)());
+bool account_switch_offered();
+void request_account_switch();
+
+// Who is playing, for a platform that must show it before anything is
+// saved for them: a short line the menu draws above the copyright on its
+// top level (the attract screen included). "" or nothing installed draws
+// nothing. The text is the platform's, in glyphs Typer has.
+void set_account_label(const char *(*label)());
+const char *account_label();
 
 }  // namespace CloudSync

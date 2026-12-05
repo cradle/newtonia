@@ -145,6 +145,28 @@ following a remap, hot-plug through `GetConnectedControllers` — is
 field-verified through the library entry (STEAMINPUT.md §7 M2/M3 matrix,
 `platform-builds` skill).
 
+### Stats across a storage switch (Linux)
+
+```sh
+bash test/unit/stats_storage.sh
+```
+
+`Stats::storage_leaving(owner)` / `Stats::storage_changed(owner)` around a
+move of the save location to another owner (cloud_sync.h): counters start
+from the new owner's file, and a batch the outgoing owner's storage refused
+is kept under that owner's name, never written into anyone else's file, and
+added back and written when the storage is theirs again. The menu side is
+`test/e2e/storage_switch.sh` (solo-replay shard), driven by
+`NEWTONIA_TEST_ACCOUNT` + `NEWTONIA_TEST_ACCOUNT_DIR` (and
+`NEWTONIA_TEST_ACCOUNT_TRIGGER`, a file whose appearance queues the
+switch): REPLAYS offered only while the current owner has one, both
+directions in one menu; a change of owner with REPLAYS open and a run
+under the cursor — the list closes and the confirm that follows starts
+nothing; then a switch that arrives with the stats write blocked and a
+"New game?" question open — the question closes, nothing starts from the
+outgoing owner's rows, the move does not wait, and the kept counters reach
+their owner's file on the way back.
+
 ### Save write failure regression test (Linux)
 
 ```sh
