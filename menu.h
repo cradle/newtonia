@@ -161,6 +161,10 @@ private:
   // save or high score arriving from another device (iCloud, cloud_sync.h)
   // refreshes them on the top-level menu.
   uint32_t cloud_gen_ = 0;
+  // A storage switch held back while the outgoing stats batch would not
+  // write (refresh_from_cloud): SDL_GetTicks() of the first failure, 0 = none.
+  Uint32 stats_hold_since_ = 0;
+  static const Uint32 STATS_SWITCH_HOLD_MS = 2000;
   void refresh_from_cloud();
   bool has_net_resume_ = false;      // RESUME HOSTING row shown
   bool net_resume_scanned_ = false;  // ticket checked (first tick, not ctor)

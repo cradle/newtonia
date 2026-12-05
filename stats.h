@@ -62,14 +62,18 @@ void note_level_reached(uint32_t displayed_level);  // writes through on a new m
 void add_play_time(int ms);         // accumulates; writes every ~60 s accrued
 void add_secondary_used();          // batched
 void add_nova();                    // rare: writes through
-void flush();                       // persist pending changes to stats.dat now
+// Persist pending changes to stats.dat now. False when there was something
+// to write and the write failed: the batch is kept for the next flush.
+bool flush();
 // Re-read stats.dat after something outside this module rewrote it (the
 // cloud merge, cloud_sync.h). Flushes pending changes first.
 void reload();
 // The files behind this module now belong to someone else (a platform moved
 // the save location to another player's, cloud_sync.h's storage switch):
 // drop what is in memory and read the new stats.dat, zeros when there is
-// none. Call flush() BEFORE the move so the old owner's file is complete.
+// none. Call flush() BEFORE the move so the old owner's file is complete; a
+// batch that flush() could not write is dropped here, never carried over to
+// the new owner.
 void storage_changed();
 
 } // namespace Stats

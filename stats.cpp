@@ -102,9 +102,9 @@ void load() {
   fclose(f);
 }
 
-void save() {
+bool save() {
   std::string path = stats_path();
-  if (path.empty()) return;
+  if (path.empty()) return false;
   // AtomicFile: the reader takes the trailing fields by fread success, so
   // a truncated stats.dat is indistinguishable from an older one — every
   // counter past the cut silently reads as zero, and Auto-Cloud roams that
@@ -125,7 +125,7 @@ void save() {
         && fwrite(&secondaries, sizeof(secondaries), 1, f) == 1
         && fwrite(&novas, sizeof(novas), 1, f) == 1;
   }, "stats");
-  if (!ok) return;
+  if (!ok) return false;
   dirty = false;
   unsaved_kills = 0;
   unsaved_shots = 0;
@@ -133,6 +133,7 @@ void save() {
   // Persist to IndexedDB so the stats survive a page refresh.
   web_fs_sync("stats");
   CloudSync::local_written(CloudSync::STATS);
+  return true;
 }
 
 } // namespace
@@ -210,8 +211,8 @@ void add_play_time(int ms) {
   if (unsaved_play_seconds >= 60) save();
 }
 
-void flush() {
-  if (dirty) save();
+bool flush() {
+  return !dirty || save();
 }
 
 void reload() {

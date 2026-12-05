@@ -1,6 +1,7 @@
 #include "cloud_sync.h"
 
 #include <SDL.h>
+#include <string>
 
 // The storage switch (cloud_sync.h) is shared by every backend: only a
 // console port installs one, so it lives outside the no-op guard below.
@@ -13,18 +14,41 @@ void set_storage_switch(bool (*pending)(), void (*apply)()) {
   g_switch_pending = pending;
   g_switch_apply = apply;
 }
+namespace {
+// Test hook (Linux, e2e): with NEWTONIA_TEST_ACCOUNT_DIR=<dir> beside
+// NEWTONIA_TEST_ACCOUNT, picking SWITCH PROFILE queues a storage switch
+// that swaps XDG_DATA_HOME (what SDL_GetPrefPath resolves through) between
+// its launch value and <dir>, so one process can show two owners' files.
+bool g_test_switch = false;
+void test_switch_apply() {
+  static std::string other;
+  if (other.empty()) {
+    const char *d = SDL_getenv("NEWTONIA_TEST_ACCOUNT_DIR");
+    other = d ? d : "";
+  }
+  const char *cur = SDL_getenv("XDG_DATA_HOME");
+  std::string was = cur ? cur : "";
+  SDL_setenv("XDG_DATA_HOME", other.c_str(), 1);
+  SDL_Log("storage switch (test hook): now %s", other.c_str());
+  other = was;
+  g_test_switch = false;
+}
+}  // namespace
 bool storage_switch_pending() {
-  return g_switch_pending && g_switch_apply && g_switch_pending();
+  if (g_switch_pending && g_switch_apply) return g_switch_pending();
+  return g_test_switch;
 }
 void switch_storage() {
   if (g_switch_apply) g_switch_apply();
+  else if (g_test_switch) test_switch_apply();
 }
 namespace {
 bool (*g_account_offered)() = nullptr;
 void (*g_account_request)() = nullptr;
 // Test hook: NEWTONIA_TEST_ACCOUNT="text" shows the SWITCH PROFILE row and
 // the who-is-playing line with that text on a build with no platform
-// behind them (screenshot, e2e); picking the row only logs.
+// behind them (screenshot, e2e); picking the row logs, and with
+// NEWTONIA_TEST_ACCOUNT_DIR also moves the storage (above).
 const char *test_account() {
   static const char *v = SDL_getenv("NEWTONIA_TEST_ACCOUNT");
   return v && v[0] ? v : nullptr;
@@ -43,6 +67,8 @@ void request_account_switch() {
     if (g_account_offered()) g_account_request();
   } else if (test_account()) {
     SDL_Log("account switch requested (test hook)");
+    const char *d = SDL_getenv("NEWTONIA_TEST_ACCOUNT_DIR");
+    if (d && d[0]) g_test_switch = true;
   }
 }
 namespace {

@@ -145,6 +145,20 @@ following a remap, hot-plug through `GetConnectedControllers` — is
 field-verified through the library entry (STEAMINPUT.md §7 M2/M3 matrix,
 `platform-builds` skill).
 
+### Stats across a storage switch (Linux)
+
+```sh
+bash test/unit/stats_storage.sh
+```
+
+`Stats::storage_changed()` after the save location moves to another owner
+(cloud_sync.h): counters start from the new owner's file, a batch
+`Stats::flush()` could not write is reported and kept while the location
+stands, and is never written into the next owner's file. The menu side —
+REPLAYS offered only while the current owner has one, both directions in
+one menu — is `test/e2e/storage_switch.sh` (solo-replay shard), driven by
+`NEWTONIA_TEST_ACCOUNT` + `NEWTONIA_TEST_ACCOUNT_DIR`.
+
 ### Save write failure regression test (Linux)
 
 ```sh

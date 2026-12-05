@@ -1388,7 +1388,20 @@ void Menu::refresh_from_cloud() {
     return;
   bool moved = false;
   if (CloudSync::storage_switch_pending()) {
-    Stats::flush();
+    // The outgoing owner's last batch has to reach THEIR file: once the
+    // location moves it can only be dropped (never written to the next
+    // owner's). A failed write is retried for a short while, since a busy
+    // disk recovers; past that the move goes ahead without it, because a
+    // location that is gone (a console player's folder after their
+    // sign-out) never will, and the menu must not stay on it.
+    if (!Stats::flush()) {
+      Uint32 now = SDL_GetTicks();
+      if (!stats_hold_since_) stats_hold_since_ = now ? now : 1;
+      if ((Uint32)(now - stats_hold_since_) < STATS_SWITCH_HOLD_MS) return;
+      SDL_Log("menu: stats not written before the storage switch; "
+              "the pending batch is dropped");
+    }
+    stats_hold_since_ = 0;
     CloudSync::switch_storage();
     Stats::storage_changed();
     moved = true;
@@ -1396,6 +1409,7 @@ void Menu::refresh_from_cloud() {
   if (!moved && cloud_gen_ == CloudSync::local_generation()) return;
   cloud_gen_ = CloudSync::local_generation();
   bool had_save = has_save_, was_new = new_player_;
+  bool had_stats_row = show_stats_row(), had_replays_row = show_replays_row();
   high_score = load_high_score();
   has_save_ = Save::save_exists();
   has_stats_ = high_score > 0 || Stats::any();
@@ -1403,7 +1417,18 @@ void Menu::refresh_from_cloud() {
   // the other way — a veteran is never sent back to it.
   if (new_player_ && has_save_ && !SDL_getenv("NEWTONIA_TUTORIAL"))
     new_player_ = false;
-  if (had_save != has_save_ || was_new != new_player_) menu_selection = 0;
+  // After a move the replay slots are another owner's too: the list the
+  // ctor scanned decides whether REPLAYS is offered at all, and nothing
+  // else rescans it short of opening that screen.
+  if (moved) {
+    scan_replays();
+    SDL_Log("menu: storage moved (save=%d stats=%d replays=%d)",
+            (int)has_save_, (int)Stats::any(), (int)show_replays_row());
+  }
+  if (had_save != has_save_ || was_new != new_player_ ||
+      had_stats_row != show_stats_row() ||
+      had_replays_row != show_replays_row())
+    menu_selection = 0;
 }
 
 // A launcher shortcut (long press on the app icon, launch_shortcut.h)

@@ -81,6 +81,9 @@ jobs:
       - name: Save failure regression test
         run: bash test/unit/savegame.sh
 
+      - name: Stats across a storage switch unit test
+        run: bash test/unit/stats_storage.sh
+
       - name: Cloud save merge rules unit test
         run: |
           g++ -std=c++11 -Wall -I. test/unit/cloud_sync_merge_test.cpp -o /tmp/cloud_sync_merge_test
