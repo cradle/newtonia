@@ -170,7 +170,9 @@ their owner's file on the way back.
 `test/e2e/save_hold.sh` (solo-replay shard) covers a port's menu hold
 (`CloudSync::set_save_hold`): with `NEWTONIA_TEST_SAVE_HOLD` naming an
 existing file, NEW GAME starts nothing; once the file is gone the same
-press starts a game.
+press starts a game. A hold that begins under the "New game?" question
+drops YES and keeps the save, and (netplay builds) an invite accepted
+during the hold waits and opens the lobby once after it.
 
 ### Save write failure regression test (Linux)
 

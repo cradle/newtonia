@@ -1494,7 +1494,11 @@ void Menu::tick(int delta) {
   // programmatic path as the clipboard/rejoin auto-join.
   {
     std::string invite_code;
-    if (Invites::poll_accepted_invite(invite_code)) {
+    // Left pending through a port's save hold and a waiting storage switch
+    // (cloud_sync.h): the lobby opened now would run as the player the
+    // menu is about to leave. It is taken on the first tick after.
+    if (!CloudSync::port_save_hold() && !CloudSync::storage_switch_pending() &&
+        Invites::poll_accepted_invite(invite_code)) {
       // Drain the code even when netplay is unavailable/disabled
       // (NEWTONIA_NET_DISABLED web builds): a ?code= deep link must not
       // sit pending forever, and there is no lobby to route it to.
@@ -2896,7 +2900,14 @@ void Menu::confirm_selection(PadId pad) {
   }
   // Held until the launch's cloud copy lands (cloud_held_row): ignored, the
   // row is drawn dim and the notice under the rows says why.
-  if (!new_confirm_ && cloud_held_row(menu_selection)) return;
+  // A hold that began after the "New game?" question opened closes the
+  // question: YES would start a run over a save that is not the incoming
+  // player's.
+  if (cloud_held_row(menu_selection)) {
+    if (new_confirm_) SDL_Log("menu: confirm dropped, the rows are held");
+    new_confirm_ = false;
+    return;
+  }
   if (new_player_ && menu_selection == 0) {
     // The start screen's TUTORIAL row runs the walk-through.
 #ifdef __EMSCRIPTEN__
