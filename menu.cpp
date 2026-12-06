@@ -1236,7 +1236,7 @@ void Menu::draw() {
         currentTime);
   } else {
     Typer::draw_centered(0, menu_title_y(), "Newtonia", 80);
-    if (show_high_score() && !CloudSync::first_sync_pending()) {
+    if (show_high_score() && !CloudSync::save_hold_pending()) {
       // Below the row band, above the copyright (portrait-aware anchors —
       // touch sits a little lower, its row band being taller). Not on the
       // start screen: a stat-free screen by design, and the tutorial
@@ -1315,7 +1315,7 @@ void Menu::draw() {
       if (show_stats_row()) rows.push_back("STATS");
       if (show_account_row()) rows.push_back("SWITCH PROFILE");
       if (show_exit_row()) rows.push_back("EXIT");
-      const bool held = CloudSync::first_sync_pending();
+      const bool held = CloudSync::save_hold_pending();
       std::vector<bool> dimmed(rows.size(), false);
       for (size_t i = 0; held && i < rows.size(); i++)
         dimmed[i] = cloud_held_row((int)i);
@@ -1450,7 +1450,7 @@ void Menu::refresh_from_cloud() {
 bool Menu::take_launch_shortcut() {
   // Left pending through the launch cloud hold (well inside the
   // shortcut's own 15 s age limit), so CONTINUE resumes the cloud's run.
-  if (CloudSync::first_sync_pending()) return false;
+  if (CloudSync::save_hold_pending()) return false;
   // Nor while the storage is about to move (confirm_selection's gate): it
   // waits for the rows of the player it is for.
   if (CloudSync::storage_switch_pending()) return false;
@@ -2091,7 +2091,7 @@ void Menu::draw_menu_rows(const std::vector<std::string> &rows,
 }
 
 bool Menu::cloud_held_row(int row) const {
-  if (!CloudSync::first_sync_pending()) return false;
+  if (!CloudSync::save_hold_pending()) return false;
   return (new_player_ && row == 0) || row == continue_row_index() ||
          row == base_menu_rows() - 1;  // NEW GAME
 }
