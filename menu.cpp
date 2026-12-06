@@ -2092,8 +2092,14 @@ void Menu::draw_menu_rows(const std::vector<std::string> &rows,
 
 bool Menu::cloud_held_row(int row) const {
   if (!CloudSync::save_hold_pending()) return false;
-  return (new_player_ && row == 0) || row == continue_row_index() ||
-         row == base_menu_rows() - 1;  // NEW GAME
+  if ((new_player_ && row == 0) || row == continue_row_index() ||
+      row == base_menu_rows() - 1)  // NEW GAME
+    return true;
+  // A port's hold is about WHOSE files these are, so it also covers the
+  // rows that start an online game: RESUME HOSTING (every row above ONLINE
+  // starts a game) and ONLINE itself.
+  return CloudSync::port_save_hold() &&
+         (row < base_menu_rows() || row == online_row_index());
 }
 
 int Menu::menu_row_at(float ny) const {

@@ -58,10 +58,14 @@ const unsigned CLOUD_HOLD_MS = 5000;
 // screen are not yet that player's: after the player changes and until
 // their storage has been found (or the search has given up). It installs
 // `held`, and the menu holds the same rows with the same notice while it
-// says yes. The callback must turn false by itself: the menu sets no cap
-// on it. save_hold_pending() is what the menu asks: the launch hold above
-// or this one. Shared by every backend; main thread only.
+// says yes, and with them the rows that start an online game (RESUME
+// HOSTING, ONLINE): the launch hold is about a stale local copy, this one
+// about whose files they are. The callback must turn false by itself: the
+// menu sets no cap on it. save_hold_pending() is what the menu asks: the
+// launch hold above or this one; port_save_hold() is this one alone.
+// Shared by every backend; main thread only.
 void set_save_hold(bool (*held)());
+bool port_save_hold();
 bool save_hold_pending();
 
 // After a successful local write (or, for SAVEGAME, a delete): push it.

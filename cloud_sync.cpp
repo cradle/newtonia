@@ -54,9 +54,16 @@ namespace {
 bool (*g_save_hold)() = nullptr;
 }  // namespace
 void set_save_hold(bool (*held)()) { g_save_hold = held; }
-bool save_hold_pending() {
-  return first_sync_pending() || (g_save_hold && g_save_hold());
+bool port_save_hold() {
+  if (g_save_hold) return g_save_hold();
+  // Test hook: NEWTONIA_TEST_SAVE_HOLD=<file> holds while that file exists.
+  static const char *probe = SDL_getenv("NEWTONIA_TEST_SAVE_HOLD");
+  if (!probe || !probe[0]) return false;
+  FILE *f = fopen(probe, "rb");
+  if (f) fclose(f);
+  return f != nullptr;
 }
+bool save_hold_pending() { return first_sync_pending() || port_save_hold(); }
 namespace {
 const char *(*g_storage_owner)() = nullptr;
 }  // namespace

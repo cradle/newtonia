@@ -30,7 +30,7 @@ shard_drivers() {
     # tutorial.sh (the new-player start screen + tutorial) and
     # invite_ingame.sh are solo and never touch wrangler, so they ride the
     # one shard that skips it.
-    solo-replay)  echo "replay_keyframe replay_menu fourplayer replay replay_playback tutorial invite_ingame storage_switch" ;;
+    solo-replay)  echo "replay_keyframe replay_menu fourplayer replay replay_playback tutorial invite_ingame storage_switch save_hold" ;;
     # door_hold_ban and door_hold_queue (policy_members' siblings) ride
     # solo-misc for load: lobby-and-lan decides this suite's wall clock,
     # and each driver brings its own FAKE_VERIFY relay, so here they cost
