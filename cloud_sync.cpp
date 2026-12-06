@@ -52,8 +52,19 @@ void switch_storage() {
 }
 namespace {
 bool (*g_save_hold)() = nullptr;
+const char *(*g_save_hold_notice)() = nullptr;
 }  // namespace
-void set_save_hold(bool (*held)()) { g_save_hold = held; }
+void set_save_hold(bool (*held)(), const char *(*notice)()) {
+  g_save_hold = held;
+  g_save_hold_notice = notice;
+}
+const char *save_hold_notice() {
+  if (g_save_hold_notice && port_save_hold()) {
+    const char *text = g_save_hold_notice();
+    if (text && text[0]) return text;
+  }
+  return "checking cloud save";
+}
 bool port_save_hold() {
   if (g_save_hold) return g_save_hold();
   // Test hook: NEWTONIA_TEST_SAVE_HOLD=<file> holds while that file exists.

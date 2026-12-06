@@ -1330,7 +1330,7 @@ void Menu::draw() {
         const int nsz = is_touch_mode() ? 15 : 9;
         float row_y = menu_rows_top() - (i + 1) * gap - i * h;
         Typer::draw_centered(0, row_y - h - (gap - 2 * nsz) / 2.0f,
-                             "checking cloud save", nsz);
+                             CloudSync::save_hold_notice(), nsz);
       } else if (new_player_)
         Typer::draw_centered(0, menu_high_score_y(),
                              "new here? try the tutorial",
