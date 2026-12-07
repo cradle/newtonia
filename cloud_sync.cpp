@@ -53,10 +53,35 @@ void switch_storage() {
 namespace {
 bool (*g_save_hold)() = nullptr;
 const char *(*g_save_hold_notice)() = nullptr;
+bool (*g_save_hold_cancel)(bool) = nullptr;
+// Test hook: NEWTONIA_TEST_SAVE_HOLD=<file> holds while that file exists,
+// and NEWTONIA_TEST_SAVE_HOLD_CANCEL=1 makes that hold one the player can
+// give up (cancelling removes the file).
+const char *test_hold_probe() {
+  static const char *probe = SDL_getenv("NEWTONIA_TEST_SAVE_HOLD");
+  return (probe && probe[0]) ? probe : nullptr;
+}
+bool test_hold_cancel(bool commit) {
+  static const char *on = SDL_getenv("NEWTONIA_TEST_SAVE_HOLD_CANCEL");
+  if (!on || on[0] != '1' || !test_hold_probe()) return false;
+  if (commit) remove(test_hold_probe());
+  return true;
+}
 }  // namespace
-void set_save_hold(bool (*held)(), const char *(*notice)()) {
+void set_save_hold(bool (*held)(), const char *(*notice)(),
+                   bool (*cancel)(bool)) {
   g_save_hold = held;
   g_save_hold_notice = notice;
+  g_save_hold_cancel = cancel;
+}
+bool save_hold_can_cancel() {
+  if (!port_save_hold()) return false;
+  if (g_save_hold) return g_save_hold_cancel && g_save_hold_cancel(false);
+  return test_hold_cancel(false);
+}
+bool save_hold_cancel() {
+  if (!save_hold_can_cancel()) return false;
+  return g_save_hold ? g_save_hold_cancel(true) : test_hold_cancel(true);
 }
 const char *save_hold_notice() {
   if (g_save_hold_notice && port_save_hold()) {
@@ -67,9 +92,8 @@ const char *save_hold_notice() {
 }
 bool port_save_hold() {
   if (g_save_hold) return g_save_hold();
-  // Test hook: NEWTONIA_TEST_SAVE_HOLD=<file> holds while that file exists.
-  static const char *probe = SDL_getenv("NEWTONIA_TEST_SAVE_HOLD");
-  if (!probe || !probe[0]) return false;
+  const char *probe = test_hold_probe();
+  if (!probe) return false;
   FILE *f = fopen(probe, "rb");
   if (f) fclose(f);
   return f != nullptr;

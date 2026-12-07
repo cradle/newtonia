@@ -132,6 +132,9 @@ private:
   // merged, or the hold gives up, so a run is never started or resumed
   // over a stale local save. True when row is one of them and it holds.
   bool cloud_held_row(int row) const;
+  // Back on the top level while a port's hold can be given up
+  // (CloudSync::save_hold_cancel): true when it was.
+  bool cancel_save_hold();
   int  menu_row_at(float ny) const;  // -1 when the tap misses every row
   void open_options();
   void close_options();

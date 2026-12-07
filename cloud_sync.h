@@ -68,10 +68,19 @@ const unsigned CLOUD_HOLD_MS = 5000;
 // hold is on, for a hold that is not about a cloud copy (looking for a
 // signed-in player, say); NULL from it, or no callback, keeps the usual
 // "checking cloud save". save_hold_notice() is the line to draw.
-void set_save_hold(bool (*held)(), const char *(*notice)() = nullptr);
+// `cancel` (optional) lets the player end the port's hold by hand, for a
+// hold with nothing certain at its end (waiting for a sign-in that may
+// never come): cancel(false) asks whether the hold can be given up right
+// now, cancel(true) gives it up, and each returns whether it can or did.
+// The menu draws how under the notice while save_hold_can_cancel(), and
+// its Back on the top level calls save_hold_cancel() before anything else.
+void set_save_hold(bool (*held)(), const char *(*notice)() = nullptr,
+                   bool (*cancel)(bool commit) = nullptr);
 bool port_save_hold();
 bool save_hold_pending();
 const char *save_hold_notice();
+bool save_hold_can_cancel();
+bool save_hold_cancel();
 
 // After a successful local write (or, for SAVEGAME, a delete): push it.
 void local_written(File f);
