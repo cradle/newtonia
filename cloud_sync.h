@@ -53,6 +53,26 @@ uint32_t local_generation();
 bool first_sync_pending();
 const unsigned CLOUD_HOLD_MS = 5000;
 
+// A port's own reason to hold those rows. A platform whose roaming files
+// belong to a signed-in player knows a second window in which the files on
+// screen are not yet that player's: after the player changes and until
+// their storage has been found (or the search has given up). It installs
+// `held`, and the menu holds the same rows with the same notice while it
+// says yes, and with them the rows that start an online game (RESUME
+// HOSTING, ONLINE): the launch hold is about a stale local copy, this one
+// about whose files they are. The callback must turn false by itself: the
+// menu sets no cap on it. save_hold_pending() is what the menu asks: the
+// launch hold above or this one; port_save_hold() is this one alone.
+// Shared by every backend; main thread only.
+// `notice` (optional) words the line under the held rows while the port's
+// hold is on, for a hold that is not about a cloud copy (looking for a
+// signed-in player, say); NULL from it, or no callback, keeps the usual
+// "checking cloud save". save_hold_notice() is the line to draw.
+void set_save_hold(bool (*held)(), const char *(*notice)() = nullptr);
+bool port_save_hold();
+bool save_hold_pending();
+const char *save_hold_notice();
+
 // After a successful local write (or, for SAVEGAME, a delete): push it.
 void local_written(File f);
 

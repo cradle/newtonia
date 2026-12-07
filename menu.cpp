@@ -1236,7 +1236,7 @@ void Menu::draw() {
         currentTime);
   } else {
     Typer::draw_centered(0, menu_title_y(), "Newtonia", 80);
-    if (show_high_score() && !CloudSync::first_sync_pending()) {
+    if (show_high_score() && !CloudSync::save_hold_pending()) {
       // Below the row band, above the copyright (portrait-aware anchors —
       // touch sits a little lower, its row band being taller). Not on the
       // start screen: a stat-free screen by design, and the tutorial
@@ -1315,7 +1315,7 @@ void Menu::draw() {
       if (show_stats_row()) rows.push_back("STATS");
       if (show_account_row()) rows.push_back("SWITCH PROFILE");
       if (show_exit_row()) rows.push_back("EXIT");
-      const bool held = CloudSync::first_sync_pending();
+      const bool held = CloudSync::save_hold_pending();
       std::vector<bool> dimmed(rows.size(), false);
       for (size_t i = 0; held && i < rows.size(); i++)
         dimmed[i] = cloud_held_row((int)i);
@@ -1330,7 +1330,7 @@ void Menu::draw() {
         const int nsz = is_touch_mode() ? 15 : 9;
         float row_y = menu_rows_top() - (i + 1) * gap - i * h;
         Typer::draw_centered(0, row_y - h - (gap - 2 * nsz) / 2.0f,
-                             "checking cloud save", nsz);
+                             CloudSync::save_hold_notice(), nsz);
       } else if (new_player_)
         Typer::draw_centered(0, menu_high_score_y(),
                              "new here? try the tutorial",
@@ -1450,7 +1450,7 @@ void Menu::refresh_from_cloud() {
 bool Menu::take_launch_shortcut() {
   // Left pending through the launch cloud hold (well inside the
   // shortcut's own 15 s age limit), so CONTINUE resumes the cloud's run.
-  if (CloudSync::first_sync_pending()) return false;
+  if (CloudSync::save_hold_pending()) return false;
   // Nor while the storage is about to move (confirm_selection's gate): it
   // waits for the rows of the player it is for.
   if (CloudSync::storage_switch_pending()) return false;
@@ -1494,7 +1494,11 @@ void Menu::tick(int delta) {
   // programmatic path as the clipboard/rejoin auto-join.
   {
     std::string invite_code;
-    if (Invites::poll_accepted_invite(invite_code)) {
+    // Left pending through a port's save hold and a waiting storage switch
+    // (cloud_sync.h): the lobby opened now would run as the player the
+    // menu is about to leave. It is taken on the first tick after.
+    if (!CloudSync::port_save_hold() && !CloudSync::storage_switch_pending() &&
+        Invites::poll_accepted_invite(invite_code)) {
       // Drain the code even when netplay is unavailable/disabled
       // (NEWTONIA_NET_DISABLED web builds): a ?code= deep link must not
       // sit pending forever, and there is no lobby to route it to.
@@ -2091,9 +2095,15 @@ void Menu::draw_menu_rows(const std::vector<std::string> &rows,
 }
 
 bool Menu::cloud_held_row(int row) const {
-  if (!CloudSync::first_sync_pending()) return false;
-  return (new_player_ && row == 0) || row == continue_row_index() ||
-         row == base_menu_rows() - 1;  // NEW GAME
+  if (!CloudSync::save_hold_pending()) return false;
+  if ((new_player_ && row == 0) || row == continue_row_index() ||
+      row == base_menu_rows() - 1)  // NEW GAME
+    return true;
+  // A port's hold is about WHOSE files these are, so it also covers the
+  // rows that start an online game: RESUME HOSTING (every row above ONLINE
+  // starts a game) and ONLINE itself.
+  return CloudSync::port_save_hold() &&
+         (row < base_menu_rows() || row == online_row_index());
 }
 
 int Menu::menu_row_at(float ny) const {
@@ -2890,7 +2900,14 @@ void Menu::confirm_selection(PadId pad) {
   }
   // Held until the launch's cloud copy lands (cloud_held_row): ignored, the
   // row is drawn dim and the notice under the rows says why.
-  if (!new_confirm_ && cloud_held_row(menu_selection)) return;
+  // A hold that began after the "New game?" question opened closes the
+  // question: YES would start a run over a save that is not the incoming
+  // player's.
+  if (cloud_held_row(menu_selection)) {
+    if (new_confirm_) SDL_Log("menu: confirm dropped, the rows are held");
+    new_confirm_ = false;
+    return;
+  }
   if (new_player_ && menu_selection == 0) {
     // The start screen's TUTORIAL row runs the walk-through.
 #ifdef __EMSCRIPTEN__
