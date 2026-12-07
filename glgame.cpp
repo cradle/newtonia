@@ -1332,6 +1332,37 @@ void GLGame::shed_comet_fragment(const Hazard *comet) {
   objects->push_back(frag);
 }
 
+// What each generation introduces, by name: the ONE table behind the
+// offline intro screen and the online level banner. They used to keep a
+// list each, and the banner's stopped being updated at the mini-station:
+// online it read BLACK HOLE on the pulsar level, ENEMY STATION on the
+// rammer level, and nothing at all for levels 12 to 20.
+static const char *intro_name_for_generation(int gen) {
+  switch (gen) {
+    case 1:  return "INVINCIBLE";
+    case 2:  return "REFLECTIVE";
+    case 3:  return "TELEPORTING";
+    case 4:  return "INVISIBLE";
+    case 5:  return "QUANTUM";
+    case 6:  return "TOUGH";
+    case 7:  return "ARMOURED";
+    case 8:  return "PHASING";
+    case 9:  return "PULSAR";
+    case 10: return "MINI STATION";
+    case 11: return "COMET";
+    case 12: return "SEEKER";
+    case 13: return "BLACK HOLE";
+    case 14: return "ENEMY STATION";
+    case 15: return "INTERCEPTOR";
+    case 16: return "TOUGH ELITES";
+    case 17: return "BOMBER";
+    case 18: return "HUNTER";
+    case 19: return "ARMOURED STATION";
+    case 20: return "RAMMER";
+    default: return NULL;
+  }
+}
+
 void GLGame::maybe_start_intro() {
   // No Intro states online: both machines must keep ticking in lockstep
   // with the snapshot stream (a 2 s banner replaces them — Phase 8).
@@ -1343,52 +1374,54 @@ void GLGame::maybe_start_intro() {
   // "PRESS FIRE TO START"; caught by the e2e's time-cheated S5).
   if (game_over) return;
   if (tutorial_) return;  // the tutorial never leaves generation 0
-  const char *name = NULL;
+  // Set only where the object the intro shows actually spawned.
+  bool show = false;
   std::vector<Asteroid *> display;
   Intro::Kind kind = Intro::ASTEROID;
   int hazard_kind = -1;  // Hazard::Kind for Intro::HAZARD, else unused
   switch (generation) {
     case 1:  display.push_back(new Asteroid(true));
-             name = "INVINCIBLE";  break;
+             show = true; break;
     case 2:  display.push_back(new Asteroid(false, false, true));
-             name = "REFLECTIVE";  break;
+             show = true; break;
     case 3:  display.push_back(new Asteroid(false, false, false, true));
-             name = "TELEPORTING"; break;
+             show = true; break;
     case 4:  display.push_back(new Asteroid(false, true));
-             name = "INVISIBLE";   break;
+             show = true; break;
     case 5:  display.push_back(new Asteroid(false, false, false, false, true));
-             name = "QUANTUM";     break;
+             show = true; break;
     case 6:  display.push_back(new Asteroid(false, false, false, false, false, true));
-             name = "TOUGH";       break;
+             show = true; break;
     case 7:  display.push_back(new Asteroid(false, false, false, false, false, false, true));
-             name = "ARMOURED";    break;
+             show = true; break;
     case 8:  display.push_back(new Asteroid(false, false, false, false, false, false, false, true));
-             name = "PHASING";     break;
-    case 9:  if (first_hazard(Hazard::PULSAR)) { kind = Intro::HAZARD; name = "PULSAR";
+             show = true; break;
+    case 9:  if (first_hazard(Hazard::PULSAR)) { kind = Intro::HAZARD; show = true;
              hazard_kind = Hazard::PULSAR; } break;
-    case 10: if (mini_station != NULL)  { kind = Intro::MINI_STATION; name = "MINI STATION"; }  break;
-    case 11: if (first_hazard(Hazard::COMET))  { kind = Intro::HAZARD; name = "COMET";
+    case 10: if (mini_station != NULL)  { kind = Intro::MINI_STATION; show = true; }  break;
+    case 11: if (first_hazard(Hazard::COMET))  { kind = Intro::HAZARD; show = true;
              hazard_kind = Hazard::COMET; }  break;
-    case 12: if (first_hazard(Hazard::SEEKER)) { kind = Intro::HAZARD; name = "SEEKER";
+    case 12: if (first_hazard(Hazard::SEEKER)) { kind = Intro::HAZARD; show = true;
              hazard_kind = Hazard::SEEKER; } break;
-    case 13: if (!black_holes->empty()) { kind = Intro::BLACK_HOLE;   name = "BLACK HOLE"; }    break;
-    case 14: if (station != NULL)       { kind = Intro::STATION;      name = "ENEMY STATION"; } break;
-    case 15: if (station != NULL)       { kind = Intro::INTERCEPTOR;  name = "INTERCEPTOR"; }   break;
+    case 13: if (!black_holes->empty()) { kind = Intro::BLACK_HOLE;   show = true; }    break;
+    case 14: if (station != NULL)       { kind = Intro::STATION;      show = true; } break;
+    case 15: if (station != NULL)       { kind = Intro::INTERCEPTOR;  show = true; }   break;
     case 16:
       // All three combos, in a row — matching what add_asteroids spawns
       // (one of each per set), so the level shows nothing the intro didn't.
       display.push_back(new Asteroid(false, false, false, false, false, true, true));
       display.push_back(new Asteroid(false, false, false, true, false, true));
       display.push_back(new Asteroid(false, false, false, false, true, true));
-      name = "TOUGH ELITES"; break;
-    case 17: if (station != NULL)       { kind = Intro::BOMBER;       name = "BOMBER"; }        break;
-    case 18: if (first_hazard(Hazard::HUNTER)) { kind = Intro::HAZARD; name = "HUNTER";
+      show = true; break;
+    case 17: if (station != NULL)       { kind = Intro::BOMBER;       show = true; }        break;
+    case 18: if (first_hazard(Hazard::HUNTER)) { kind = Intro::HAZARD; show = true;
              hazard_kind = Hazard::HUNTER; } break;
-    case 19: if (station != NULL)       { kind = Intro::STATION; name = "ARMOURED STATION"; } break;
-    case 20: if (station != NULL)       { kind = Intro::RAMMER;  name = "RAMMER"; }          break;
+    case 19: if (station != NULL)       { kind = Intro::STATION; show = true; } break;
+    case 20: if (station != NULL)       { kind = Intro::RAMMER;  show = true; }          break;
     default: return;
   }
-  if (name == NULL) return;
+  if (!show) return;
+  const char *name = intro_name_for_generation(generation);
 
   // The intro adopts this state (ownership transfers, so the StateManager
   // won't delete it) and hands it back when the player presses fire.
@@ -6886,21 +6919,10 @@ void GLGame::net_spark_asteroid_at(float x, float y) {
 }
 
 void GLGame::net_set_generation_banner(int gen) {
-  const char *name = NULL;
-  switch (gen) {
-    case 1:  name = "INVINCIBLE";    break;
-    case 2:  name = "REFLECTIVE";    break;
-    case 3:  name = "TELEPORTING";   break;
-    case 4:  name = "INVISIBLE";     break;
-    case 5:  name = "QUANTUM";       break;
-    case 6:  name = "TOUGH";         break;
-    case 7:  name = "ARMOURED";      break;
-    case 8:  name = "PHASING";       break;
-    case 9:  name = "BLACK HOLE";    break;
-    case 10: name = "MINI STATION";  break;
-    case 20: name = "ENEMY STATION"; break;
-    default: break;
-  }
+  // The plain name, without the intro's "did it spawn" checks: a client has
+  // not applied the new level's snapshot when the event lands, and what a
+  // generation introduces is fixed.
+  const char *name = intro_name_for_generation(gen);
   char buf[64];
   if (name)
     snprintf(buf, sizeof(buf), "LEVEL %d - %s", gen + 1, name);
