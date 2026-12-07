@@ -7,6 +7,8 @@
 #     nothing, the question closes and the save and its recording survive.
 #  3. (netplay builds) An invite accepted during the hold waits on the
 #     menu and opens the lobby once, after the hold lifts.
+#  4. A hold the player may give up (NEWTONIA_TEST_SAVE_HOLD_CANCEL=1):
+#     Back releases the rows; the next Back asks to quit.
 set -u
 if [ -z "${DISPLAY:-}" ]; then
   exec xvfb-run -a -s "-screen 0 1280x800x24" "$0" "$@"
@@ -74,5 +76,22 @@ if ldd "$ROOT/newtonia" 2>/dev/null | grep -q datachannel ||
 else
   echo "== 3: skipped (netless build)"
 fi
+
+echo "== 4: a hold the player may give up: Back releases it, then asks to quit"
+: > "$HOLD"
+NEWTONIA_TEST_SAVE_HOLD_CANCEL=1 "$ROOT/newtonia" > "$OUT/hold_cancel.log" 2>&1 & P=$!
+sleep 2; W=$(win)
+key "$W" Return; sleep 0.5          # past the attract screen
+shot "$W" save_hold_cancellable
+key "$W" Escape; sleep 0.5          # Back: gives the hold up
+alive $P "menu after giving the hold up"
+[ -f "$HOLD" ] && fail "Back did not give the hold up"
+grep -aq "menu: the hold was given up, playing offline" "$OUT/hold_cancel.log" ||
+  fail "giving the hold up was not logged"
+shot "$W" save_hold_cancelled
+key "$W" Escape; sleep 0.5          # Back again: the quit question
+key "$W" w; key "$W" Return; sleep 2   # YES
+kill -0 $P 2>/dev/null && fail "the second Back did not open the quit question"
+rm -f "$HOLD"
 
 [ $FAIL = 0 ] && echo "SAVE-HOLD-OK" || exit 1

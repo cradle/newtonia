@@ -1329,8 +1329,22 @@ void Menu::draw() {
         const int i = base_menu_rows() - 1;
         const int nsz = is_touch_mode() ? 15 : 9;
         float row_y = menu_rows_top() - (i + 1) * gap - i * h;
-        Typer::draw_centered(0, row_y - h - (gap - 2 * nsz) / 2.0f,
-                             CloudSync::save_hold_notice(), nsz);
+        // A hold the player may give up (cloud_sync.h): say how on the
+        // same line, since the gap holds only one. Back does it
+        // (cancel_save_hold); touch has no Back of its own on this screen,
+        // so nothing is promised there.
+        char note[96];
+        snprintf(note, sizeof(note), "%s", CloudSync::save_hold_notice());
+        if (!is_touch_mode() && CloudSync::save_hold_can_cancel()) {
+          bool has_ctrl = pad_count() > 0;
+#if defined(_GAMING_XBOX) || defined(NEWTONIA_GDK_CONSOLE)
+          if (!keyboard_seen()) has_ctrl = true;
+#endif
+          snprintf(note, sizeof(note), "%s - %s to play offline",
+                   CloudSync::save_hold_notice(),
+                   has_ctrl ? pad_action_label_any(PAD_ACT_BACK) : "esc");
+        }
+        Typer::draw_centered(0, row_y - h - (gap - 2 * nsz) / 2.0f, note, nsz);
       } else if (new_player_)
         Typer::draw_centered(0, menu_high_score_y(),
                              "new here? try the tutorial",
@@ -1751,7 +1765,10 @@ void Menu::nav_input(unsigned char key, PadId src) {
       MenuSelect::move(key, new_selection_, 2);
     }
   } else {
-    if (MenuSelect::is_back(key)) {
+    if (MenuSelect::is_back(key) && cancel_save_hold()) {
+      // Back gave up a port's hold (waiting for a sign-in): the rows are
+      // live again, and the next Back asks to quit as usual.
+    } else if (MenuSelect::is_back(key)) {
       // Quit confirmation is compiled out on web (the browser tab owns
       // closing); Esc/B is a no-op on the root menu there.
 #ifndef __EMSCRIPTEN__
@@ -1834,6 +1851,7 @@ bool Menu::back_pressed() {
     quit_confirm_ = false; // dismiss = No
     return true;
   }
+  if (cancel_save_hold()) return true;
 #if defined(__ANDROID__)
   // Play Games on PC plays like the desktop build: Esc on the root menu asks
   // QUIT? (YES exits, as on desktop) instead of hiding the window. On the
@@ -2092,6 +2110,12 @@ void Menu::draw_menu_rows(const std::vector<std::string> &rows,
       MenuSelect::draw_row(y, rows[i], sz, menu_selection == i);
     if (dim) Typer::set_dimmed(false);
   }
+}
+
+bool Menu::cancel_save_hold() {
+  if (!CloudSync::save_hold_cancel()) return false;
+  SDL_Log("menu: the hold was given up, playing offline");
+  return true;
 }
 
 bool Menu::cloud_held_row(int row) const {
