@@ -90,8 +90,15 @@ grep -aq "menu: the hold was given up, playing offline" "$OUT/hold_cancel.log" |
   fail "giving the hold up was not logged"
 shot "$W" save_hold_cancelled
 key "$W" Escape; sleep 0.5          # Back again: the quit question
+alive $P "quit question after the second Back"   # asked, not quit outright
 key "$W" w; key "$W" Return; sleep 2   # YES
-kill -0 $P 2>/dev/null && fail "the second Back did not open the quit question"
+if kill -0 $P 2>/dev/null; then
+  fail "the second Back did not open the quit question"
+  kill -9 $P 2>/dev/null; wait $P 2>/dev/null
+else
+  wait $P; RC=$?
+  [ $RC = 0 ] || fail "the game did not quit cleanly after YES (exit $RC)"
+fi
 rm -f "$HOLD"
 
 [ $FAIL = 0 ] && echo "SAVE-HOLD-OK" || exit 1
