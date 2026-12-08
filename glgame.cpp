@@ -8833,7 +8833,15 @@ void GLGame::net_apply_state(const Save::GameState &s) {
       players->back()->ship->bullets.clear();
   }
 
+  const int prev_generation = generation;
   generation = s.generation;
+  // Rich presence follows the level on a client too: the host's
+  // generation++ calls update_presence(), but a client only learns the new
+  // level here, so a joiner stayed on the level they joined on (field,
+  // Xbox cert2 test, 2026-12-08). NetClient only: watching a replay must
+  // not report the replay's level as the viewer's.
+  if (net_mode_ == NetClient && generation != prev_generation)
+    update_presence();
   level_cleared = s.level_cleared;
   time_until_next_generation = s.time_until_next_generation;
   current_time = s.current_time;
