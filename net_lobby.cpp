@@ -59,6 +59,10 @@ const int CONNECT_TIMEOUT_MS = 25000;
 // Only the transport is timed: the handshake's AdmitWait runs after it
 // connects, so a strict room's attestation wait is never cut short.
 const int REJOIN_CONNECT_TIMEOUT_MS = 15000;
+// A waiting-room reconnect whose join the relay took and the host never
+// answered with an offer knocks again after this long (past the host's
+// LOBBY_SILENT_MS, which frees the seat it may still be holding for us).
+const int SEAT_OFFER_WAIT_MS = 12000;
 
 // Joiner: how long the platform's per-peer verdict on the host
 // (net_peer_verdict) may hold us on the Connected screen. The host holds
@@ -443,6 +447,8 @@ NetLobby::NetLobby()
       rejoin_budget_ms_(0),
       cold_invite_(false),
       seat_reconnect_(false),
+      host_silent_ms_(0),
+      seat_offer_wait_ms_(0),
       connect_wait_ms_(0),
       status_ms_(0),
       currentTime(0),
@@ -676,7 +682,9 @@ void NetLobby::schedule_rejoin_retry(const char *why, int delay_ms) {
 //  NEWTONIA_NET_TEST_LOBBY_RECLAIM_BAD_TOKEN=1  the reclaim sends a wrong
 //    token, which the worker refuses as no-such-room: the lost-room path;
 //  NEWTONIA_NET_TEST_LOBBY_JOINER_STALL_MS=N  a seated JOINER goes deaf
-//    N ms in and then loses its link (lobby_joiner_reconnect.sh);
+//    N ms in and then loses its link (lobby_joiner_reconnect.sh, with
+//    ..._JOINER_ABANDON, ..._LOBBY_NO_AUTOSTART and
+//    NEWTONIA_NET_TEST_SEAT_RECONNECT_DEAD_PATH, described where read);
 //  NEWTONIA_NET_TEST_JOIN_ANSWER_DELAY_MS=N  a JOINER holds its first
 //    answer N ms after it is ready, so it lands inside the host's gap.
 static int test_env_int(const char *name, int dflt) {
@@ -839,7 +847,17 @@ bool NetLobby::reconnect_to_waiting_room(const char *why) {
   seat_reconnect_ = true;
   rejoin_budget_ms_ = 60000;
   rejoin_retry_ms_ = 0;
-  schedule_rejoin_retry(why, 1000);
+  seat_offer_wait_ms_ = 0;
+  // Knock only once the host has let go of our old seat. A knock that
+  // beats that is given a SECOND seat, and a room that our ghost then
+  // fills starts its game by itself. The close above frees the seat at
+  // once when it can reach the host; when it cannot, the host has heard
+  // nothing from us since we last heard from it (we only answer its
+  // pings) and frees the seat LOBBY_SILENT_MS after that.
+  int wait = LOBBY_SILENT_MS + 1500 - host_silent_ms_;
+  if (wait < 1000) wait = 1000;
+  host_silent_ms_ = 0;
+  schedule_rejoin_retry(why, wait);
   return true;
 }
 
@@ -1986,7 +2004,12 @@ void NetLobby::waiting_room_update(int delta) {
   }
   host_send_room_members();
   // Full house: nothing left to wait for.
-  if ((int)seated_.size() + 1 >= net_seat_cap()) waiting_room_start();
+  // e2e hook (lobby_joiner_reconnect.sh B): a full room that stays a
+  // waiting room, which play can only reach for a moment.
+  static bool no_auto_start =
+      test_env_int("NEWTONIA_NET_TEST_LOBBY_NO_AUTOSTART", 0) != 0;
+  if ((int)seated_.size() + 1 >= net_seat_cap() && !no_auto_start)
+    waiting_room_start();
 }
 
 // The waiting-room twin of the WaitConnect hand-off: every seated session
@@ -3097,15 +3120,42 @@ void NetLobby::tick(int delta) {
   // the WHOLE time we're hostless — not just between retries — so the
   // countdown the joiner sees is honest and the total wait is bounded
   // even while an attempt is in flight.
-  if (rejoin_mode_ && !cold_invite_ && !session_ && screen_ != LobbyFailed) {
+  // An attempt in flight (WaitConnect: the host's offer answered, the
+  // transport or handshake still pending) counts too. It used to stop
+  // the clock, so each attempt that timed out handed the next one the
+  // budget it started with, and offers over a path that never connects
+  // kept the player on this screen for minutes (PR #661 review). A LAN
+  // rejoin's attempts keep their own browse timing.
+  const bool rejoin_attempt_in_flight =
+      session_ && screen_ == WaitConnect && !lan_rejoin_ &&
+      session_->role() == NetSession::ClientRole;
+  if (rejoin_mode_ && !cold_invite_ && screen_ != LobbyFailed &&
+      (!session_ || rejoin_attempt_in_flight)) {
     rejoin_budget_ms_ -= delta;
     if (rejoin_budget_ms_ <= 0) {
+      if (session_) {
+        delete session_;  // closes + deletes the transport it owns
+        session_ = nullptr;
+      }
       rejoin_retry_ms_ = 0;
       fail_headline_ = "THE HOST DID NOT COME BACK";
       set_status("COULD NOT RECONNECT");
       screen_ = LobbyFailed;
       NET_LOG("[lobby] rejoin gave up (budget expired)\n");
-    } else if (rejoin_retry_ms_ > 0) {
+    } else if (seat_reconnect_ && !session_ && screen_ == RoomJoining &&
+               !room_code_.empty() && rejoin_retry_ms_ <= 0 &&
+               (seat_offer_wait_ms_ += delta) > SEAT_OFFER_WAIT_MS) {
+      // The relay took our join and no offer came. A host that still
+      // counts our old seat (its room full, the silent seat not freed
+      // yet) only notes the knock and forgets it, and the relay's ack
+      // disarmed the signal timeout: nothing else would end this wait
+      // once the seat opens. Knock again (PR #661 review). The interval
+      // is past the host's 10 s silent-seat limit, so the second knock
+      // finds the seat free, and it bounds the joins a wait can spend.
+      seat_offer_wait_ms_ = 0;
+      room_code_.clear();
+      schedule_rejoin_retry("no offer from the host", 100);
+    } else if (rejoin_retry_ms_ > 0 && !session_) {
       // A retry is scheduled (schedule_rejoin_retry); fire it when the
       // countdown crosses zero — never while an attempt is in flight.
       rejoin_retry_ms_ -= delta;
@@ -3120,11 +3170,18 @@ void NetLobby::tick(int delta) {
         transport_ = NetTransport::create();
         if (transport_) {
           transport_->set_trickle(true);
-          transport_->set_force_relay(s_join_force_relay);
+          // e2e hook (lobby_joiner_reconnect.sh C): every reconnect
+          // attempt is relay-only, which the local relay cannot serve,
+          // so each one answers the host's offer and never connects.
+          static bool dead_path = test_env_int(
+              "NEWTONIA_NET_TEST_SEAT_RECONNECT_DEAD_PATH", 0) != 0;
+          transport_->set_force_relay(s_join_force_relay ||
+                                      (dead_path && seat_reconnect_));
         }
         ice_servers_.clear();
         answer_sent_ = false;
         signal_wait_ms_ = 0;
+        seat_offer_wait_ms_ = 0;
         NET_LOG("[lobby] rejoin retry: joining room %s\n", code_entry_.c_str());
         // The retry loop is the mid-game reconnect (a cold invite never
         // gets here) — flag it so the host's seat count can't refuse it.
@@ -3354,6 +3411,7 @@ void NetLobby::tick(int delta) {
         members_.clear_seated();  // this session's host sends its own list
         members_heard_ = false;
         room_allowed_sent_ = false;
+        host_silent_ms_ = 0;
         screen_ = Connected;
       } else if (p == NetSession::Rejected) {
         if (session_->reject_reason() == NetSession::RejectVersionMismatch) {
@@ -3442,6 +3500,7 @@ void NetLobby::tick(int delta) {
       // host whose network blinked: N ms after being seated, once, this
       // joiner goes deaf for 12 s (the host frees a silent seat at 10 s)
       // and then reads its link as failed.
+      host_silent_ms_ += delta;  // zeroed by each message polled below
       static int stall_at =
           test_env_int("NEWTONIA_NET_TEST_LOBBY_JOINER_STALL_MS", -1);
       static int stall_ms = 0;
@@ -3451,9 +3510,23 @@ void NetLobby::tick(int delta) {
         if (stall_ms >= stall_at) {
           if (stall_ms - delta < stall_at)
             NET_LOG("[lobby] TEST joiner link stalled\n");
-          if (stall_ms < stall_at + 12000) break;
+          // ..._JOINER_ABANDON=1: no deaf spell. The link is read as
+          // failed at once and the old session is left open, unpumped
+          // (never deleted), and the knock goes out a second later: the
+          // host still counts the seat when it lands, and has only its
+          // heartbeat to free it with.
+          static bool abandon =
+              test_env_int("NEWTONIA_NET_TEST_LOBBY_JOINER_ABANDON", 0) != 0;
+          if (!abandon && stall_ms < stall_at + 12000) break;
           stall_at = -1;
           stall_failed = true;
+          if (abandon) {
+            session_ = nullptr;  // leaked on purpose: see above
+            host_silent_ms_ = 60000;
+          }
+          // Straight to the reconnect: the pings queued while deaf must
+          // not read as the host just heard.
+          if (reconnect_to_waiting_room("link to the host failed")) break;
         }
       }
       session_->update(delta);
@@ -3465,6 +3538,7 @@ void NetLobby::tick(int delta) {
         Net::Reader r(msg.empty() ? nullptr : &msg[0], msg.size());
         Net::Header h;
         if (!Net::read_header(r, h)) continue;
+        host_silent_ms_ = 0;
         // A kick can land while we are still sitting on the Connected
         // screen waiting for snapshot #1 (the host can remove someone
         // from the waiting room). This loop dropped everything that

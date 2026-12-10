@@ -489,6 +489,8 @@ private:
   // A seated waiting-room joiner lost the host and is joining again
   // (reconnect_to_waiting_room): later losses take the same way back.
   bool seat_reconnect_;
+  int host_silent_ms_;      // Connected screen: since the host was last heard
+  int seat_offer_wait_ms_;  // joined again, no offer yet (SEAT_OFFER_WAIT_MS)
   int connect_wait_ms_;  // time in WaitConnect, for the no-relay timeout
   Net::SnapshotAssembler assembler_;  // joiner: reassembles snapshot #1
 

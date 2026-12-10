@@ -6,10 +6,21 @@
 # no way back but typing the code again (a first join had no reconnect
 # before the game starts; the mid-game rejoin did).
 #
-# The joiner goes deaf 3 s after being seated (test hook) and reads its
-# link as failed 12 s later. The host frees the silent seat meanwhile. The
-# joiner must wait on the reconnect screen, join the room again and be
-# seated, and the host must then be able to start the game with it.
+#   A. The joiner goes deaf 3 s after being seated (test hook) and reads
+#      its link as failed 12 s later. The host frees the silent seat
+#      meanwhile. The joiner must wait on the reconnect screen, join the
+#      room again and be seated, and the host must then be able to start
+#      the game with it.
+#   B. A FULL room (3 seats, two joiners, held from starting by a hook), and the
+#      joiner knocks a second after the loss (hook: it normally waits out
+#      the host's silent-seat limit) while the host still counts its old seat, so
+#      the host only notes the knock (room full). Once the host's
+#      heartbeat frees the seat nothing would tell the joiner, so it
+#      knocks again by itself and is seated.
+#   C. Every reconnect attempt answers the host's offer over a path that
+#      never connects. The time those attempts take counts toward the
+#      60 s on screen: the joiner gives up about 60 s after the loss, not
+#      minutes later.
 # Prints LOBBY-JOINER-RECONNECT-E2E-OK on success.
 set -u
 if [ -z "${DISPLAY:-}" ]; then
@@ -19,7 +30,6 @@ cd "$(dirname "$0")"
 . ./lib.sh
 
 relay_check
-export NEWTONIA_NET_TEST_SEATS=4
 
 wait_log() {  # wait_log LOG PATTERN SECS
   local i
@@ -31,23 +41,43 @@ wait_log() {  # wait_log LOG PATTERN SECS
 }
 count_log() { grep -ac "$2" "$OUT/$1.log"; }
 
-ROOM_PIDS=(); ROOM_WINS=(); ROOM_CODE=
-ROOM_PIDS[0]=$(launch host)
-wait_for_menu host || room_fail "HOST NEVER REACHED THE MENU" host
-ROOM_WINS[0]=$(newtonia_windows | head -1)
-before=$(newtonia_windows)
-ROOM_PIDS[1]=$(launch joiner1 NEWTONIA_NET_TEST_LOBBY_JOINER_STALL_MS=3000)
-sleep 4
-ROOM_WINS[1]=$(new_window_since "$before")
-[ -n "${ROOM_WINS[1]}" ] || room_fail "NO WINDOW FOR joiner1" joiner1
+# start_room SEATS JOINER_ENV...: a host, one joiner seated in its room.
+start_room() {
+  local seats=$1; shift
+  export NEWTONIA_NET_TEST_SEATS=$seats
+  ROOM_PIDS=(); ROOM_WINS=(); ROOM_CODE=
+  ROOM_PIDS[0]=$(launch host)
+  wait_for_menu host || room_fail "HOST NEVER REACHED THE MENU" host
+  ROOM_WINS[0]=$(newtonia_windows | head -1)
+  local before; before=$(newtonia_windows)
+  ROOM_PIDS[1]=$(launch joiner1 "$@")
+  sleep 4
+  ROOM_WINS[1]=$(new_window_since "$before")
+  [ -n "${ROOM_WINS[1]}" ] || room_fail "NO WINDOW FOR joiner1" joiner1
+  nav_host "${ROOM_WINS[0]}"
+  ROOM_CODE=$(host_room_code host)
+  [ -n "$ROOM_CODE" ] || room_fail "NO ROOM CODE" host
+  echo "room code: $ROOM_CODE"
+  nav_join "${ROOM_WINS[1]}" "$ROOM_CODE" joiner1
+  wait_log host "seat 2 filled" 40 || room_fail "JOINER NEVER SEATED" host
+}
+seated_again() {  # the host seated seat 2 a second time, within $1 s
+  local i
+  for i in $(seq 1 "$1"); do
+    [ "$(count_log host "seat 2 filled")" -ge 2 ] && return 0
+    sleep 1
+  done
+  return 1
+}
+next_case() {  # keep this case's logs, start the next from a clean menu
+  room_kill_all
+  local f
+  for f in host joiner1; do mv "$OUT/$f.log" "$OUT/$f-$1.log"; done
+  fresh_menu_state 2>/dev/null || true
+}
 
-nav_host "${ROOM_WINS[0]}"
-ROOM_CODE=$(host_room_code host)
-[ -n "$ROOM_CODE" ] || room_fail "NO ROOM CODE" host
-echo "room code: $ROOM_CODE"
-nav_join "${ROOM_WINS[1]}" "$ROOM_CODE" joiner1
-wait_log host "seat 2 filled" 40 || room_fail "JOINER NEVER SEATED" host
-
+echo "== A: the host frees the seat, then the joiner finds out"
+start_room 4 NEWTONIA_NET_TEST_LOBBY_JOINER_STALL_MS=3000
 wait_log joiner1 "TEST joiner link stalled" 20 ||
   room_fail "JOINER NEVER STALLED" joiner1
 wait_log host "seat 2 stopped answering pre-start" 20 ||
@@ -57,12 +87,7 @@ wait_log joiner1 "lost the host in the waiting room" 20 ||
 shot "${ROOM_WINS[1]}" joiner-reconnecting
 wait_log joiner1 "rejoin retry: joining room $ROOM_CODE" 10 ||
   room_fail "JOINER DID NOT JOIN THE ROOM AGAIN" joiner1
-for _ in $(seq 1 40); do
-  [ "$(count_log host "seat 2 filled")" -ge 2 ] && break
-  sleep 1
-done
-[ "$(count_log host "seat 2 filled")" -ge 2 ] ||
-  room_fail "JOINER WAS NOT SEATED AGAIN" host
+seated_again 40 || room_fail "JOINER WAS NOT SEATED AGAIN" host
 echo "joiner seated again"
 room_alive
 grep -aq "CONNECTION LOST\|rejoin gave up" "$OUT/joiner1.log" &&
@@ -76,6 +101,64 @@ wait_log host "waiting room: starting with 1 peer" 15 ||
 wait_log joiner1 "presence: .*level\|Presence.*[Ll]evel" 30 ||
   room_fail "JOINER NEVER ENTERED THE GAME" joiner1
 room_alive
-room_kill_all
 assert_clean "$OUT/host.log" "$OUT/joiner1.log"
+next_case a
+
+echo "== B: full room, the joiner knocks before the host frees its seat"
+export NEWTONIA_NET_TEST_LOBBY_NO_AUTOSTART=1  # a full room that waits
+start_room 3   # joiner1 is the bystander here, in seat 2
+before=$(newtonia_windows)
+ROOM_PIDS[2]=$(launch joiner2 NEWTONIA_NET_TEST_LOBBY_JOINER_STALL_MS=3000 \
+                              NEWTONIA_NET_TEST_LOBBY_JOINER_ABANDON=1)
+sleep 4
+ROOM_WINS[2]=$(new_window_since "$before")
+[ -n "${ROOM_WINS[2]}" ] || room_fail "NO WINDOW FOR joiner2" joiner2
+nav_join "${ROOM_WINS[2]}" "$ROOM_CODE" joiner2
+unset NEWTONIA_NET_TEST_LOBBY_NO_AUTOSTART
+wait_log host "seat 3 filled" 40 || room_fail "SECOND JOINER NEVER SEATED" host
+wait_log joiner2 "lost the host in the waiting room" 20 ||
+  room_fail "JOINER DID NOT START A RECONNECT (B)" joiner2
+wait_log host "waits (room full)" 15 ||
+  room_fail "THE KNOCK DID NOT LAND WHILE THE SEAT WAS HELD (not a test)" host
+[ "$(count_log host "seat 3 filled")" -eq 1 ] ||
+  room_fail "SEATED AGAIN BEFORE THE OLD SEAT WAS FREED (not a test)" host
+wait_log host "seat 3 stopped answering pre-start" 20 ||
+  room_fail "HOST NEVER FREED THE HELD SEAT" host
+wait_log joiner2 "rejoin retry in 100 ms (no offer from the host)" 20 ||
+  room_fail "JOINER DID NOT KNOCK AGAIN" joiner2
+for _ in $(seq 1 30); do
+  [ "$(count_log host "seat 3 filled")" -ge 2 ] && break
+  sleep 1
+done
+[ "$(count_log host "seat 3 filled")" -ge 2 ] ||
+  room_fail "JOINER WAS NOT SEATED AGAIN (B)" host
+echo "joiner seated again after the held seat opened"
+room_alive
+grep -aq "rejoin gave up" "$OUT/joiner2.log" &&
+  room_fail "JOINER GAVE UP (B)" joiner2
+assert_clean "$OUT/host.log" "$OUT/joiner1.log" "$OUT/joiner2.log"
+mv "$OUT/joiner2.log" "$OUT/joiner2-b.log"
+next_case b
+
+echo "== C: attempts that never connect still end at the 60 s limit"
+start_room 4 NEWTONIA_NET_TEST_LOBBY_JOINER_STALL_MS=3000 \
+             NEWTONIA_NET_TEST_SEAT_RECONNECT_DEAD_PATH=1
+wait_log joiner1 "lost the host in the waiting room" 30 ||
+  room_fail "JOINER DID NOT START A RECONNECT (C)" joiner1
+wait_log joiner1 "rejoin gave up (budget expired)" 80 ||
+  room_fail "JOINER STILL RECONNECTING 80 s AFTER THE LOSS" joiner1
+stamp() { grep -a "$1" "$OUT/joiner1.log" | head -1 |
+          sed -E 's/^[^0-9]*([0-9]+)\.[0-9]+ .*/\1/'; }
+t0=$(stamp "lost the host in the waiting room")
+t1=$(stamp "rejoin gave up (budget expired)")
+tries=$(count_log joiner1 "answer sent to room")
+echo "gave up after $((t1 - t0)) s, $tries answers sent in all"
+[ $((t1 - t0)) -ge 55 ] && [ $((t1 - t0)) -le 66 ] ||
+  room_fail "RECONNECT LASTED $((t1 - t0)) s, NOT THE 60 ON SCREEN" joiner1
+# One answer joined the room; the rest are attempts made over the dead
+# path. Fewer than two of those and the clock was never tested.
+[ "$tries" -ge 3 ] ||
+  room_fail "ONLY $((tries - 1)) ATTEMPT(S) ANSWERED AN OFFER (not a test)" joiner1
+room_alive
+room_kill_all
 echo "LOBBY-JOINER-RECONNECT-E2E-OK"
