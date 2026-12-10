@@ -442,6 +442,7 @@ NetLobby::NetLobby()
       rejoin_retry_ms_(0),
       rejoin_budget_ms_(0),
       cold_invite_(false),
+      seat_reconnect_(false),
       connect_wait_ms_(0),
       status_ms_(0),
       currentTime(0),
@@ -674,6 +675,8 @@ void NetLobby::schedule_rejoin_retry(const char *why, int delay_ms) {
 //    offer; its answer is what the gap loses);
 //  NEWTONIA_NET_TEST_LOBBY_RECLAIM_BAD_TOKEN=1  the reclaim sends a wrong
 //    token, which the worker refuses as no-such-room: the lost-room path;
+//  NEWTONIA_NET_TEST_LOBBY_JOINER_STALL_MS=N  a seated JOINER goes deaf
+//    N ms in and then loses its link (lobby_joiner_reconnect.sh);
 //  NEWTONIA_NET_TEST_JOIN_ANSWER_DELAY_MS=N  a JOINER holds its first
 //    answer N ms after it is ready, so it lands inside the host's gap.
 static int test_env_int(const char *name, int dflt) {
@@ -779,6 +782,63 @@ bool NetLobby::rejoin_retry_after_session_loss(const char *why) {
   }
   answer_sent_ = false;
   connect_wait_ms_ = 0;
+  schedule_rejoin_retry(why, 1000);
+  return true;
+}
+
+// A joiner seated in the waiting room (the Connected screen, before the
+// host starts) lost its link to the host. A first join had no way back:
+// it read "SOMETHING WENT WRONG / CONNECTION LOST" while the host, whose
+// network had only blinked, sat in its room with the code still good
+// (field, Xbox dev kit host with its cable out for 10 s, PC joiner,
+// 2026-12-10; the same by typed code and by a friends-list join). The
+// host's waiting room frees a silent joiner's seat after 10 s and takes
+// its relay socket back 3 s after a drop, so joining again works: enter
+// the mid-game rejoin's retry loop (fresh transport and relay socket per
+// attempt, the 60 s countdown the player can back out of). A relay that
+// answers no-such-room or host-closed still ends it at once, and a kick
+// or a platform refusal never gets here (they fail the screen first).
+// Relay rooms only: a LAN or pasted pairing has no room to knock on.
+bool NetLobby::reconnect_to_waiting_room(const char *why) {
+  if (hosting_ || !used_worker_ || lan_joining_ || lan_rejoin_ ||
+      code_entry_.empty())
+    return false;
+  // A true mid-game rejoin that got this far keeps its own budget.
+  if (rejoin_mode_ && !cold_invite_ && !seat_reconnect_) return false;
+  NetSignal *fresh = NetSignal::create();
+  if (!fresh) return false;
+  NET_LOG("[lobby] lost the host in the waiting room (%s) - joining room %s"
+          " again\n", why, code_entry_.c_str());
+  delete session_;  // closes + deletes the transport it owns
+  session_ = nullptr;
+  if (transport_) {
+    transport_->close();
+    delete transport_;
+    transport_ = nullptr;
+  }
+  // The old relay socket goes too: its close is the leave that frees
+  // whatever the host still holds for us, and the retry loop joins on
+  // this fresh one (flagged as a rejoin, so a seat the host has not
+  // freed yet cannot refuse it at the relay).
+  if (signal_) {
+    signal_->close();
+    delete signal_;
+  }
+  signal_ = fresh;
+  ice_servers_.clear();
+  lookup_.stop();
+  members_.clear();
+  members_heard_ = false;
+  held_snapshot_.clear();
+  room_code_.clear();
+  answer_sent_ = false;
+  connect_wait_ms_ = 0;
+  join_wait_ms_ = 0;
+  rejoin_mode_ = true;
+  cold_invite_ = false;  // it is a reconnect now: the retry loop serves it
+  seat_reconnect_ = true;
+  rejoin_budget_ms_ = 60000;
+  rejoin_retry_ms_ = 0;
   schedule_rejoin_retry(why, 1000);
   return true;
 }
@@ -970,6 +1030,7 @@ void NetLobby::reset_to_choose() {
   paste_pending_ = false;
   connect_wait_ms_ = 0;
   rejoin_mode_ = false;  // a manual retry is a fresh join, not a rejoin
+  seat_reconnect_ = false;
   rejoin_retry_ms_ = 0;
   lan_teardown();  // re-picking HOST/JOIN re-opens the LAN door fresh
   lan_host_name_.clear();
@@ -3377,6 +3438,24 @@ void NetLobby::tick(int delta) {
     }
 
     case Connected: {
+      // e2e hook (test/e2e/lobby_joiner_reconnect.sh), the field case of a
+      // host whose network blinked: N ms after being seated, once, this
+      // joiner goes deaf for 12 s (the host frees a silent seat at 10 s)
+      // and then reads its link as failed.
+      static int stall_at =
+          test_env_int("NEWTONIA_NET_TEST_LOBBY_JOINER_STALL_MS", -1);
+      static int stall_ms = 0;
+      bool stall_failed = false;
+      if (stall_at >= 0 && !hosting_) {
+        stall_ms += delta;
+        if (stall_ms >= stall_at) {
+          if (stall_ms - delta < stall_at)
+            NET_LOG("[lobby] TEST joiner link stalled\n");
+          if (stall_ms < stall_at + 12000) break;
+          stall_at = -1;
+          stall_failed = true;
+        }
+      }
       session_->update(delta);
       // The host is already in-game streaming snapshots. The first complete
       // one bootstraps the client game: the save-restore constructor
@@ -3596,10 +3675,12 @@ void NetLobby::tick(int delta) {
           }
         }
       }
-      if (session_->phase() == NetSession::Failed ||
+      if (stall_failed || session_->phase() == NetSession::Failed ||
           (session_->transport() && session_->transport()->failed())) {
+        if (reconnect_to_waiting_room("link to the host failed")) break;
         if (rejoin_retry_after_session_loss("transport flapped before snapshot"))
           break;
+        fail_headline_ = "LOST CONNECTION TO THE HOST";
         set_status("CONNECTION LOST");
         screen_ = LobbyFailed;
       }

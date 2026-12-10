@@ -133,6 +133,7 @@ private:
   // the retry loop instead of failing terminally. Returns true if it did;
   // false means this isn't a retryable rejoin and the caller should fail.
   bool rejoin_retry_after_session_loss(const char *why);
+  bool reconnect_to_waiting_room(const char *why);
   // A first join whose relay-only transport got no TURN relay: drop the
   // socket and join again once with a fresh one (net_lobby.cpp).
   bool retry_join_after_relay_failure();
@@ -485,6 +486,9 @@ private:
   // rides rejoin_mode_'s connect flow but fails FAST — no 60 s budget, no
   // retry-on-close — since the room is either up now or gone.
   bool cold_invite_;
+  // A seated waiting-room joiner lost the host and is joining again
+  // (reconnect_to_waiting_room): later losses take the same way back.
+  bool seat_reconnect_;
   int connect_wait_ms_;  // time in WaitConnect, for the no-relay timeout
   Net::SnapshotAssembler assembler_;  // joiner: reassembles snapshot #1
 
