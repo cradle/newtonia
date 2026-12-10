@@ -687,6 +687,7 @@ void NetLobby::schedule_rejoin_retry(const char *why, int delay_ms) {
 //    N ms in and then loses its link (lobby_joiner_reconnect.sh, with
 //    ..._JOINER_ABANDON, ..._LOBBY_NO_AUTOSTART,
 //    NEWTONIA_NET_TEST_SEAT_RECONNECT_DEAD_PATH,
+//    NEWTONIA_NET_TEST_SEAT_RECONNECT_KEEP_SOCKET_MS,
 //    NEWTONIA_NET_TEST_NO_SEAT_REPLACES and
 //    NEWTONIA_NET_TEST_LOBBY_OLD_HOST, described where read);
 //  NEWTONIA_NET_TEST_JOIN_ANSWER_DELAY_MS=N  a JOINER holds its first
@@ -726,6 +727,10 @@ static std::string sdp_ice_pwd(const std::string &sdp) {
 // and with =2 a countdown to answering its OLDEST queued ping late.
 static NetSession *test_abandoned_session = nullptr;
 static int test_late_pong_ms = 0;
+// The relay socket ..._SEAT_RECONNECT_KEEP_SOCKET_MS holds open, and how
+// much longer.
+static NetSignal *test_kept_signal = nullptr;
+static int test_kept_signal_ms = 0;
 
 static int test_env_int(const char *name, int dflt) {
   const char *v = SDL_getenv(name);
@@ -868,6 +873,17 @@ bool NetLobby::reconnect_to_waiting_room(const char *why) {
   // whatever the host still holds for us, and the retry loop joins on
   // this fresh one (flagged as a rejoin, so a seat the host has not
   // freed yet cannot refuse it at the relay).
+  // e2e hook (lobby_joiner_reconnect.sh G): the old relay socket stays
+  // open N ms longer, as the relay sees it when the network went away
+  // under it: with three joiners in the room the relay counts it and
+  // answers the reconnect "room-full" until it closes.
+  int keep_ms = test_env_int("NEWTONIA_NET_TEST_SEAT_RECONNECT_KEEP_SOCKET_MS", 0);
+  if (signal_ && keep_ms > 0 && !test_kept_signal) {
+    NET_LOG("[lobby] TEST keeping the old relay socket open %d ms\n", keep_ms);
+    test_kept_signal = signal_;
+    test_kept_signal_ms = keep_ms;
+    signal_ = nullptr;
+  }
   if (signal_) {
     signal_->close();
     delete signal_;
@@ -2991,6 +3007,13 @@ void NetLobby::pump_signal(int delta) {
           }
           if (ev.text == "rate-limited") {
             schedule_rejoin_retry("rate-limited", 15000);
+          } else if (ev.text == "room-full" && seat_reconnect_) {
+            // The relay counts joiner sockets, and after a network
+            // break ours (or another joiner's) old one can still look
+            // open to it when this knock arrives. The room is not gone:
+            // knock again, inside the same 60 s.
+            room_code_.clear();
+            schedule_rejoin_retry("room-full", 3000);
           } else if (ev.text == "host-closed") {
             // The host deliberately shut the room down — say so.
             mark_room_dead(code_entry_);
@@ -3091,6 +3114,12 @@ void NetLobby::pump_signal(int delta) {
 }
 
 void NetLobby::tick(int delta) {
+  if (test_kept_signal && (test_kept_signal_ms -= delta) <= 0) {
+    NET_LOG("[lobby] TEST closing the old relay socket\n");
+    test_kept_signal->close();
+    delete test_kept_signal;
+    test_kept_signal = nullptr;
+  }
   currentTime += delta;
   age_ms_ += delta;
   viewpoint += Point(1, 0) * (0.025 * delta);

@@ -1110,7 +1110,9 @@ test/e2e/lobby_joiner_reconnect.sh # A joiner seated in the waiting room
                      # that seat (it never answered a ping) before admitting
                      # the new one, and a START right after takes only the
                      # live link. F: the same in a full room, which still
-                     # answers the knock and then starts with everyone. It
+                     # answers the knock and then starts with everyone. G:
+                     # the relay still counts the old socket and says
+                     # room-full, which the joiner retries. It
                      # used to read SOMETHING WENT WRONG (kit host with its
                      # cable out for 10 s, 2026-12-10)
 test/e2e/lobby_reclaim.sh # A waiting-room host whose relay socket drops

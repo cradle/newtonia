@@ -29,6 +29,9 @@
 #      one, and a START right after takes only the live link.
 #   F. The same loss in a FULL room: the knock is still answered, the old
 #      seat is replaced, and the room starts with everyone.
+#   G. Three joiners, and the relay still counts the lost joiner's old
+#      socket: it answers the knock room-full, which must mean "knock
+#      again", not "the room is gone".
 # Prints LOBBY-JOINER-RECONNECT-E2E-OK on success.
 set -u
 if [ -z "${DISPLAY:-}" ]; then
@@ -265,6 +268,43 @@ wait_log host "waiting room: starting with 2 peer" 20 ||
   room_fail "THE ROOM STARTED WITHOUT SEATING THE JOINER AGAIN" host
 wait_log joiner2 "presence: .*level\|Presence.*[Ll]evel" 30 ||
   room_fail "THE RETURNING JOINER NEVER ENTERED THE GAME" joiner2
+room_alive
+room_kill_all
+for f in host joiner1 joiner2; do mv "$OUT/$f.log" "$OUT/$f-f.log"; done
+fresh_menu_state 2>/dev/null || true
+
+echo "== G: the relay still counts the old socket and says the room is full"
+# Four seats, three joiners. The last one loses the host before its first
+# reply and its old relay socket stays open another 6 s (hook), so the
+# relay holds three joiner sockets and refuses the knock as room-full. The
+# joiner must knock again, not read the room as gone, and the room starts
+# with all three once it is back.
+start_room 4   # joiner1 in seat 2
+join_more() {  # join_more INDEX NAME ENV...
+  local idx=$1 name=$2; shift 2
+  local before; before=$(newtonia_windows)
+  ROOM_PIDS[$idx]=$(launch "$name" "$@")
+  sleep 4
+  ROOM_WINS[$idx]=$(new_window_since "$before")
+  [ -n "${ROOM_WINS[$idx]}" ] || room_fail "NO WINDOW FOR $name" "$name"
+  nav_join "${ROOM_WINS[$idx]}" "$ROOM_CODE" "$name"
+}
+join_more 2 joiner2
+wait_log host "seat 3 filled" 40 || room_fail "SECOND JOINER NEVER SEATED" host
+join_more 3 joiner3 NEWTONIA_NET_TEST_LOBBY_JOINER_STALL_MS=1 \
+                    NEWTONIA_NET_TEST_LOBBY_JOINER_ABANDON=1 \
+                    NEWTONIA_NET_TEST_SEAT_RECONNECT_KEEP_SOCKET_MS=6000
+wait_log host "seat 4 filled" 40 || room_fail "THIRD JOINER NEVER SEATED" host
+wait_log joiner3 "rejoin retry in 3000 ms (room-full)" 20 ||
+  room_fail "THE RELAY NEVER SAID ROOM-FULL (not a test)" joiner3
+wait_log host "seat 4 is replaced" 30 ||
+  room_fail "THE JOINER DID NOT GET BACK AFTER ROOM-FULL" host
+wait_log host "waiting room: starting with 3 peer" 20 ||
+  room_fail "THE ROOM DID NOT START ONCE THE JOINER WAS BACK (G)" host
+grep -aq "ROOM IS GONE" "$OUT/joiner3.log" &&
+  room_fail "THE JOINER READ THE ROOM AS GONE" joiner3
+wait_log joiner3 "presence: .*level\|Presence.*[Ll]evel" 30 ||
+  room_fail "THE RETURNING JOINER NEVER ENTERED THE GAME (G)" joiner3
 room_alive
 room_kill_all
 echo "LOBBY-JOINER-RECONNECT-E2E-OK"
