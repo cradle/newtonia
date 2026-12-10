@@ -1095,6 +1095,26 @@ test/e2e/lobby_leave.sh # A seated joiner pressing Esc in the waiting room
                      # the seat 10 s later, logged as "seat 3 stopped
                      # answering pre-start"; before it, the seat waited for
                      # the link to fail
+test/e2e/lobby_joiner_reconnect.sh # A joiner seated in the waiting room
+                     # loses its link to the host (hook: deaf for 12 s, then
+                     # failed; the host frees the silent seat) and must wait
+                     # on the reconnect screen, join the room again, be
+                     # seated, and enter the game when the host starts. B: a
+                     # full room, the knock lands while the host still
+                     # counts the old seat, and the joiner knocks again once
+                     # no offer comes. C: attempts that never connect still
+                     # end at the 60 s on screen. D: a second seat beside
+                     # the stale one must not auto-start the room, also
+                     # when the stale link answers an old ping late. E: the
+                     # reconnect's answer names its old link, the host drops
+                     # that seat (it never answered a ping) before admitting
+                     # the new one, and a START right after takes only the
+                     # live link. F: the same in a full room, which still
+                     # answers the knock and then starts with everyone. G:
+                     # the relay still counts the old socket and says
+                     # room-full, which the joiner retries. It
+                     # used to read SOMETHING WENT WRONG (kit host with its
+                     # cable out for 10 s, 2026-12-10)
 test/e2e/lobby_reclaim.sh # A waiting-room host whose relay socket drops
                      # reclaims the room with its token (the kit saw the
                      # relay close an idle host ~35 min in, 2026-10-27, and

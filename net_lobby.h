@@ -133,6 +133,7 @@ private:
   // the retry loop instead of failing terminally. Returns true if it did;
   // false means this isn't a retryable rejoin and the caller should fail.
   bool rejoin_retry_after_session_loss(const char *why);
+  bool reconnect_to_waiting_room(const char *why);
   // A first join whose relay-only transport got no TURN relay: drop the
   // socket and join again once with a fresh one (net_lobby.cpp).
   bool retry_join_after_relay_failure();
@@ -189,6 +190,7 @@ private:
     bool offer_sent = false;
     int seat = 0;      // reserved when the session forms (WELCOME is fixed)
     bool lan = false;  // came through the LAN door (synthetic key, no jid)
+    std::string proof;  // ICE password of the joiner's answer (seat_replaced_by)
   };
   std::map<std::string, PendingJoiner> pending_;  // keyed by jid / "lan#N"
   struct SeatedPeer {
@@ -217,6 +219,12 @@ private:
     int ping_ms = 0;
     int silent_ms = 0;
     bool answered = false;
+    // Answered a ping since the last seat was filled (the auto-start gate).
+    bool fresh = false;
+    // The ICE password of this link's answer: a later answer naming it
+    // is the same player's reconnect and takes this seat over
+    // (replace_old_links).
+    std::string proof;
   };
   std::vector<SeatedPeer> seated_;
   // Waiting-room roster selection (host, FOURPLAYER.md O3). -1 = no row
@@ -485,6 +493,23 @@ private:
   // rides rejoin_mode_'s connect flow but fails FAST — no 60 s budget, no
   // retry-on-close — since the room is either up now or gone.
   bool cold_invite_;
+  // A seated waiting-room joiner lost the host and is joining again
+  // (reconnect_to_waiting_room): later losses take the same way back.
+  bool seat_reconnect_;
+  int host_silent_ms_;      // Connected screen: since the host was last heard
+  int seat_offer_wait_ms_;  // joined again, no offer yet (SEAT_OFFER_WAIT_MS)
+  bool seat_offer_seen_;    // the host's offer arrived for this knock
+  // Joiner: the ICE passwords of the answers this lobby has sent to the
+  // room, newest last. A waiting-room reconnect names them in its next
+  // answer so the host drops whatever those links still hold before it
+  // seats the new one (reconnect_to_waiting_room).
+  std::vector<std::string> old_proofs_;
+  // Host: drop every pending or seated link, other than `keep`, whose
+  // answer carried one of these ICE passwords.
+  void replace_old_links(const std::string &proofs, const std::string &keep);
+  // Host: SDL ticks when the last seat was filled (the auto-start gate
+  // counts only pongs to pings stamped after it).
+  uint32_t last_seating_ticks_;
   int connect_wait_ms_;  // time in WaitConnect, for the no-relay timeout
   Net::SnapshotAssembler assembler_;  // joiner: reassembles snapshot #1
 
