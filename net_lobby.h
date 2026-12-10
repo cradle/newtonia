@@ -218,6 +218,8 @@ private:
     int ping_ms = 0;
     int silent_ms = 0;
     bool answered = false;
+    // Answered a ping since the last seat was filled (the auto-start gate).
+    bool fresh = false;
   };
   std::vector<SeatedPeer> seated_;
   // Waiting-room roster selection (host, FOURPLAYER.md O3). -1 = no row
@@ -491,6 +493,7 @@ private:
   bool seat_reconnect_;
   int host_silent_ms_;      // Connected screen: since the host was last heard
   int seat_offer_wait_ms_;  // joined again, no offer yet (SEAT_OFFER_WAIT_MS)
+  bool seat_offer_seen_;    // the host's offer arrived for this knock
   int connect_wait_ms_;  // time in WaitConnect, for the no-relay timeout
   Net::SnapshotAssembler assembler_;  // joiner: reassembles snapshot #1
 

@@ -449,6 +449,7 @@ NetLobby::NetLobby()
       seat_reconnect_(false),
       host_silent_ms_(0),
       seat_offer_wait_ms_(0),
+      seat_offer_seen_(false),
       connect_wait_ms_(0),
       status_ms_(0),
       currentTime(0),
@@ -1932,6 +1933,9 @@ void NetLobby::waiting_room_update(int delta) {
       // (START GAME hands the seated sessions to GLGame). It is never
       // consulted past Handshaking, but don't leave a stale `this` on it.
       sp.session->set_admit_check(nullptr);
+      // Everyone answers the heartbeat again before a full room may start
+      // by itself (see the auto-start below).
+      for (SeatedPeer &other : seated_) other.fresh = false;
       seated_.push_back(sp);
       host_kick_armed_ = -1;  // a roster change disarms (see the drop path)
       NET_LOG("[lobby] waiting room: seat %d filled (%s)\n", sp.seat,
@@ -2008,7 +2012,19 @@ void NetLobby::waiting_room_update(int delta) {
   // waiting room, which play can only reach for a moment.
   static bool no_auto_start =
       test_env_int("NEWTONIA_NET_TEST_LOBBY_NO_AUTOSTART", 0) != 0;
-  if ((int)seated_.size() + 1 >= net_seat_cap() && !no_auto_start)
+  // Only once every seated joiner has answered the heartbeat SINCE the
+  // last seat was filled. A joiner that lost us and joined again gets a
+  // new seat while its old one may still look live here (it never
+  // answered a ping, so its silence is not being counted, or we were
+  // suspended and have not counted far enough yet), and a room that
+  // ghost fills must not start a game by itself (PR #661 review). A dead
+  // seat never answers, so the room waits until that seat is freed. The
+  // start is a second or so later than it was, and a joiner too old to
+  // answer pings leaves it to the host's START GAME.
+  bool all_fresh = true;
+  for (const SeatedPeer &sp : seated_)
+    if (!sp.fresh) all_fresh = false;
+  if ((int)seated_.size() + 1 >= net_seat_cap() && all_fresh && !no_auto_start)
     waiting_room_start();
 }
 
@@ -2177,6 +2193,7 @@ void NetLobby::host_poll_seated(int delta) {
       }
       if (h.msg_type == Net::MSG_PONG) {
         by.answered = true;
+        by.fresh = true;
         by.silent_ms = 0;
         continue;
       }
@@ -2727,6 +2744,9 @@ void NetLobby::pump_signal(int delta) {
                  (int)ice_servers_.size());
           transport_->set_ice_servers(ice_servers_);
           transport_->start_join(ev.text);
+          // The host answered this knock: the no-offer timer is done
+          // with it, however long the answer takes to gather.
+          seat_offer_seen_ = true;
         }
         break;
       case NetSignal::Event::Answer:
@@ -3144,6 +3164,7 @@ void NetLobby::tick(int delta) {
       NET_LOG("[lobby] rejoin gave up (budget expired)\n");
     } else if (seat_reconnect_ && !session_ && screen_ == RoomJoining &&
                !room_code_.empty() && rejoin_retry_ms_ <= 0 &&
+               !seat_offer_seen_ &&
                (seat_offer_wait_ms_ += delta) > SEAT_OFFER_WAIT_MS) {
       // The relay took our join and no offer came. A host that still
       // counts our old seat (its room full, the silent seat not freed
@@ -3182,6 +3203,7 @@ void NetLobby::tick(int delta) {
         answer_sent_ = false;
         signal_wait_ms_ = 0;
         seat_offer_wait_ms_ = 0;
+        seat_offer_seen_ = false;
         NET_LOG("[lobby] rejoin retry: joining room %s\n", code_entry_.c_str());
         // The retry loop is the mid-game reconnect (a cold invite never
         // gets here) — flag it so the host's seat count can't refuse it.

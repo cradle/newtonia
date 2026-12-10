@@ -21,6 +21,9 @@
 #      never connects. The time those attempts take counts toward the
 #      60 s on screen: the joiner gives up about 60 s after the loss, not
 #      minutes later.
+#   D. One seat spare and auto-start on: the knock is given a second
+#      seat beside the stale one, the room looks full, and it must not
+#      start by itself.
 # Prints LOBBY-JOINER-RECONNECT-E2E-OK on success.
 set -u
 if [ -z "${DISPLAY:-}" ]; then
@@ -159,6 +162,28 @@ echo "gave up after $((t1 - t0)) s, $tries answers sent in all"
 # path. Fewer than two of those and the clock was never tested.
 [ "$tries" -ge 3 ] ||
   room_fail "ONLY $((tries - 1)) ATTEMPT(S) ANSWERED AN OFFER (not a test)" joiner1
+room_alive
+next_case c
+
+echo "== D: a second seat beside the stale one must not start the game"
+# Three seats, auto-start on. The joiner knocks while the host still holds
+# its old seat 2, so it is given seat 3 and the room LOOKS full.
+start_room 3 NEWTONIA_NET_TEST_LOBBY_JOINER_STALL_MS=3000 \
+             NEWTONIA_NET_TEST_LOBBY_JOINER_ABANDON=1
+wait_log host "seat 3 filled" 30 ||
+  room_fail "THE REPLACEMENT WAS NOT SEATED BESIDE THE OLD SEAT (not a test)" host
+grep -aq "seat 2 stopped answering" "$OUT/host.log" &&
+  room_fail "THE OLD SEAT WAS ALREADY FREED (not a test)" host
+wait_log host "seat 2 stopped answering pre-start" 20 ||
+  room_fail "HOST NEVER FREED THE STALE SEAT" host
+sleep 3
+grep -aq "waiting room: starting" "$OUT/host.log" &&
+  room_fail "THE ROOM STARTED BY ITSELF WITH A STALE SEAT" host
+room_alive
+# One real joiner, one free seat: the host's START still works.
+xdotool key --window "${ROOM_WINS[0]}" Return
+wait_log host "waiting room: starting with 1 peer" 15 ||
+  room_fail "HOST COULD NOT START AFTER THE STALE SEAT WENT" host
 room_alive
 room_kill_all
 echo "LOBBY-JOINER-RECONNECT-E2E-OK"
