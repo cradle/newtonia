@@ -190,6 +190,7 @@ private:
     bool offer_sent = false;
     int seat = 0;      // reserved when the session forms (WELCOME is fixed)
     bool lan = false;  // came through the LAN door (synthetic key, no jid)
+    std::string proof;  // ICE password of the joiner's answer (MSG_SEAT_REPLACES)
   };
   std::map<std::string, PendingJoiner> pending_;  // keyed by jid / "lan#N"
   struct SeatedPeer {
@@ -220,6 +221,10 @@ private:
     bool answered = false;
     // Answered a ping since the last seat was filled (the auto-start gate).
     bool fresh = false;
+    // The ICE password of this link's answer, and whether a later seat
+    // proved it is the same player's reconnect (MSG_SEAT_REPLACES).
+    std::string proof;
+    bool replaced = false;
   };
   std::vector<SeatedPeer> seated_;
   // Waiting-room roster selection (host, FOURPLAYER.md O3). -1 = no row
@@ -494,6 +499,12 @@ private:
   int host_silent_ms_;      // Connected screen: since the host was last heard
   int seat_offer_wait_ms_;  // joined again, no offer yet (SEAT_OFFER_WAIT_MS)
   bool seat_offer_seen_;    // the host's offer arrived for this knock
+  // MSG_SEAT_REPLACES, joiner side: the ICE password of the answer just
+  // sent, of the link we are seated on, and of the one a reconnect left.
+  std::string answer_proof_, seat_proof_, replaces_proof_;
+  // Host: SDL ticks when the last seat was filled (the auto-start gate
+  // counts only pongs to pings stamped after it).
+  uint32_t last_seating_ticks_;
   int connect_wait_ms_;  // time in WaitConnect, for the no-relay timeout
   Net::SnapshotAssembler assembler_;  // joiner: reassembles snapshot #1
 

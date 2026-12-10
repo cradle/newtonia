@@ -386,6 +386,14 @@ enum MsgType {
   // newcomer who has blocked someone here leaves from the door, never
   // seen in the game. Not a PROTO bump, as MSG_MEMBER_ALLOWED.
   MSG_ROOM_ALLOWED = 20,
+  // Seat replaces, C->H rel: u8 len + bytes, the ICE password of the
+  // sender's EARLIER link to this host (from the answer it made for it,
+  // which only the two ends and the relay ever saw). A waiting-room joiner
+  // that lost the host and joined again sends it once seated, and the host
+  // drops the seat that link holds: the same player must not hold two
+  // (NetLobby::reconnect_to_waiting_room). Not a PROTO bump: an older host
+  // ignores it and frees the old seat by heartbeat or link failure.
+  MSG_SEAT_REPLACES = 21,
 };
 
 enum EventCode {

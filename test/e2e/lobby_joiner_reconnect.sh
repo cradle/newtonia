@@ -23,7 +23,10 @@
 #      minutes later.
 #   D. One seat spare and auto-start on: the knock is given a second
 #      seat beside the stale one, the room looks full, and it must not
-#      start by itself.
+#      start by itself, also when the stale link answers an old ping late.
+#   E. The joiner is seated again beside an old seat that never answered a
+#      ping, tells the host the new seat replaces it, and a START right
+#      after takes only the live link.
 # Prints LOBBY-JOINER-RECONNECT-E2E-OK on success.
 set -u
 if [ -z "${DISPLAY:-}" ]; then
@@ -166,24 +169,60 @@ room_alive
 next_case c
 
 echo "== D: a second seat beside the stale one must not start the game"
-# Three seats, auto-start on. The joiner knocks while the host still holds
-# its old seat 2, so it is given seat 3 and the room LOOKS full.
+# Three seats, auto-start on, and a joiner that does not tell the host its
+# new seat replaces the old one (hook: what an older build does). It
+# knocks while the host still holds its old seat 2, so it is given seat 3
+# and the room LOOKS full. Half a second later the abandoned link answers
+# a ping the host sent BEFORE that: a reply to an old ping must not count
+# the stale seat as present.
 start_room 3 NEWTONIA_NET_TEST_LOBBY_JOINER_STALL_MS=3000 \
-             NEWTONIA_NET_TEST_LOBBY_JOINER_ABANDON=1
+             NEWTONIA_NET_TEST_LOBBY_JOINER_ABANDON=2 \
+             NEWTONIA_NET_TEST_NO_SEAT_REPLACES=1
 wait_log host "seat 3 filled" 30 ||
   room_fail "THE REPLACEMENT WAS NOT SEATED BESIDE THE OLD SEAT (not a test)" host
 grep -aq "seat 2 stopped answering" "$OUT/host.log" &&
   room_fail "THE OLD SEAT WAS ALREADY FREED (not a test)" host
-wait_log host "seat 2 stopped answering pre-start" 20 ||
+wait_log joiner1 "TEST late pong from the abandoned seat" 10 ||
+  room_fail "NO LATE PONG WAS SENT (not a test)" joiner1
+wait_log host "seat 2 stopped answering pre-start" 25 ||
   room_fail "HOST NEVER FREED THE STALE SEAT" host
 sleep 3
 grep -aq "waiting room: starting" "$OUT/host.log" &&
   room_fail "THE ROOM STARTED BY ITSELF WITH A STALE SEAT" host
+grep -aq "is replaced by its player" "$OUT/host.log" &&
+  room_fail "THE HOOK DID NOT HOLD THE REPLACEMENT NOTICE BACK (not a test)" host
 room_alive
 # One real joiner, one free seat: the host's START still works.
 xdotool key --window "${ROOM_WINS[0]}" Return
 wait_log host "waiting room: starting with 1 peer" 15 ||
   room_fail "HOST COULD NOT START AFTER THE STALE SEAT WENT" host
 room_alive
+next_case d
+
+echo "== E: START before the stale seat is freed takes only the live link"
+# The joiner loses the host before it has answered one ping, so the host's
+# heartbeat never frees the old seat (a seat that never answered is taken
+# for an older build, which sends no replies). It is seated again beside
+# it and says so; the host must drop the old seat at once, and a START
+# right after must start with ONE peer, not hand the dead link a ship.
+start_room 4 NEWTONIA_NET_TEST_LOBBY_JOINER_STALL_MS=1 \
+             NEWTONIA_NET_TEST_LOBBY_JOINER_ABANDON=1
+wait_log host "seat 3 filled" 30 ||
+  room_fail "THE REPLACEMENT WAS NOT SEATED BESIDE THE OLD SEAT (not a test)" host
+wait_log host "seat 2 is replaced by its player's reconnect in seat 3" 10 ||
+  room_fail "THE HOST KEPT THE OLD SEAT BESIDE THE NEW ONE" host
+grep -aq "seat 2 is replaced.*it never answered a ping" "$OUT/host.log" ||
+  room_fail "THE OLD SEAT HAD ANSWERED A PING (not a test)" host
+grep -aq "seat 2 stopped answering" "$OUT/host.log" &&
+  room_fail "THE HEARTBEAT FREED THE OLD SEAT (not a test)" host
+xdotool key --window "${ROOM_WINS[0]}" Return
+wait_log host "waiting room: starting with" 15 ||
+  room_fail "HOST COULD NOT START" host
+grep -aq "waiting room: starting with 1 peer" "$OUT/host.log" ||
+  room_fail "THE STALE SEAT WAS HANDED TO THE GAME" host
+wait_log joiner1 "presence: .*level\|Presence.*[Ll]evel" 30 ||
+  room_fail "JOINER NEVER ENTERED THE GAME" joiner1
+room_alive
+assert_clean "$OUT/host.log" "$OUT/joiner1.log"
 room_kill_all
 echo "LOBBY-JOINER-RECONNECT-E2E-OK"

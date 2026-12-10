@@ -1104,7 +1104,11 @@ test/e2e/lobby_joiner_reconnect.sh # A joiner seated in the waiting room
                      # counts the old seat, and the joiner knocks again once
                      # no offer comes. C: attempts that never connect still
                      # end at the 60 s on screen. D: a second seat beside
-                     # the stale one must not auto-start the room. It
+                     # the stale one must not auto-start the room, also
+                     # when the stale link answers an old ping late. E: the
+                     # new seat tells the host it replaces an old one that
+                     # never answered a ping, and a START right after takes
+                     # only the live link. It
                      # used to read SOMETHING WENT WRONG (kit host with its
                      # cable out for 10 s, 2026-12-10)
 test/e2e/lobby_reclaim.sh # A waiting-room host whose relay socket drops
