@@ -190,7 +190,7 @@ private:
     bool offer_sent = false;
     int seat = 0;      // reserved when the session forms (WELCOME is fixed)
     bool lan = false;  // came through the LAN door (synthetic key, no jid)
-    std::string proof;  // ICE password of the joiner's answer (MSG_SEAT_REPLACES)
+    std::string proof;  // ICE password of the joiner's answer (seat_replaced_by)
   };
   std::map<std::string, PendingJoiner> pending_;  // keyed by jid / "lan#N"
   struct SeatedPeer {
@@ -221,10 +221,10 @@ private:
     bool answered = false;
     // Answered a ping since the last seat was filled (the auto-start gate).
     bool fresh = false;
-    // The ICE password of this link's answer, and whether a later seat
-    // proved it is the same player's reconnect (MSG_SEAT_REPLACES).
+    // The ICE password of this link's answer: a later answer naming it
+    // is the same player's reconnect and takes this seat over
+    // (replace_old_links).
     std::string proof;
-    bool replaced = false;
   };
   std::vector<SeatedPeer> seated_;
   // Waiting-room roster selection (host, FOURPLAYER.md O3). -1 = no row
@@ -499,9 +499,14 @@ private:
   int host_silent_ms_;      // Connected screen: since the host was last heard
   int seat_offer_wait_ms_;  // joined again, no offer yet (SEAT_OFFER_WAIT_MS)
   bool seat_offer_seen_;    // the host's offer arrived for this knock
-  // MSG_SEAT_REPLACES, joiner side: the ICE password of the answer just
-  // sent, of the link we are seated on, and of the one a reconnect left.
-  std::string answer_proof_, seat_proof_, replaces_proof_;
+  // Joiner: the ICE passwords of the answers this lobby has sent to the
+  // room, newest last. A waiting-room reconnect names them in its next
+  // answer so the host drops whatever those links still hold before it
+  // seats the new one (reconnect_to_waiting_room).
+  std::vector<std::string> old_proofs_;
+  // Host: drop every pending or seated link, other than `keep`, whose
+  // answer carried one of these ICE passwords.
+  void replace_old_links(const std::string &proofs, const std::string &keep);
   // Host: SDL ticks when the last seat was filled (the auto-start gate
   // counts only pongs to pings stamped after it).
   uint32_t last_seating_ticks_;

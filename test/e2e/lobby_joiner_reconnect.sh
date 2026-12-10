@@ -24,9 +24,11 @@
 #   D. One seat spare and auto-start on: the knock is given a second
 #      seat beside the stale one, the room looks full, and it must not
 #      start by itself, also when the stale link answers an old ping late.
-#   E. The joiner is seated again beside an old seat that never answered a
-#      ping, tells the host the new seat replaces it, and a START right
-#      after takes only the live link.
+#   E. The old seat never answered a ping. The reconnect's answer names
+#      the old link, the host drops that seat before admitting the new
+#      one, and a START right after takes only the live link.
+#   F. The same loss in a FULL room: the knock is still answered, the old
+#      seat is replaced, and the room starts with everyone.
 # Prints LOBBY-JOINER-RECONNECT-E2E-OK on success.
 set -u
 if [ -z "${DISPLAY:-}" ]; then
@@ -112,6 +114,10 @@ next_case a
 
 echo "== B: full room, the joiner knocks before the host frees its seat"
 export NEWTONIA_NET_TEST_LOBBY_NO_AUTOSTART=1  # a full room that waits
+# The host here is one from before a full room answered a knock (hook):
+# it offers only a free seat and passes the answer's extra line through
+# unread, which must not break the join.
+export NEWTONIA_NET_TEST_LOBBY_OLD_HOST=1
 start_room 3   # joiner1 is the bystander here, in seat 2
 before=$(newtonia_windows)
 ROOM_PIDS[2]=$(launch joiner2 NEWTONIA_NET_TEST_LOBBY_JOINER_STALL_MS=3000 \
@@ -120,7 +126,7 @@ sleep 4
 ROOM_WINS[2]=$(new_window_since "$before")
 [ -n "${ROOM_WINS[2]}" ] || room_fail "NO WINDOW FOR joiner2" joiner2
 nav_join "${ROOM_WINS[2]}" "$ROOM_CODE" joiner2
-unset NEWTONIA_NET_TEST_LOBBY_NO_AUTOSTART
+unset NEWTONIA_NET_TEST_LOBBY_NO_AUTOSTART NEWTONIA_NET_TEST_LOBBY_OLD_HOST
 wait_log host "seat 3 filled" 40 || room_fail "SECOND JOINER NEVER SEATED" host
 wait_log joiner2 "lost the host in the waiting room" 20 ||
   room_fail "JOINER DID NOT START A RECONNECT (B)" joiner2
@@ -139,6 +145,8 @@ done
 [ "$(count_log host "seat 3 filled")" -ge 2 ] ||
   room_fail "JOINER WAS NOT SEATED AGAIN (B)" host
 echo "joiner seated again after the held seat opened"
+grep -aq "answer names 1 earlier link" "$OUT/joiner2.log" ||
+  room_fail "THE ANSWER CARRIED NO LINE FOR THE OLD HOST TO PASS (not a test)" joiner2
 room_alive
 grep -aq "rejoin gave up" "$OUT/joiner2.log" &&
   room_fail "JOINER GAVE UP (B)" joiner2
@@ -190,7 +198,7 @@ sleep 3
 grep -aq "waiting room: starting" "$OUT/host.log" &&
   room_fail "THE ROOM STARTED BY ITSELF WITH A STALE SEAT" host
 grep -aq "is replaced by its player" "$OUT/host.log" &&
-  room_fail "THE HOOK DID NOT HOLD THE REPLACEMENT NOTICE BACK (not a test)" host
+  room_fail "THE HOOK DID NOT HOLD THE REPLACEMENT LINE BACK (not a test)" host
 room_alive
 # One real joiner, one free seat: the host's START still works.
 xdotool key --window "${ROOM_WINS[0]}" Return
@@ -199,22 +207,25 @@ wait_log host "waiting room: starting with 1 peer" 15 ||
 room_alive
 next_case d
 
-echo "== E: START before the stale seat is freed takes only the live link"
+echo "== E: START right after the reconnect takes only the live link"
 # The joiner loses the host before it has answered one ping, so the host's
 # heartbeat never frees the old seat (a seat that never answered is taken
-# for an older build, which sends no replies). It is seated again beside
-# it and says so; the host must drop the old seat at once, and a START
-# right after must start with ONE peer, not hand the dead link a ship.
+# for an older build, which sends no replies). The answer of its reconnect
+# names the old link, and the host must drop that seat BEFORE it gives the
+# new link one: there is then no moment with two seats for one player, so
+# a START at any point hands over only the live link.
 start_room 4 NEWTONIA_NET_TEST_LOBBY_JOINER_STALL_MS=1 \
              NEWTONIA_NET_TEST_LOBBY_JOINER_ABANDON=1
-wait_log host "seat 3 filled" 30 ||
-  room_fail "THE REPLACEMENT WAS NOT SEATED BESIDE THE OLD SEAT (not a test)" host
-wait_log host "seat 2 is replaced by its player's reconnect in seat 3" 10 ||
-  room_fail "THE HOST KEPT THE OLD SEAT BESIDE THE NEW ONE" host
+seated_again 30 || room_fail "JOINER WAS NOT SEATED AGAIN (E)" host
 grep -aq "seat 2 is replaced.*it never answered a ping" "$OUT/host.log" ||
-  room_fail "THE OLD SEAT HAD ANSWERED A PING (not a test)" host
-grep -aq "seat 2 stopped answering" "$OUT/host.log" &&
-  room_fail "THE HEARTBEAT FREED THE OLD SEAT (not a test)" host
+  room_fail "THE OLD SEAT WAS NOT REPLACED UNANSWERED (not a test)" host
+grep -aq "seat 2 stopped answering\|seat 3 filled" "$OUT/host.log" &&
+  room_fail "THE HOST HELD TWO SEATS FOR ONE PLAYER" host
+# Order in the host's log: old seat dropped, then the new link's handshake.
+order=$(grep -an "seat 2 is replaced\|handshaking for seat" "$OUT/host.log" |
+        tail -2 | sed -E 's/.*(is replaced|handshaking).*/\1/' | tr '\n' ' ')
+[ "$order" = "is replaced handshaking " ] ||
+  room_fail "THE NEW LINK WAS ADMITTED BEFORE THE OLD SEAT WENT ($order)" host
 xdotool key --window "${ROOM_WINS[0]}" Return
 wait_log host "waiting room: starting with" 15 ||
   room_fail "HOST COULD NOT START" host
@@ -224,5 +235,36 @@ wait_log joiner1 "presence: .*level\|Presence.*[Ll]evel" 30 ||
   room_fail "JOINER NEVER ENTERED THE GAME" joiner1
 room_alive
 assert_clean "$OUT/host.log" "$OUT/joiner1.log"
+next_case e
+
+echo "== F: a FULL room takes its last joiner back before its first reply"
+# Three seats, auto-start on. The last joiner loses the host right after
+# it is seated, before answering a ping: the room is full, it does not
+# start (that seat never answered), and the heartbeat never frees the
+# seat. The knock must still be answered, the old seat replaced, and the
+# room then starts by itself with both joiners.
+start_room 3   # joiner1 in seat 2
+before=$(newtonia_windows)
+ROOM_PIDS[2]=$(launch joiner2 NEWTONIA_NET_TEST_LOBBY_JOINER_STALL_MS=1 \
+                              NEWTONIA_NET_TEST_LOBBY_JOINER_ABANDON=1)
+sleep 4
+ROOM_WINS[2]=$(new_window_since "$before")
+[ -n "${ROOM_WINS[2]}" ] || room_fail "NO WINDOW FOR joiner2" joiner2
+nav_join "${ROOM_WINS[2]}" "$ROOM_CODE" joiner2
+wait_log host "seat 3 filled" 40 || room_fail "SECOND JOINER NEVER SEATED" host
+wait_log joiner2 "lost the host in the waiting room" 20 ||
+  room_fail "JOINER DID NOT START A RECONNECT (F)" joiner2
+wait_log host "seat 3 is replaced.*it never answered a ping" 20 ||
+  room_fail "THE FULL ROOM DID NOT TAKE ITS JOINER BACK" host
+grep -aq "waiting room: starting" "$OUT/host.log" &&
+  [ "$(count_log host "seat 3 filled")" -lt 2 ] &&
+  room_fail "THE ROOM STARTED WITH THE DEAD SEAT" host
+wait_log host "waiting room: starting with 2 peer" 20 ||
+  room_fail "THE ROOM DID NOT START ONCE THE JOINER WAS BACK" host
+[ "$(count_log host "seat 3 filled")" -ge 2 ] ||
+  room_fail "THE ROOM STARTED WITHOUT SEATING THE JOINER AGAIN" host
+wait_log joiner2 "presence: .*level\|Presence.*[Ll]evel" 30 ||
+  room_fail "THE RETURNING JOINER NEVER ENTERED THE GAME" joiner2
+room_alive
 room_kill_all
 echo "LOBBY-JOINER-RECONNECT-E2E-OK"

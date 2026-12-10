@@ -686,12 +686,32 @@ void NetLobby::schedule_rejoin_retry(const char *why, int delay_ms) {
 //  NEWTONIA_NET_TEST_LOBBY_JOINER_STALL_MS=N  a seated JOINER goes deaf
 //    N ms in and then loses its link (lobby_joiner_reconnect.sh, with
 //    ..._JOINER_ABANDON, ..._LOBBY_NO_AUTOSTART,
-//    NEWTONIA_NET_TEST_SEAT_RECONNECT_DEAD_PATH and
-//    NEWTONIA_NET_TEST_NO_SEAT_REPLACES, described where read);
+//    NEWTONIA_NET_TEST_SEAT_RECONNECT_DEAD_PATH,
+//    NEWTONIA_NET_TEST_NO_SEAT_REPLACES and
+//    NEWTONIA_NET_TEST_LOBBY_OLD_HOST, described where read);
 //  NEWTONIA_NET_TEST_JOIN_ANSWER_DELAY_MS=N  a JOINER holds its first
 //    answer N ms after it is ready, so it lands inside the host's gap.
+// A line a waiting-room joiner adds to the answer of a reconnect: the ICE
+// passwords (space separated) of the answers it sent this room before.
+// The host takes it off the answer and drops the links they belong to.
+static const char kReplacesAttr[] = "a=x-newtonia-replaces:";
+static std::string sdp_take_replaces(std::string &sdp) {
+  size_t at = sdp.find(kReplacesAttr);
+  if (at == std::string::npos || (at > 0 && sdp[at - 1] != '\n'))
+    return std::string();
+  size_t end = sdp.find('\n', at);
+  end = end == std::string::npos ? sdp.size() : end + 1;
+  std::string v = sdp.substr(at + sizeof(kReplacesAttr) - 1,
+                             end - at - (sizeof(kReplacesAttr) - 1));
+  while (!v.empty() && (v[v.size() - 1] == '\r' || v[v.size() - 1] == '\n'))
+    v.resize(v.size() - 1);
+  sdp.erase(at, end - at);
+  if (v.size() > 1024) v.resize(1024);
+  return v;
+}
+
 // The a=ice-pwd value of an SDP ("" when there is none): a secret the two
-// ends of one link share, used as the proof in MSG_SEAT_REPLACES.
+// ends of one link share, which is what makes it proof of who answers.
 static std::string sdp_ice_pwd(const std::string &sdp) {
   size_t at = sdp.find("a=ice-pwd:");
   if (at == std::string::npos) return std::string();
@@ -862,8 +882,6 @@ bool NetLobby::reconnect_to_waiting_room(const char *why) {
   answer_sent_ = false;
   connect_wait_ms_ = 0;
   join_wait_ms_ = 0;
-  if (!seat_proof_.empty()) replaces_proof_ = seat_proof_;
-  seat_proof_.clear();
   rejoin_mode_ = true;
   cold_invite_ = false;  // it is a reconnect now: the retry loop serves it
   seat_reconnect_ = true;
@@ -1071,6 +1089,7 @@ void NetLobby::reset_to_choose() {
   connect_wait_ms_ = 0;
   rejoin_mode_ = false;  // a manual retry is a fresh join, not a rejoin
   seat_reconnect_ = false;
+  old_proofs_.clear();
   rejoin_retry_ms_ = 0;
   lan_teardown();  // re-picking HOST/JOIN re-opens the LAN door fresh
   lan_host_name_.clear();
@@ -1881,6 +1900,36 @@ void NetLobby::drop_pending(const std::string &key, const char *why) {
   pending_.erase(it);
 }
 
+void NetLobby::replace_old_links(const std::string &proofs,
+                                 const std::string &keep) {
+  size_t at = 0;
+  while (at < proofs.size()) {
+    size_t end = proofs.find(' ', at);
+    if (end == std::string::npos) end = proofs.size();
+    const std::string proof = proofs.substr(at, end - at);
+    at = end + 1;
+    if (proof.empty()) continue;
+    for (std::map<std::string, PendingJoiner>::iterator it = pending_.begin();
+         it != pending_.end();) {
+      if (it->first == keep || it->second.proof != proof) { ++it; continue; }
+      std::string key = it->first;
+      ++it;
+      drop_pending(key, "replaced by its player's reconnect");
+    }
+    for (size_t i = 0; i < seated_.size();) {
+      if (seated_[i].proof != proof) { i++; continue; }
+      NET_LOG("[lobby] waiting room: seat %d is replaced by its player's"
+              " reconnect (%s)\n", seated_[i].seat,
+              seated_[i].answered ? "it had answered a ping"
+                                  : "it never answered a ping");
+      delete seated_[i].session;
+      seated_.erase(seated_.begin() + i);
+      host_sel_ = -1;  // the roster shifted under the highlight
+      host_kick_armed_ = -1;
+    }
+  }
+}
+
 void NetLobby::teardown_waiting_room() {
   members_sent_.clear();
   while (!pending_.empty())
@@ -2005,14 +2054,11 @@ void NetLobby::waiting_room_update(int delta) {
     NetTransport *t = seated_[i].session->transport();
     const bool silent = seated_[i].answered &&
                         seated_[i].silent_ms >= LOBBY_SILENT_MS;
-    if ((t && t->failed()) || seated_[i].said_bye || silent ||
-        seated_[i].replaced) {
+    if ((t && t->failed()) || seated_[i].said_bye || silent) {
       char buf[48];
       snprintf(buf, sizeof(buf), "PLAYER %d LEFT", seated_[i].seat);
       set_status(buf);
-      if (seated_[i].replaced)
-        ;  // logged when the proof arrived
-      else if (seated_[i].said_bye)
+      if (seated_[i].said_bye)
         NET_LOG("[lobby] waiting room: seat %d left pre-start\n",
                 seated_[i].seat);
       else if (silent && !(t && t->failed()))
@@ -2226,24 +2272,6 @@ void NetLobby::host_poll_seated(int delta) {
         if (r.ok && (int32_t)(stamp - last_seating_ticks_) > 0)
           by.fresh = true;
         by.silent_ms = 0;
-        continue;
-      }
-      if (h.msg_type == Net::MSG_SEAT_REPLACES) {
-        // This player lost us, joined again and was given a new seat:
-        // drop the seat its old link still holds. The proof is that
-        // link's ICE password, which nobody else in the room has.
-        uint8_t n = r.u8();
-        std::string proof;
-        for (uint8_t b = 0; b < n && r.ok; b++) proof += (char)r.u8();
-        if (!r.ok || proof.empty()) continue;
-        for (size_t k = 0; k < seated_.size(); k++) {
-          if (k == i || seated_[k].proof != proof) continue;
-          seated_[k].replaced = true;
-          NET_LOG("[lobby] waiting room: seat %d is replaced by its"
-                  " player's reconnect in seat %d (%s)\n", seated_[k].seat,
-                  by.seat, seated_[k].answered ? "it had answered a ping"
-                                               : "it never answered a ping");
-        }
         continue;
       }
       if (h.msg_type != Net::MSG_MEMBER_REFUSED) continue;
@@ -2466,8 +2494,30 @@ void NetLobby::pump_signal(int delta) {
   }
   if (!hosting_ && !answer_sent_ && screen_ == RoomJoining && transport_ &&
       !hold_answer && transport_->local_description_ready()) {
-    signal_->send_answer(transport_->local_description());
-    answer_proof_ = sdp_ice_pwd(transport_->local_description());
+    // A waiting-room reconnect names the links it had to this room, so
+    // the host drops what they still hold BEFORE it seats this one: the
+    // old seat may never be freed otherwise (it never answered a ping),
+    // and a full room would have no seat to offer.
+    std::string answer = transport_->local_description();
+    // e2e hook: say nothing, as a build older than the line does.
+    static bool no_replaces =
+        test_env_int("NEWTONIA_NET_TEST_NO_SEAT_REPLACES", 0) != 0;
+    if (seat_reconnect_ && !old_proofs_.empty() && !no_replaces) {
+      if (!answer.empty() && answer[answer.size() - 1] != '\n')
+        answer += "\r\n";
+      answer += kReplacesAttr;
+      for (size_t k = 0; k < old_proofs_.size(); k++)
+        answer += (k ? " " : "") + old_proofs_[k];
+      answer += "\r\n";
+      NET_LOG("[lobby] answer names %u earlier link(s) to replace\n",
+              (unsigned)old_proofs_.size());
+    }
+    signal_->send_answer(answer);
+    std::string proof = sdp_ice_pwd(transport_->local_description());
+    if (!proof.empty()) {
+      old_proofs_.push_back(proof);
+      if (old_proofs_.size() > 6) old_proofs_.erase(old_proofs_.begin());
+    }
     answer_sent_ = true;
     NET_LOG("[lobby] answer sent to room %s\n", room_code_.c_str());
     // E2e hook (FOURPLAYER.md O4): die HERE, with the answer on the wire
@@ -2680,7 +2730,17 @@ void NetLobby::pump_signal(int delta) {
           bool known = pending_.count(ev.peer) > 0;
           for (SeatedPeer &sp : seated_)
             if (sp.jid == ev.peer) known = true;
-          if (!known && next_free_seat() != 0) {
+          // A FULL room that is still a waiting room gets an offer too:
+          // the knock may be a seated player's reconnect, whose answer
+          // names the seat it replaces (replace_old_links). Its old seat
+          // may never be freed otherwise, and nobody else would be told
+          // a seat opened. An answer that frees nothing is dropped.
+          // e2e hook: a host from before that, which offers only a free
+          // seat and does not read the line.
+          static bool old_host =
+              test_env_int("NEWTONIA_NET_TEST_LOBBY_OLD_HOST", 0) != 0;
+          if (!known && (next_free_seat() != 0 ||
+                         (!old_host && !seated_.empty()))) {
             PendingJoiner pj;
             pj.transport = NetTransport::create();
             if (pj.transport) {
@@ -2816,13 +2876,25 @@ void NetLobby::pump_signal(int delta) {
             drop_pending(ev.peer, "version mismatch");
             break;
           }
+          // A reconnect's answer names the links its player had before:
+          // drop what they hold first, so the player never has two seats
+          // and a full room has one to give back.
+          std::string answer = ev.text;
+          static bool old_host =
+              test_env_int("NEWTONIA_NET_TEST_LOBBY_OLD_HOST", 0) != 0;
+          if (!old_host) {
+            std::string proofs = sdp_take_replaces(answer);
+            if (!proofs.empty()) replace_old_links(proofs, ev.peer);
+            pit = pending_.find(ev.peer);
+            if (pit == pending_.end()) break;
+          }
           int seat = next_free_seat();
-          if (seat == 0) {  // filled while their answer was in flight
-            drop_pending(ev.peer, "room filled first");
+          if (seat == 0) {  // full, and this answer freed nothing
+            drop_pending(ev.peer, "room full");
             break;
           }
-          pit->second.transport->set_remote_answer(ev.text);
-          pit->second.proof = sdp_ice_pwd(ev.text);
+          pit->second.transport->set_remote_answer(answer);
+          pit->second.proof = sdp_ice_pwd(answer);
           pit->second.session = new NetSession(
               pit->second.transport, NetSession::HostRole, seat);
           install_admit_check(pit->second.session, ev.peer);
@@ -3485,24 +3557,6 @@ void NetLobby::tick(int delta) {
         members_heard_ = false;
         room_allowed_sent_ = false;
         host_silent_ms_ = 0;
-        // Seated again after losing the host in the waiting room: prove
-        // the old seat was ours, so the host drops it now instead of
-        // holding two for one player (MSG_SEAT_REPLACES).
-        // e2e hook: say nothing, as a build older than the message does.
-        static bool no_replaces =
-            test_env_int("NEWTONIA_NET_TEST_NO_SEAT_REPLACES", 0) != 0;
-        if (!replaces_proof_.empty() && !no_replaces &&
-            session_->transport()) {
-          NET_LOG("[lobby] telling the host this seat replaces our old one\n");
-          std::vector<uint8_t> out;
-          Net::put_header(out, Net::MSG_SEAT_REPLACES,
-                          (uint8_t)session_->player_id());
-          Net::put_u8(out, (uint8_t)replaces_proof_.size());
-          out.insert(out.end(), replaces_proof_.begin(), replaces_proof_.end());
-          session_->transport()->send_reliable(&out[0], out.size());
-        }
-        replaces_proof_.clear();
-        seat_proof_ = answer_proof_;
         test_late_pong_ms = seat_reconnect_ ? 500 : 0;
         screen_ = Connected;
       } else if (p == NetSession::Rejected) {
