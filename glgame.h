@@ -660,8 +660,8 @@ private:
     int adopt_ms = 0;
     // The joiner whose answer this adoption came from closed its
     // signalling socket before the transport connected. The attempt is
-    // kept (the socket may just have dropped), but the next joiner to
-    // arrive takes the door. Cleared with the session.
+    // kept (the socket may just have dropped), but its own pilot coming
+    // back on a new socket ends it at once. Cleared with the session.
     bool adopt_joiner_left = false;
     // Host: when this pilot took their seat (net_seat_order_, bumped at
     // every seating — the game's start and each rejoin door adoption), so

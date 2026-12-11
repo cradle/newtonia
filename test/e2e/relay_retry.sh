@@ -204,7 +204,8 @@ run_ingame() {
   grep -aq "room-full\|ROOM IS FULL" "$OUT/rejoiner5.log" && {
     echo "THE RETRY WAS REFUSED AS ROOM-FULL"; tail -30 "$OUT/rejoiner5.log"
     kill $PA $PB; exit 1; }
-  grep -aq "abandoned by its joiner" "$OUT/host5.log" || {
+  grep -aq "left signalling after .* keeping it" "$OUT/host5.log" &&
+  grep -aq "re-joined onto a stale session - re-offering" "$OUT/host5.log" || {
     echo "HOST KEPT THE ABANDONED ATTEMPT"; tail -30 "$OUT/host5.log"
     kill $PA $PB; exit 1; }
   grep -aq "player 2 rejoined" "$OUT/host5.log" || {

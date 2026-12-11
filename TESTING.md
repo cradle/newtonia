@@ -1025,6 +1025,16 @@ test/e2e/nseat_rejoin_flap.sh # O4 rejoin flap at 4 seats with NAMED pilots:
                      # takes, so a timing bound alone would pass unfixed here.
                      # Plus the negative that matters: a stranger (PILOT9)
                      # joining mid-handshake must NOT trigger the drop
+test/e2e/nseat_rejoin_sigdrop.sh # Two pilots rejoin a 3-seat game with both
+                     # seats parked. The first loses only its signalling socket
+                     # 2 s into a connect held open for 6 s
+                     # (NEWTONIA_NET_TEST_CAND_HOLD_MS on both ends,
+                     # NEWTONIA_NET_TEST_SIGNAL_DROP_MS); the second knocks
+                     # meanwhile. Both must regain their seats, the first on
+                     # its first attempt. Then a rejoin whose first attempt
+                     # cannot connect is retried at once and the host hands
+                     # the door to the same pilot's new socket
+                     # ("abandoned by its joiner") instead of waiting out ICE
 test/e2e/nseat_rejoin_flap_swap.sh # O4's seat-re-map case, which the
                      # single-parked-seat driver above cannot express. TWO
                      # seats parked, so the door offers seat 3 while seat 4's

@@ -4241,19 +4241,6 @@ void GLGame::net_host_rejoin_poll(int delta) {
       net_rehost_offer_sent_ = false;
       net_send_local_identity();  // re-attest for the (re)joiner
       net_seats_reported_ = -1;   // the reclaimed room forgot the count
-    } else if (ev.kind == NetSignal::Event::PeerJoin &&
-               net_handshaking_lost_peer() &&
-               net_handshaking_lost_peer()->adopt_joiner_left &&
-               ev.peer != net_handshaking_lost_peer()->jid) {
-      // The adopted attempt's joiner left signalling without connecting
-      // (the PeerLeave branch below) and someone has joined since: the
-      // attempt can take no more signalling, and this arrival has no
-      // offer. Give it the door, at any room size.
-      NetPeer *hs = net_handshaking_lost_peer();
-      NET_LOG("net: rejoin attempt for seat %d abandoned by its joiner "
-              "(jid %s gone, jid %s joined) after %d ms - re-offering\n",
-              (int)hs->seat, hs->jid.c_str(), ev.peer.c_str(), hs->adopt_ms);
-      net_host_door_reoffer(*hs);
     } else if (ev.kind == NetSignal::Event::PeerJoin && net_peers_.size() == 1 &&
                net_session()) {
       // A rejoiner re-entered the room while we ALREADY have a handshaking
@@ -4283,14 +4270,15 @@ void GLGame::net_host_rejoin_poll(int delta) {
       // its own connect timeout, a back-out) or one whose socket merely
       // dropped while ICE/DTLS was still completing - and the lobby plays
       // that one out on the transport it has (it ignores Closed in
-      // WaitConnect). The two look the same from here, so the attempt is
-      // kept: it ends when it connects, when its transport fails, or when
-      // another joiner arrives for the door (the PeerJoin branches), which
-      // is what an abandoned attempt's retry does. Before this the seat
-      // stayed held until our ICE checks timed out ~40 s later and the
-      // retry's PeerJoin was only noted for identification (field,
-      // 2026-12-11). A joiner that connected and then closed its socket
-      // is the ordinary end of a good rejoin.
+      // WaitConnect). The two look the same from here, so nothing is torn
+      // down: the leave is only noted. What ends the attempt early is its
+      // OWN pilot coming back on a new socket - at one peer the PeerJoin
+      // branch above, in a bigger room the identity resolver
+      // (net_host_rejoin_flap_check), which no longer waits out its age
+      // backstop for an attempt marked here. Anyone else arriving waits
+      // their turn, as ever. Before this the retry sat behind the dead
+      // attempt until our ICE checks timed out ~40 s later (field,
+      // 2026-12-11).
       NetPeer *hs = net_handshaking_lost_peer();
       if (hs && !ev.peer.empty() && ev.peer == hs->jid && hs->session &&
           hs->session->transport() &&
@@ -4299,14 +4287,6 @@ void GLGame::net_host_rejoin_poll(int delta) {
         NET_LOG("net: rejoin attempt for seat %d: its joiner (jid %s) left "
                 "signalling after %d ms, not connected yet - keeping it\n",
                 (int)hs->seat, ev.peer.c_str(), hs->adopt_ms);
-        // The retry's join can land ahead of the old socket's leave.
-        if (!net_pending_joins_.empty()) {
-          NET_LOG("net: rejoin attempt for seat %d abandoned by its joiner "
-                  "(another joiner is waiting) - re-offering\n",
-                  (int)hs->seat);
-          net_pending_joins_.clear();
-          net_host_door_reoffer(*hs);
-        }
       }
     } else if (ev.kind == NetSignal::Event::PeerJoin && net_peers_.size() > 1) {
       // The N>1 twin of the branch above (O4). The inference that made
@@ -4491,7 +4471,15 @@ void GLGame::net_host_rejoin_flap_check(int delta) {
   // socket that never connected and has had long enough to — which is
   // precisely the case this exists to clear up.
   const NetTransport *t = hs->session->transport();
-  if (!t || t->connected() || hs->adopt_ms < FLAP_MIN_ADOPT_MS) return;
+  // An attempt whose joiner has left signalling (adopt_joiner_left, the
+  // PeerLeave branch of the poll) skips the age backstop: that joiner can
+  // send and hear nothing more through the relay, and its own pilot on a
+  // new socket is a retry, which it starts within a second. The transport
+  // test stays, read now and not when the leave was noted, so an attempt
+  // that went on to connect is never touched.
+  const bool left = hs->adopt_joiner_left;
+  if (!t || t->connected() || (!left && hs->adopt_ms < FLAP_MIN_ADOPT_MS))
+    return;
 
   // A note on who this can and cannot help. Matching needs a NAME on both
   // sides, and Game Center relays none, so an iOS pilot's flapped rejoin
@@ -4542,7 +4530,10 @@ void GLGame::net_host_rejoin_flap_check(int delta) {
   // i.e. once per loss. The cost is that a genuine SECOND flap in the
   // same episode waits out its own timeout, which is the trade: the
   // first flap is the case with a field story.
-  if (hs->flap_dropped) return;
+  // The cap does not apply to an attempt whose joiner left signalling:
+  // nobody but that joiner can close its socket, so a liar cannot
+  // manufacture the mark.
+  if (hs->flap_dropped && !left) return;
   for (std::map<std::string, PendingJoin>::iterator it =
            net_pending_joins_.begin();
        it != net_pending_joins_.end();) {
@@ -4566,20 +4557,46 @@ void GLGame::net_host_rejoin_flap_check(int delta) {
     // unattested room keeps the claim-level match, which is the only
     // thing available there and still strictly better than the timeout.
     const bool who_attested = who.name_trust == NET_TRUST_ATTESTED;
+    // The worker's account token first: it is minted from the verified
+    // platform account, the same for every socket of one account in this
+    // room, and the only identity a pilot attested without a name has.
+    // Only for an attempt whose joiner left, the case it was added for.
+    const std::string &mid_token = hs->attested.ban_token;
+    if (left && !mid_token.empty() &&
+        (it->second.ident.ban_token == mid_token ||
+         who.ban_token == mid_token)) {
+      NET_LOG("net: rejoin attempt for seat %d abandoned by its joiner "
+              "(jid %s gone, same account back on jid %s) after %d ms - "
+              "re-offering\n",
+              (int)hs->seat, hs->jid.c_str(), jid.c_str(), hs->adopt_ms);
+      hs->attested = NetIdentity();
+      hs->adopt_claim = NetIdentity();
+      net_drop_session(*hs);
+      net_rehost_offer_sent_ = false;
+      net_pending_joins_.clear();
+      return;
+    }
     if (!who.name.empty() && !mid.name.empty() &&
         (!mid_attested || who_attested)) {
       if (who.name == mid.name && who.platform == mid.platform) {
-        NET_LOG("net: pilot '%s' re-entered on jid %s while jid %s was still "
-                "mid-handshake (%d ms, never connected) - dropping the stale "
-                "adoption and re-offering\n",
-                who.name.c_str(), jid.c_str(), hs->jid.c_str(), hs->adopt_ms);
+        if (left)
+          NET_LOG("net: rejoin attempt for seat %d abandoned by its joiner "
+                  "(jid %s gone, pilot '%s' back on jid %s) after %d ms - "
+                  "re-offering\n",
+                  (int)hs->seat, hs->jid.c_str(), who.name.c_str(),
+                  jid.c_str(), hs->adopt_ms);
+        else
+          NET_LOG("net: pilot '%s' re-entered on jid %s while jid %s was still "
+                  "mid-handshake (%d ms, never connected) - dropping the stale "
+                  "adoption and re-offering\n",
+                  who.name.c_str(), jid.c_str(), hs->jid.c_str(), hs->adopt_ms);
         // The abandoned attempt's attestation goes with its session, as on
         // every other path that drops one: the re-entering joiner
         // re-announces on its fresh socket and re-attests through the
         // worker.
         hs->attested = NetIdentity();
         hs->adopt_claim = NetIdentity();
-        hs->flap_dropped = true;
+        if (!left) hs->flap_dropped = true;
         net_drop_session(*hs);
         net_rehost_offer_sent_ = false;
         // Every record goes, not just this one: dropping the session
