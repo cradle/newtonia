@@ -4557,39 +4557,37 @@ void GLGame::net_host_rejoin_flap_check(int delta) {
     // unattested room keeps the claim-level match, which is the only
     // thing available there and still strictly better than the timeout.
     const bool who_attested = who.name_trust == NET_TRUST_ATTESTED;
-    // The worker's account token first: it is minted from the verified
-    // platform account, the same for every socket of one account in this
-    // room, and the only identity a pilot attested without a name has.
-    // Only for an attempt whose joiner left, the case it was added for.
+    // The worker's account token decides when BOTH sockets carry one: it
+    // is minted from the verified platform account, the same for every
+    // socket of one account in this room, and the only identity a pilot
+    // attested without a name has. Equal is the same pilot; different is
+    // two accounts whatever they call themselves (two verified pilots may
+    // share a display name). Names are the fallback for a missing token.
     const std::string &mid_token = hs->attested.ban_token;
-    if (left && !mid_token.empty() &&
-        (it->second.ident.ban_token == mid_token ||
-         who.ban_token == mid_token)) {
-      NET_LOG("net: rejoin attempt for seat %d abandoned by its joiner "
-              "(jid %s gone, same account back on jid %s) after %d ms - "
-              "re-offering\n",
-              (int)hs->seat, hs->jid.c_str(), jid.c_str(), hs->adopt_ms);
-      hs->attested = NetIdentity();
-      hs->adopt_claim = NetIdentity();
-      net_drop_session(*hs);
-      net_rehost_offer_sent_ = false;
-      net_pending_joins_.clear();
-      return;
-    }
-    if (!who.name.empty() && !mid.name.empty() &&
-        (!mid_attested || who_attested)) {
-      if (who.name == mid.name && who.platform == mid.platform) {
+    const std::string &who_token = !it->second.ident.ban_token.empty()
+                                       ? it->second.ident.ban_token
+                                       : who.ban_token;
+    const bool by_token = !mid_token.empty() && !who_token.empty();
+    const bool by_name = !by_token && !who.name.empty() && !mid.name.empty() &&
+                         (!mid_attested || who_attested);
+    if (by_token || by_name) {
+      const bool same = by_token ? who_token == mid_token
+                                 : (who.name == mid.name &&
+                                    who.platform == mid.platform);
+      const char *what = by_token ? "account" : "pilot";
+      const char *label = by_token ? "(verified)" : who.name.c_str();
+      if (same) {
         if (left)
           NET_LOG("net: rejoin attempt for seat %d abandoned by its joiner "
-                  "(jid %s gone, pilot '%s' back on jid %s) after %d ms - "
+                  "(jid %s gone, %s '%s' back on jid %s) after %d ms - "
                   "re-offering\n",
-                  (int)hs->seat, hs->jid.c_str(), who.name.c_str(),
-                  jid.c_str(), hs->adopt_ms);
+                  (int)hs->seat, hs->jid.c_str(), what, label, jid.c_str(),
+                  hs->adopt_ms);
         else
-          NET_LOG("net: pilot '%s' re-entered on jid %s while jid %s was still "
+          NET_LOG("net: %s '%s' re-entered on jid %s while jid %s was still "
                   "mid-handshake (%d ms, never connected) - dropping the stale "
                   "adoption and re-offering\n",
-                  who.name.c_str(), jid.c_str(), hs->jid.c_str(), hs->adopt_ms);
+                  what, label, jid.c_str(), hs->jid.c_str(), hs->adopt_ms);
         // The abandoned attempt's attestation goes with its session, as on
         // every other path that drops one: the re-entering joiner
         // re-announces on its fresh socket and re-attests through the
@@ -4612,9 +4610,13 @@ void GLGame::net_host_rejoin_flap_check(int delta) {
       // assert the ABSENCE of the drop line — which is equally true of a
       // resolver that never ran at all. One line per record (the record
       // goes with it), so it cannot repeat per tick.
-      NET_LOG("net: jid %s is pilot '%s', not '%s' who holds the handshake - "
-              "leaving it alone\n",
-              jid.c_str(), who.name.c_str(), mid.name.c_str());
+      if (by_token)
+        NET_LOG("net: jid %s is a different verified account from the one "
+                "that holds the handshake - leaving it alone\n", jid.c_str());
+      else
+        NET_LOG("net: jid %s is pilot '%s', not '%s' who holds the handshake - "
+                "leaving it alone\n",
+                jid.c_str(), who.name.c_str(), mid.name.c_str());
       net_pending_joins_.erase(it++);  // a different pilot — leave them be
       continue;
     }

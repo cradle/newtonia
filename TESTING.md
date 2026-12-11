@@ -1035,6 +1035,11 @@ test/e2e/nseat_rejoin_sigdrop.sh # Two pilots rejoin a 3-seat game with both
                      # cannot connect is retried at once and the host hands
                      # the door to the same pilot's new socket
                      # ("abandoned by its joiner") instead of waiting out ICE
+test/e2e/nseat_rejoin_sigdrop_token.sh # The same driver (TOKENS=1) on its own
+                     # FAKE_VERIFY relay: two VERIFIED accounts under one
+                     # display name. The account tokens must decide: a
+                     # different account is left alone, the same account back
+                     # on a new socket is the retry
 test/e2e/nseat_rejoin_flap_swap.sh # O4's seat-re-map case, which the
                      # single-parked-seat driver above cannot express. TWO
                      # seats parked, so the door offers seat 3 while seat 4's
