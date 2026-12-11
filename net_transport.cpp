@@ -6,6 +6,7 @@
 // net_transport_web.cpp is empty outside Emscripten.
 #if defined(NEWTONIA_NET_RTC)
 NetTransport* create_rtc_transport();
+bool rtc_preferred_port_held();
 #elif defined(__EMSCRIPTEN__)
 NetTransport* create_web_transport();
 #endif
@@ -183,6 +184,13 @@ static bool net_selftest_attempt() {
   SDL_Log("net_selftest: rel %d/%d unrel %d/%d host_failed=%d join_failed=%d",
           (int)join_got_rel, (int)host_got_rel, (int)join_got_unrel,
           (int)host_got_unrel, (int)host->failed(), (int)join->failed());
+  // A platform port backend (or NEWTONIA_NET_UDP_PORT): say whether one of
+  // the pair really holds the port, so a PASS on such a build also proves
+  // the pinning (the other side always falls back to an ephemeral port).
+  if (unsigned short want = net_preferred_udp_port())
+    SDL_Log("net_selftest: preferred UDP port %u %s", (unsigned)want,
+            rtc_preferred_port_held() ? "bound by one side"
+                                      : "NOT bound (both sides ephemeral)");
 
   host->close();
   join->close();

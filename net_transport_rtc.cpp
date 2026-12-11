@@ -28,6 +28,10 @@
 
 namespace {
 
+// The platform's preferred UDP port (net_preferred_udp_port) is one socket:
+// set while a transport holds it.
+std::atomic<bool> s_preferred_port_taken(false);
+
 const char *STUN_SERVER = "stun:stun.l.google.com:19302";
 
 class RtcTransport : public NetTransport {
@@ -293,10 +297,7 @@ public:
 private:
   // The platform's preferred UDP port (net_preferred_udp_port) is one
   // socket, so at most one transport in the process may hold it.
-  static std::atomic<bool> &port_taken() {
-    static std::atomic<bool> taken(false);
-    return taken;
-  }
+  static std::atomic<bool> &port_taken() { return s_preferred_port_taken; }
 
   void release_port() {
     if (port_ == 0) return;
@@ -640,6 +641,11 @@ private:
 };
 
 }  // namespace
+
+// True while a transport holds the preferred UDP port with its ICE socket
+// bound (a failed bind releases it): the self-test's evidence that the
+// pinning took effect, not just that the pair connected.
+bool rtc_preferred_port_held() { return s_preferred_port_taken.load(); }
 
 NetTransport *create_rtc_transport() {
   return new RtcTransport();
