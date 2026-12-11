@@ -3598,6 +3598,7 @@ void GLGame::net_drop_session(NetPeer &p) {
   delete p.session;  // closes + deletes the transport
   p.session = nullptr;
   p.door_held = false;  // a hold belongs to the session it was holding
+  p.adopt_joiner_left = false;  // and so does this
   p.door_room_ok = false;
   p.door_allowed_by.clear();
 }
@@ -4240,6 +4241,19 @@ void GLGame::net_host_rejoin_poll(int delta) {
       net_rehost_offer_sent_ = false;
       net_send_local_identity();  // re-attest for the (re)joiner
       net_seats_reported_ = -1;   // the reclaimed room forgot the count
+    } else if (ev.kind == NetSignal::Event::PeerJoin &&
+               net_handshaking_lost_peer() &&
+               net_handshaking_lost_peer()->adopt_joiner_left &&
+               ev.peer != net_handshaking_lost_peer()->jid) {
+      // The adopted attempt's joiner left signalling without connecting
+      // (the PeerLeave branch below) and someone has joined since: the
+      // attempt can take no more signalling, and this arrival has no
+      // offer. Give it the door, at any room size.
+      NetPeer *hs = net_handshaking_lost_peer();
+      NET_LOG("net: rejoin attempt for seat %d abandoned by its joiner "
+              "(jid %s gone, jid %s joined) after %d ms - re-offering\n",
+              (int)hs->seat, hs->jid.c_str(), ev.peer.c_str(), hs->adopt_ms);
+      net_host_door_reoffer(*hs);
     } else if (ev.kind == NetSignal::Event::PeerJoin && net_peers_.size() == 1 &&
                net_session()) {
       // A rejoiner re-entered the room while we ALREADY have a handshaking
@@ -4264,22 +4278,35 @@ void GLGame::net_host_rejoin_poll(int delta) {
       return;  // top-of-poll re-offer owns the signal from here
     } else if (ev.kind == NetSignal::Event::PeerLeave) {
       // The joiner whose answer the door adopted closed its signalling
-      // socket before its transport ever connected: it gave the attempt up
-      // (no TURN relay under a relay-only join, its own connect timeout, a
-      // back-out). Nothing else tells us, and the seat stayed held until
-      // our ICE checks timed out ~40 s later, with the room reporting no
-      // free seat; the joiner's own retry was refused "room-full" by the
-      // relay meanwhile (field, 2026-12-11). Drop the attempt and re-offer
-      // now. A joiner that connected and then closed its socket is the
-      // ordinary end of a good rejoin, so a connected transport stays.
+      // socket before its transport connected. That is either a joiner
+      // that gave the attempt up (no TURN relay under a relay-only join,
+      // its own connect timeout, a back-out) or one whose socket merely
+      // dropped while ICE/DTLS was still completing - and the lobby plays
+      // that one out on the transport it has (it ignores Closed in
+      // WaitConnect). The two look the same from here, so the attempt is
+      // kept: it ends when it connects, when its transport fails, or when
+      // another joiner arrives for the door (the PeerJoin branches), which
+      // is what an abandoned attempt's retry does. Before this the seat
+      // stayed held until our ICE checks timed out ~40 s later and the
+      // retry's PeerJoin was only noted for identification (field,
+      // 2026-12-11). A joiner that connected and then closed its socket
+      // is the ordinary end of a good rejoin.
       NetPeer *hs = net_handshaking_lost_peer();
       if (hs && !ev.peer.empty() && ev.peer == hs->jid && hs->session &&
           hs->session->transport() &&
           !hs->session->transport()->connected()) {
-        NET_LOG("net: rejoin attempt for seat %d abandoned by its joiner "
-                "(jid %s) after %d ms - re-offering\n",
+        hs->adopt_joiner_left = true;
+        NET_LOG("net: rejoin attempt for seat %d: its joiner (jid %s) left "
+                "signalling after %d ms, not connected yet - keeping it\n",
                 (int)hs->seat, ev.peer.c_str(), hs->adopt_ms);
-        net_host_door_reoffer(*hs);
+        // The retry's join can land ahead of the old socket's leave.
+        if (!net_pending_joins_.empty()) {
+          NET_LOG("net: rejoin attempt for seat %d abandoned by its joiner "
+                  "(another joiner is waiting) - re-offering\n",
+                  (int)hs->seat);
+          net_pending_joins_.clear();
+          net_host_door_reoffer(*hs);
+        }
       }
     } else if (ev.kind == NetSignal::Event::PeerJoin && net_peers_.size() > 1) {
       // The N>1 twin of the branch above (O4). The inference that made
