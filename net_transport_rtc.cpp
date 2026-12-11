@@ -25,12 +25,35 @@
 #include <cstring>
 #include <deque>
 #include <mutex>
+#include <set>
 
 namespace {
 
-// The platform's preferred UDP port (net_preferred_udp_port) is one socket:
-// set while a transport holds it.
-std::atomic<bool> s_preferred_port_taken(false);
+// The platform's preferred UDP port (net_preferred_udp_port) is one socket
+// per port number: the ports transports currently hold, so a connection
+// still on an old preferred port doesn't keep a new one from being used
+// after the platform changes it.
+std::mutex s_port_mutex;
+std::set<unsigned short> s_ports_held;
+
+// Self-test override for net_preferred_udp_port() (-1 = off), so the
+// changed-port case can be driven in one process: net_selftest_ports().
+std::atomic<int> s_test_port(-1);
+
+unsigned short preferred_port() {
+  int t = s_test_port.load();
+  return t >= 0 ? (unsigned short)t : net_preferred_udp_port();
+}
+
+bool reserve_port(unsigned short port) {
+  std::lock_guard<std::mutex> lock(s_port_mutex);
+  return s_ports_held.insert(port).second;
+}
+
+void release_reserved_port(unsigned short port) {
+  std::lock_guard<std::mutex> lock(s_port_mutex);
+  s_ports_held.erase(port);
+}
 
 const char *STUN_SERVER = "stun:stun.l.google.com:19302";
 
@@ -297,12 +320,10 @@ public:
 private:
   // The platform's preferred UDP port (net_preferred_udp_port) is one
   // socket, so at most one transport in the process may hold it.
-  static std::atomic<bool> &port_taken() { return s_preferred_port_taken; }
-
   void release_port() {
     if (port_ == 0) return;
+    release_reserved_port(port_);
     port_ = 0;
-    port_taken().store(false);
   }
 
   // The ICE agent binds its socket when negotiation starts (the host's
@@ -314,8 +335,35 @@ private:
     if (port_ == 0) return false;
     NET_LOG("net: could not bind UDP port %u - using an ephemeral port\n",
             (unsigned)port_);
-    if (pc_ >= 0) { rtcDeletePeerConnection(pc_); pc_ = -1; }
+    if (pc_ >= 0) {
+      // Quiesce the failed peer before it goes: detach every callback, so
+      // nothing it publishes while closing (its CLOSED state, a stray
+      // description or candidate) reaches the replacement's state.
+      rtcSetLocalDescriptionCallback(pc_, nullptr);
+      rtcSetLocalCandidateCallback(pc_, nullptr);
+      rtcSetStateChangeCallback(pc_, nullptr);
+      rtcSetGatheringStateChangeCallback(pc_, nullptr);
+      rtcSetDataChannelCallback(pc_, nullptr);
+      rtcDeletePeerConnection(pc_);
+      pc_ = -1;
+    }
+    dc_rel_ = dc_unrel_ = -1;
     release_port();
+    // Nothing of the failed negotiation may leak into the new one: its
+    // ICE credentials differ, so an old SDP or candidate would be wrong.
+    {
+      std::lock_guard<std::mutex> lock(desc_mutex_);
+      local_desc_.clear();
+    }
+    {
+      std::lock_guard<std::mutex> lock(cand_mutex_);
+      cand_out_.clear();
+    }
+    desc_ready_ = false;
+    gather_done_ = false;
+    relay_seen_ = false;
+    relay_fail_logged_ = false;
+    rel_open_ = unrel_open_ = false;
     no_port_ = true;
     failed_ = false;
     open_peer();
@@ -476,9 +524,9 @@ private:
     // they never cross a NAT. Port ranges below 1025 are ignored by
     // libdatachannel, so such a port is not worth claiming.
     if (!lan_only_ && !no_port_ && port_ == 0) {
-      unsigned short want = net_preferred_udp_port();
+      unsigned short want = preferred_port();
       if (want > 1024) {
-        if (!port_taken().exchange(true)) {
+        if (reserve_port(want)) {
           port_ = want;
           NET_LOG("net: ICE pinned to preferred UDP port %u\n",
                   (unsigned)port_);
@@ -642,10 +690,15 @@ private:
 
 }  // namespace
 
-// True while a transport holds the preferred UDP port with its ICE socket
-// bound (a failed bind releases it): the self-test's evidence that the
-// pinning took effect, not just that the pair connected.
-bool rtc_preferred_port_held() { return s_preferred_port_taken.load(); }
+// True while a transport holds this port with its ICE socket bound (a
+// failed bind releases it): the self-test's evidence that the pinning took
+// effect, not just that the pair connected.
+void rtc_set_test_port(int port) { s_test_port.store(port); }
+
+bool rtc_port_held(unsigned short port) {
+  std::lock_guard<std::mutex> lock(s_port_mutex);
+  return s_ports_held.count(port) != 0;
+}
 
 NetTransport *create_rtc_transport() {
   return new RtcTransport();
