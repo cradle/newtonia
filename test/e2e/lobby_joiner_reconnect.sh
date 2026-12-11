@@ -176,6 +176,15 @@ echo "gave up after $((t1 - t0)) s, $tries answers sent in all"
 # path. Fewer than two of those and the clock was never tested.
 [ "$tries" -ge 3 ] ||
   room_fail "ONLY $((tries - 1)) ATTEMPT(S) ANSWERED AN OFFER (not a test)" joiner1
+# Giving up leaves the room on the relay: the host is told about one
+# departure per knock. A socket kept open under the failure screen holds
+# one of the room's joiner places against a new player.
+knocks=$(count_log host "gathering an offer for")
+sleep 3
+left=$(count_log host "relay: .* left the room")
+[ "$left" -ge "$knocks" ] ||
+  room_fail "RELAY STILL COUNTS THE JOINER THAT GAVE UP ($left of $knocks left)" host
+echo "relay socket released ($left of $knocks knocks left the room)"
 room_alive
 next_case c
 
