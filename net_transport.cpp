@@ -10,6 +10,23 @@ NetTransport* create_rtc_transport();
 NetTransport* create_web_transport();
 #endif
 
+#ifndef NEWTONIA_NET_PORT_BACKEND
+#include <cstdlib>
+
+// Default: any port. NEWTONIA_NET_UDP_PORT=N pins the first transport to
+// N, so the pinning and its fallbacks can be exercised without a platform
+// backend (the loopback self-test's second transport takes the fallback).
+unsigned short net_preferred_udp_port() {
+  static int port = -1;
+  if (port < 0) {
+    const char* e = std::getenv("NEWTONIA_NET_UDP_PORT");
+    int v = e ? std::atoi(e) : 0;
+    port = (v > 0 && v < 65536) ? v : 0;
+  }
+  return (unsigned short)port;
+}
+#endif
+
 NetTransport* NetTransport::create() {
 #if defined(NEWTONIA_NET_DISABLED)
   // Force-disabled build (public web deploys): backend compiled but

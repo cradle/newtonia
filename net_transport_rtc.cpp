@@ -91,6 +91,10 @@ public:
     // Creating the first channel kicks off negotiation; the second one is
     // negotiated in-band over the same SCTP association.
     dc_rel_ = rtcCreateDataChannel(pc_, "rel");
+    if (dc_rel_ < 0 && retry_without_port()) {
+      if (pc_ < 0) return;
+      dc_rel_ = rtcCreateDataChannel(pc_, "rel");
+    }
 
     rtcDataChannelInit init;
     std::memset(&init, 0, sizeof(init));
@@ -114,7 +118,12 @@ public:
     if (pc_ < 0) return;
     // The answer is generated automatically; channels arrive through
     // on_data_channel once the connection establishes.
-    if (rtcSetRemoteDescription(pc_, remote_offer.c_str(), "offer") < 0) {
+    int rc = rtcSetRemoteDescription(pc_, remote_offer.c_str(), "offer");
+    if (rc < 0 && retry_without_port()) {
+      if (pc_ < 0) return;
+      rc = rtcSetRemoteDescription(pc_, remote_offer.c_str(), "offer");
+    }
+    if (rc < 0) {
       failed_ = true;
       return;
     }
@@ -276,11 +285,42 @@ public:
     if (dc_rel_ >= 0) { rtcDeleteDataChannel(dc_rel_); dc_rel_ = -1; }
     if (dc_unrel_ >= 0) { rtcDeleteDataChannel(dc_unrel_); dc_unrel_ = -1; }
     if (pc_ >= 0) { rtcDeletePeerConnection(pc_); pc_ = -1; }
+    release_port();
     rel_open_ = false;
     unrel_open_ = false;
   }
 
 private:
+  // The platform's preferred UDP port (net_preferred_udp_port) is one
+  // socket, so at most one transport in the process may hold it.
+  static std::atomic<bool> &port_taken() {
+    static std::atomic<bool> taken(false);
+    return taken;
+  }
+
+  void release_port() {
+    if (port_ == 0) return;
+    port_ = 0;
+    port_taken().store(false);
+  }
+
+  // The ICE agent binds its socket when negotiation starts (the host's
+  // first channel, the joiner's remote offer), so a pinned port that is
+  // busy surfaces there as a failed call. Rebuild the peer connection on
+  // an ephemeral port and let the caller try again; false when no port
+  // was pinned, so the failure is a real one.
+  bool retry_without_port() {
+    if (port_ == 0) return false;
+    NET_LOG("net: could not bind UDP port %u - using an ephemeral port\n",
+            (unsigned)port_);
+    if (pc_ >= 0) { rtcDeletePeerConnection(pc_); pc_ = -1; }
+    release_port();
+    no_port_ = true;
+    failed_ = false;
+    open_peer();
+    return true;
+  }
+
   // The token after " typ " in a candidate line (host/srflx/prflx/relay).
   static std::string cand_type(const char *cand) {
     const char *t = std::strstr(cand, " typ ");
@@ -429,6 +469,27 @@ private:
       NET_LOG("net: NEWTONIA_NET_FORCE_RELAY present but value is '0'/off\n");
     }
 
+    // The platform's multiplayer port, when it has one: the port its NAT
+    // setup (UPnP, router forwarding, the player's own port choice) favours
+    // for inbound peer traffic. LAN pairings stay on an ephemeral port;
+    // they never cross a NAT. Port ranges below 1025 are ignored by
+    // libdatachannel, so such a port is not worth claiming.
+    if (!lan_only_ && !no_port_ && port_ == 0) {
+      unsigned short want = net_preferred_udp_port();
+      if (want > 1024) {
+        if (!port_taken().exchange(true)) {
+          port_ = want;
+          NET_LOG("net: ICE pinned to preferred UDP port %u\n",
+                  (unsigned)port_);
+        } else {
+          NET_LOG("net: preferred UDP port %u held by another connection"
+                  " - using an ephemeral port\n", (unsigned)want);
+        }
+      }
+    }
+    config.portRangeBegin = port_;
+    config.portRangeEnd = port_;
+
     pc_ = rtcCreatePeerConnection(&config);
     if (pc_ < 0) {
       failed_ = true;
@@ -554,6 +615,8 @@ private:
   std::vector<const char *> ice_ptrs_;
   bool relay_only_ = false;              // set_force_relay (lobby test hook)
   bool lan_only_ = false;                // set_lan_only (net_lan pairing)
+  unsigned short port_ = 0;              // preferred UDP port held, 0 = none
+  bool no_port_ = false;                 // its bind failed: ephemeral from now
 
   std::atomic<bool> rel_open_, unrel_open_;
   mutable std::atomic<bool> desc_ready_;
