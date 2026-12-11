@@ -2814,6 +2814,8 @@ void NetLobby::pump_signal(int delta) {
         set_status("PLAYER 2 IS CONNECTING");
         break;
       case NetSignal::Event::PeerLeave:
+        if (!ev.peer.empty())
+          NET_LOG("[lobby] relay: %s left the room\n", ev.peer.c_str());
         // Status is branch-scoped (B7): in the live waiting room only a
         // joiner actually mid-pairing warrants a flash — a SEATED peer's
         // signal socket dropping is not a departure (its p2p link
@@ -3308,6 +3310,20 @@ void NetLobby::tick(int delta) {
       if (session_) {
         delete session_;  // closes + deletes the transport it owns
         session_ = nullptr;
+      } else if (transport_) {
+        transport_->close();  // an attempt that never became a session
+        delete transport_;
+        transport_ = nullptr;
+      }
+      // Leave the room on the relay too. The socket of the last attempt
+      // stayed open under the failure screen, and the relay went on
+      // counting it as a joiner: with two others in the room a new player
+      // was told the room was full until this one dismissed the screen
+      // (review of the fork's sync of PR #661).
+      if (signal_) {
+        signal_->close();
+        delete signal_;
+        signal_ = nullptr;
       }
       rejoin_retry_ms_ = 0;
       fail_headline_ = "THE HOST DID NOT COME BACK";
