@@ -84,7 +84,13 @@ agent still pairs its own socket with every remote candidate, so a
 relay-only player could send directly to the peer's TURN allocation and the
 peer would learn their address. The patch passes the policy down as
 `juice_config_t::relay_only` and drops those pairs (`NEWTONIA_NET_RELAY_ONLY`
-builds depend on it). **Re-check all six hunks on any libdatachannel bump.** The roots themselves ship in the binary (`net_ca_bundle.cpp`, written
+builds depend on it). A third libjuice change releases a closed
+connection's TURN allocation (a zero-lifetime Refresh from `agent_destroy`)
+and retries an Allocate answered 437 a few times: a TURN server allows one
+allocation per client address, so with the local port pinned
+(`net_preferred_udp_port`) every connection after the first lost its relay
+candidate for the ten minutes the old allocation lived (field, 2026-12-11;
+hand-run check `NEWTONIA_NET_SELFTEST_TURN`). **Re-check every hunk on any libdatachannel bump.** The roots themselves ship in the binary (`net_ca_bundle.cpp`, written
 to the pref path by `net_tls.cpp` on first connect) because MbedTLS reaches
 no system trust store anywhere and OpenSSL reaches none on Windows;
 `NEWTONIA_NET_TLS_INSECURE=1` turns verification off for field debugging and

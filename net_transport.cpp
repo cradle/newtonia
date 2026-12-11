@@ -298,9 +298,50 @@ static bool net_selftest_ports(const char* spec) {
   return ok;
 }
 
+// NEWTONIA_NET_SELFTEST_TURN="urls|user|cred" (the NEWTONIA_NET_TURN
+// format; needs a TURN server, so it is a hand-run check): three connections
+// in a row gather a relay candidate. With NEWTONIA_NET_UDP_PORT set they all
+// leave from the same local port, and a TURN server allows one allocation
+// per client address: a connection that closed without releasing its
+// allocation leaves the next one without a relay (error 437) for as long as
+// the allocation lives. Guards the release-on-close hunk of the libjuice
+// patch.
+static bool net_selftest_turn(const char* spec) {
+  std::string s(spec);
+  for (size_t i = 0; i < s.size(); i++)
+    if (s[i] == '|') s[i] = '\n';
+  std::vector<std::string> servers(1, s);
+  for (int round = 1; round <= 3; round++) {
+    NetTransport* t = NetTransport::create();
+    if (!t) return false;
+    t->set_ice_servers(servers);
+    t->set_trickle(true);
+    t->start_host();
+    bool relay = false;
+    std::string c;
+    for (int i = 0; i < 80 && !relay; i++) {  // the 437 retries take ~4 s
+      while (t->poll_local_candidate(c))
+        if (c.find(" typ relay") != std::string::npos) relay = true;
+      if (!relay) selftest_sleep(100);
+    }
+    t->close();
+    delete t;
+    SDL_Log("net_selftest turn: connection %d %s relay candidate", round,
+            relay ? "got a" : "got NO");
+    if (!relay) {
+      SDL_Log("net_selftest turn: FAIL");
+      return false;
+    }
+  }
+  SDL_Log("net_selftest turn: PASS");
+  return true;
+}
+
 bool net_selftest() {
   if (const char* spec = std::getenv("NEWTONIA_NET_SELFTEST_PORTS"))
     if (!net_selftest_ports(spec)) return false;
+  if (const char* spec = std::getenv("NEWTONIA_NET_SELFTEST_TURN"))
+    if (!net_selftest_turn(spec)) return false;
   // The loopback ICE handshake can flake on CI runners: offer and answer
   // ready in ~100 ms, then the connect wait times out with neither side
   // failed (seen on windows-latest). A fresh transport pair gets fresh
