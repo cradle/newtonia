@@ -120,6 +120,13 @@ if(NEWTONIA_NET)
             -DPATCH=${CMAKE_CURRENT_SOURCE_DIR}/patches/libdatachannel-ws-ca-cert.patch
             -DREPO=<SOURCE_DIR>
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/apply_patch.cmake
+        # The TURN release patch rides its own file and its own command: a
+        # build tree populated before it existed re-runs this step (the
+        # command changed) and takes the new patch on top of the old one.
+        COMMAND ${CMAKE_COMMAND}
+            -DPATCH=${CMAKE_CURRENT_SOURCE_DIR}/patches/libjuice-turn-release.patch
+            -DREPO=<SOURCE_DIR>
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/apply_patch.cmake
     )
     set(USE_MBEDTLS  ON  CACHE BOOL "" FORCE)
     set(NO_MEDIA     ON  CACHE BOOL "" FORCE)

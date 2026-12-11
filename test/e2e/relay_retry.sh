@@ -154,6 +154,71 @@ run_invite() {
   assert_clean "$OUT/host4.log" "$OUT/joiner4.log"
 }
 
+# MODE 5: the same failure at a RUNNING game's rejoin door (field,
+# 2026-12-11: a relay-only rejoin with no relay). The host has answered
+# the first attempt and holds the lost seat for it; the joiner gives that
+# attempt up and joins again at once. The host must drop the abandoned
+# attempt when its socket leaves (it used to hold the seat until its own
+# ICE timed out at ~40 s) and the relay must not refuse the second knock
+# "room-full" for a seat held for the same pilot.
+run_ingame() {
+  echo "== mode 5 (running game's rejoin door)"
+  export XDG_DATA_HOME="$OUT/xdg5"
+  PA=$(launch host5)
+  sleep 2
+  PB=$(launch joiner5)
+  sleep 4
+  WINS=$(newtonia_windows)
+  A=$(echo "$WINS" | head -1); B=$(echo "$WINS" | tail -1)
+  [ "$A" != "$B" ] || { echo "only one window"; kill $PA $PB; exit 1; }
+  key $A Return; sleep 1; key $A s; key $A Return; sleep 1; key $A Return
+  CODE=$(host_room_code host5)
+  [ -n "$CODE" ] || { echo "NO ROOM CODE"; kill $PA $PB; exit 1; }
+  echo "room code: $CODE"
+  nav_join $B "$CODE" joiner5
+  for i in $(seq 1 30); do
+    grep -aq "seat 2 filled" "$OUT/host5.log" && break; sleep 1
+  done
+  key $A Return; sleep 2
+  for i in $(seq 1 30); do
+    grep -aq "bootstrap adopted" "$OUT/joiner5.log" && break; sleep 1
+  done
+  grep -aq "bootstrap adopted" "$OUT/joiner5.log" || {
+    echo "GAME NEVER STARTED"; kill $PA $PB; exit 1; }
+  sleep 3
+  kill -9 $PB 2>/dev/null; wait $PB 2>/dev/null
+  for i in $(seq 1 30); do
+    grep -aq "player 2 lost" "$OUT/host5.log" && break; sleep 1
+  done
+  grep -aq "player 2 lost" "$OUT/host5.log" || {
+    echo "HOST NEVER NOTICED THE LOSS"; kill $PA; exit 1; }
+  echo "== joiner killed; a new one knocks, first attempt relay-only"
+  env NEWTONIA_NET_TEST_RELAY_FAIL_ONCE=1 "$ROOT/newtonia" +connect "$CODE" \
+    > "$OUT/rejoiner5.log" 2>&1 & PB=$!
+  for i in $(seq 1 40); do
+    sleep 1; alive $PA host; alive $PB rejoiner
+    grep -aq "player 2 rejoined" "$OUT/host5.log" && break
+  done
+  grep -aq "joining room $CODE again" "$OUT/rejoiner5.log" || {
+    echo "NO RETRY"; tail -30 "$OUT/rejoiner5.log"; kill $PA $PB; exit 1; }
+  grep -aq "room-full\|ROOM IS FULL" "$OUT/rejoiner5.log" && {
+    echo "THE RETRY WAS REFUSED AS ROOM-FULL"; tail -30 "$OUT/rejoiner5.log"
+    kill $PA $PB; exit 1; }
+  grep -aq "abandoned by its joiner" "$OUT/host5.log" || {
+    echo "HOST KEPT THE ABANDONED ATTEMPT"; tail -30 "$OUT/host5.log"
+    kill $PA $PB; exit 1; }
+  grep -aq "player 2 rejoined" "$OUT/host5.log" || {
+    echo "RETRY NEVER REJOINED"; tail -30 "$OUT/host5.log"; kill $PA $PB; exit 1; }
+  echo "== rejoined after the retry"
+  kill $PA $PB 2>/dev/null; wait $PA $PB 2>/dev/null
+  assert_clean "$OUT/host5.log" "$OUT/rejoiner5.log"
+}
+
+if [ "${ONLY_MODE:-}" = 5 ]; then
+  run_ingame
+  echo "RELAY-RETRY-E2E-OK"
+  exit 0
+fi
 run_mode 1 25
 sleep 2
 run_mode 2 12
@@ -161,4 +226,6 @@ sleep 2
 run_mode 3 22
 sleep 2
 run_invite
+sleep 2
+run_ingame
 echo "RELAY-RETRY-E2E-OK"

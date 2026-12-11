@@ -4262,6 +4262,25 @@ void GLGame::net_host_rejoin_poll(int delta) {
       net_drop_session();
       net_rehost_offer_sent_ = false;
       return;  // top-of-poll re-offer owns the signal from here
+    } else if (ev.kind == NetSignal::Event::PeerLeave) {
+      // The joiner whose answer the door adopted closed its signalling
+      // socket before its transport ever connected: it gave the attempt up
+      // (no TURN relay under a relay-only join, its own connect timeout, a
+      // back-out). Nothing else tells us, and the seat stayed held until
+      // our ICE checks timed out ~40 s later, with the room reporting no
+      // free seat; the joiner's own retry was refused "room-full" by the
+      // relay meanwhile (field, 2026-12-11). Drop the attempt and re-offer
+      // now. A joiner that connected and then closed its socket is the
+      // ordinary end of a good rejoin, so a connected transport stays.
+      NetPeer *hs = net_handshaking_lost_peer();
+      if (hs && !ev.peer.empty() && ev.peer == hs->jid && hs->session &&
+          hs->session->transport() &&
+          !hs->session->transport()->connected()) {
+        NET_LOG("net: rejoin attempt for seat %d abandoned by its joiner "
+                "(jid %s) after %d ms - re-offering\n",
+                (int)hs->seat, ev.peer.c_str(), hs->adopt_ms);
+        net_host_door_reoffer(*hs);
+      }
     } else if (ev.kind == NetSignal::Event::PeerJoin && net_peers_.size() > 1) {
       // The N>1 twin of the branch above (O4). The inference that made
       // that one safe — "a join while a session exists is that session's

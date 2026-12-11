@@ -84,7 +84,10 @@ agent still pairs its own socket with every remote candidate, so a
 relay-only player could send directly to the peer's TURN allocation and the
 peer would learn their address. The patch passes the policy down as
 `juice_config_t::relay_only` and drops those pairs (`NEWTONIA_NET_RELAY_ONLY`
-builds depend on it). A third libjuice change releases a closed
+builds depend on it). A third libjuice change, in its own file
+`patches/libjuice-turn-release.patch` (applied after the first by every
+same path; separate so an already-populated dependency tree takes it by
+itself), releases a closed
 connection's TURN allocation (a zero-lifetime Refresh from `agent_destroy`)
 and retries an Allocate answered 437 a few times: a TURN server allows one
 allocation per client address, so with the local port pinned

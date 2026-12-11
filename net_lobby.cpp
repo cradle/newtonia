@@ -1038,7 +1038,12 @@ void NetLobby::restart_join(NetSignal *fresh) {
   join_wait_ms_ = 0;
   set_status(cold_invite_ ? "JOINING THE ROOM" : "CONNECTING");
   screen_ = RoomJoining;
-  signal_->connect_join(net_signal_url(), code_entry_, false);
+  // Flagged as a rejoin: the relay admitted this pilot a moment ago, and
+  // the host may still count the seat it gave the abandoned attempt, so
+  // an unflagged knock was refused "room-full" by a room holding a seat
+  // for nobody but us (field, 2026-12-11). The relay's own cap on joiner
+  // sockets still applies.
+  signal_->connect_join(net_signal_url(), code_entry_, true);
 }
 
 NetLobby::~NetLobby() {

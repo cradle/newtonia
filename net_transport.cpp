@@ -324,10 +324,24 @@ static bool net_selftest_turn(const char* spec) {
         if (c.find(" typ relay") != std::string::npos) relay = true;
       if (!relay) selftest_sleep(100);
     }
+    // With a preferred port set, the check is only about the leak if this
+    // connection really sits on that port: a busy port falls back to an
+    // ephemeral one, whose 5-tuple is new and would allocate fine with
+    // the leak still there.
+    const unsigned short want = net_preferred_udp_port();
+    const bool pinned = !want || rtc_port_held(want);
     t->close();
     delete t;
     SDL_Log("net_selftest turn: connection %d %s relay candidate", round,
             relay ? "got a" : "got NO");
+    if (!pinned) {
+      SDL_Log("net_selftest turn: connection %d is NOT on the preferred UDP "
+              "port %u: FAIL", round, (unsigned)want);
+      return false;
+    }
+    if (want)
+      SDL_Log("net_selftest turn: connection %d on preferred UDP port %u",
+              round, (unsigned)want);
     if (!relay) {
       SDL_Log("net_selftest turn: FAIL");
       return false;
