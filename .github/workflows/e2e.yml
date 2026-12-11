@@ -250,7 +250,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: netplay-libs
-          key: ldc-${{ runner.os }}-${{ hashFiles('build_netplay_deps.sh', 'patches/libdatachannel-ws-ca-cert.patch') }}
+          key: ldc-${{ runner.os }}-${{ hashFiles('build_netplay_deps.sh', 'patches/*.patch') }}
 
       - name: Build libdatachannel (netplay)
         if: steps.ldc-cache.outputs.cache-hit != 'true'

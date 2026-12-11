@@ -190,6 +190,22 @@ public:
               cand_type(cand.c_str()).c_str());
       return;
     }
+    // Test hook (test/e2e/relay_retry.sh mode 6): hold every remote
+    // candidate for N ms, on both ends, so a loopback pair stays
+    // unconnected long enough for something to happen meanwhile.
+    static int cand_hold = -1;
+    if (cand_hold < 0) {
+      const char *e = std::getenv("NEWTONIA_NET_TEST_CAND_HOLD_MS");
+      cand_hold = (e && e[0]) ? std::atoi(e) : 0;
+    }
+    if (cand_hold > 0) {
+      std::lock_guard<std::mutex> lock(held_mutex_);
+      if (held_cands_.empty())
+        held_until_ = std::chrono::steady_clock::now() +
+                      std::chrono::milliseconds(cand_hold);
+      held_cands_.push_back(std::make_pair(mid, cand));
+      return;
+    }
     rtcAddRemoteCandidate(pc_, cand.c_str(), mid.c_str());
   }
 
@@ -226,7 +242,22 @@ public:
       failed_ = true;
   }
 
-  bool connected() const override { return rel_open_ && unrel_open_; }
+  bool connected() const override {
+    release_held_candidates();
+    return rel_open_ && unrel_open_;
+  }
+  // NEWTONIA_NET_TEST_CAND_HOLD_MS: apply the held candidates once due.
+  // Here because both ends ask connected() every tick while pairing.
+  void release_held_candidates() const {
+    std::lock_guard<std::mutex> lock(held_mutex_);
+    if (held_cands_.empty() || pc_ < 0 ||
+        std::chrono::steady_clock::now() < held_until_)
+      return;
+    for (size_t i = 0; i < held_cands_.size(); i++)
+      rtcAddRemoteCandidate(pc_, held_cands_[i].second.c_str(),
+                            held_cands_[i].first.c_str());
+    held_cands_.clear();
+  }
   bool failed() const override { return failed_ || relay_unavailable(); }
 
   // Relay-only and no TURN relay candidate yet, past the point where one
@@ -686,6 +717,11 @@ private:
   std::mutex inbox_mutex_;
   std::deque<std::vector<unsigned char> > inbox_;
   std::deque<uint64_t> inbox_t_;  // arrival stamps (RX-delay test hook)
+  // NEWTONIA_NET_TEST_CAND_HOLD_MS: remote candidates not applied yet
+  // (applied from connected()).
+  mutable std::mutex held_mutex_;
+  mutable std::vector<std::pair<std::string, std::string> > held_cands_;
+  std::chrono::steady_clock::time_point held_until_;
 };
 
 }  // namespace
