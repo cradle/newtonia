@@ -6,8 +6,27 @@
 // net_transport_web.cpp is empty outside Emscripten.
 #if defined(NEWTONIA_NET_RTC)
 NetTransport* create_rtc_transport();
+bool rtc_port_held(unsigned short port);
+void rtc_set_test_port(int port);
 #elif defined(__EMSCRIPTEN__)
 NetTransport* create_web_transport();
+#endif
+
+#ifndef NEWTONIA_NET_PORT_BACKEND
+#include <cstdlib>
+
+// Default: any port. NEWTONIA_NET_UDP_PORT=N pins the first transport to
+// N, so the pinning and its fallbacks can be exercised without a platform
+// backend (the loopback self-test's second transport takes the fallback).
+unsigned short net_preferred_udp_port() {
+  static int port = -1;
+  if (port < 0) {
+    const char* e = std::getenv("NEWTONIA_NET_UDP_PORT");
+    int v = e ? std::atoi(e) : 0;
+    port = (v > 0 && v < 65536) ? v : 0;
+  }
+  return (unsigned short)port;
+}
 #endif
 
 NetTransport* NetTransport::create() {
@@ -71,12 +90,52 @@ bool net_selftest() { return false; }
 
 #include <SDL.h>
 
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <chrono>
 #include <thread>
 
 static void selftest_sleep(int ms) {
   std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+}
+
+// NEWTONIA_NET_SELFTEST_TRICKLE=1: run the pair in trickle mode (the room
+// code flow) and relay candidates by hand. With a preferred UDP port set,
+// any candidate naming that port while no transport holds it came from a
+// peer connection that failed to bind and was replaced, and fails the test.
+static bool selftest_trickle() {
+  const char* e = std::getenv("NEWTONIA_NET_SELFTEST_TRICKLE");
+  return e && e[0] == '1';
+}
+
+// The port field of "mid\ncandidate:F C UDP PRIO ADDR PORT typ ...".
+static unsigned selftest_cand_port(const std::string& c) {
+  size_t at = c.find(" typ ");
+  if (at == std::string::npos) return 0;
+  size_t sp = c.rfind(' ', at - 1);
+  if (sp == std::string::npos) return 0;
+  return (unsigned)std::atoi(c.c_str() + sp + 1);
+}
+
+// Moves trickled candidates from one side to the other; false on a stale
+// candidate (see selftest_trickle).
+static bool selftest_relay_cands(NetTransport* from, NetTransport* to,
+                                 const char* who) {
+  std::string c;
+  unsigned short want = net_preferred_udp_port();
+  while (from->poll_local_candidate(c)) {
+    size_t nl = c.find('\n');
+    if (nl == std::string::npos) continue;
+    if (want && selftest_cand_port(c) == want && !rtc_port_held(want)) {
+      SDL_Log("net_selftest: %s sent a candidate on port %u it does not hold"
+              " (stale, from a replaced peer connection)", who,
+              (unsigned)want);
+      return false;
+    }
+    to->add_remote_candidate(c.substr(0, nl), c.substr(nl + 1));
+  }
+  return true;
 }
 
 // Drives a full host/join handshake and a bidirectional echo over both
@@ -101,6 +160,21 @@ static bool net_selftest_attempt() {
   join->set_lan_only(true);
 #endif
 
+  const bool trickle = selftest_trickle();
+  if (trickle) {
+    host->set_trickle(true);
+    join->set_trickle(true);
+  }
+  bool stale = false;
+  bool host_answered = false;  // the host takes candidates only after this
+  // Trickle candidates flow in every wait loop below.
+  auto pump = [&]() {
+    if (!trickle) return;
+    if (!selftest_relay_cands(host, join, "host")) stale = true;
+    if (host_answered && !selftest_relay_cands(join, host, "join"))
+      stale = true;
+  };
+
   bool pass = false;
   bool join_got_rel = false, join_got_unrel = false;
   bool host_got_rel = false, host_got_unrel = false;
@@ -120,6 +194,7 @@ static bool net_selftest_attempt() {
     waited = 0;
     while (!join->local_description_ready() && !join->failed() &&
            waited < 30000) {
+      pump();
       selftest_sleep(100);
       waited += 100;
     }
@@ -127,9 +202,11 @@ static bool net_selftest_attempt() {
     SDL_Log("net_selftest: join answer ready (%d ms)", waited);
 
     host->set_remote_answer(join->local_description());
+    host_answered = true;
     waited = 0;
     while (!(host->connected() && join->connected()) && !host->failed() &&
-           !join->failed() && waited < 30000) {
+           !join->failed() && !stale && waited < 30000) {
+      pump();
       selftest_sleep(100);
       waited += 100;
     }
@@ -160,12 +237,21 @@ static bool net_selftest_attempt() {
         break;
       selftest_sleep(50);
     }
-    pass = join_got_rel && join_got_unrel && host_got_rel && host_got_unrel;
+    pump();
+    pass = join_got_rel && join_got_unrel && host_got_rel && host_got_unrel &&
+           !stale;
   } while (0);
 
   SDL_Log("net_selftest: rel %d/%d unrel %d/%d host_failed=%d join_failed=%d",
           (int)join_got_rel, (int)host_got_rel, (int)join_got_unrel,
           (int)host_got_unrel, (int)host->failed(), (int)join->failed());
+  // A platform port backend (or NEWTONIA_NET_UDP_PORT): say whether one of
+  // the pair really holds the port, so a PASS on such a build also proves
+  // the pinning (the other side always falls back to an ephemeral port).
+  if (unsigned short want = net_preferred_udp_port())
+    SDL_Log("net_selftest: preferred UDP port %u %s", (unsigned)want,
+            rtc_port_held(want) ? "bound by one side"
+                                      : "NOT bound (both sides ephemeral)");
 
   host->close();
   join->close();
@@ -174,7 +260,47 @@ static bool net_selftest_attempt() {
   return pass;
 }
 
+// NEWTONIA_NET_SELFTEST_PORTS=A,B: the preferred port changing from A to B
+// while a connection still holds A. One transport binds A; after the change
+// a second binds B (A still held must not block it) and a third falls back
+// to an ephemeral port; closing each releases exactly its own port.
+static bool net_selftest_ports(const char* spec) {
+  int a = 0, b = 0;
+  if (std::sscanf(spec, "%d,%d", &a, &b) != 2 || a <= 1024 || b <= 1024 ||
+      a > 65535 || b > 65535 || a == b) {
+    SDL_Log("net_selftest ports: want NEWTONIA_NET_SELFTEST_PORTS=A,B");
+    return false;
+  }
+  NetTransport* t1 = NetTransport::create();
+  NetTransport* t2 = NetTransport::create();
+  NetTransport* t3 = NetTransport::create();
+  rtc_set_test_port(a);
+  t1->start_host();  // binds when its first channel starts negotiation
+  rtc_set_test_port(b);
+  t2->start_host();
+  t3->start_host();
+  bool ok = !t1->failed() && !t2->failed() && !t3->failed();
+  const bool a1 = rtc_port_held((unsigned short)a);
+  const bool b1 = rtc_port_held((unsigned short)b);
+  t2->close();
+  const bool b2 = rtc_port_held((unsigned short)b);  // t3 must not hold B
+  t1->close();
+  const bool a2 = rtc_port_held((unsigned short)a);
+  t3->close();
+  rtc_set_test_port(-1);
+  delete t1;
+  delete t2;
+  delete t3;
+  ok = ok && a1 && b1 && !b2 && !a2;
+  SDL_Log("net_selftest ports: A=%d held %d, B=%d held %d after the change,"
+          " B free once its holder closed %d, A free %d: %s", a, (int)a1, b,
+          (int)b1, (int)!b2, (int)!a2, ok ? "PASS" : "FAIL");
+  return ok;
+}
+
 bool net_selftest() {
+  if (const char* spec = std::getenv("NEWTONIA_NET_SELFTEST_PORTS"))
+    if (!net_selftest_ports(spec)) return false;
   // The loopback ICE handshake can flake on CI runners: offer and answer
   // ready in ~100 ms, then the connect wait times out with neither side
   // failed (seen on windows-latest). A fresh transport pair gets fresh

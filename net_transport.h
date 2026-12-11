@@ -139,6 +139,23 @@ bool net_share_available();
 // run by CI — blocks for up to ~90 s, never call it during gameplay.
 bool net_selftest();
 
+// The local UDP port the platform would like peer-to-peer game traffic to
+// use, or 0 for "any port" (every build but a platform backend's). A
+// platform that keeps a dedicated multiplayer port open through the
+// player's router answers it here, and the native transport then binds
+// its ICE socket to it, so the direct candidates it gathers (and the game
+// traffic after them) use the port the platform's NAT setup favours.
+// HOT PATH contract like net_policy.h: answer from a cached value, never
+// a blocking system query; a port that changes is simply picked up by the
+// next transport. Only one transport per process can hold a fixed port, so
+// a second concurrent transport (a host's second joiner, a rejoin racing
+// its predecessor's close) and one whose bind fails both fall back to an
+// ordinary ephemeral port. The default backend (net_transport.cpp) answers
+// 0, or NEWTONIA_NET_UDP_PORT when that test hook is set; a platform
+// backend defines NEWTONIA_NET_PORT_BACKEND for the whole build and
+// provides the function itself.
+unsigned short net_preferred_udp_port();
+
 // Compile-time gate for netplay UI (the menu's ONLINE row) and the menu's
 // invite-code intake. NEWTONIA_NET_DISABLED force-disables a platform whose
 // backend would otherwise be compiled in — used by `make web NETPLAY=0` so
