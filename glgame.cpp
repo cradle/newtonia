@@ -4650,6 +4650,33 @@ void GLGame::net_host_rejoin_flap_check(int delta) {
     // name arrives later than a claim and comes from the platform, so it
     // can identify a socket a claim could not. If neither ever does, the
     // patience below hands the case back to the ICE timeout.
+    //
+    // Except for an attempt its joiner has left (adopt_joiner_left): a
+    // pilot with no name and no account token who backed out and joined
+    // again by code can never be matched, the door cannot offer while the
+    // old handshake exists, and the newcomer's lobby has no offer to time
+    // out on, so it would sit through the whole ICE timeout (~40 s). Such
+    // an attempt has no signalling socket and, FLAP_MIN_ADOPT_MS after its
+    // answer, still no transport: the same age at which an unmarked
+    // attempt may be judged on a claim. Past it the attempt is given up
+    // for whoever is waiting. Until then the record is kept (no patience
+    // countdown), so an attempt that is still completing gets its time.
+    if (left) {
+      if (hs->adopt_ms >= FLAP_MIN_ADOPT_MS) {
+        NET_LOG("net: rejoin attempt for seat %d: its joiner left and it has "
+                "not connected after %d ms, jid %s is waiting unidentified - "
+                "re-offering\n",
+                (int)hs->seat, hs->adopt_ms, jid.c_str());
+        hs->attested = NetIdentity();
+        hs->adopt_claim = NetIdentity();
+        net_drop_session(*hs);
+        net_rehost_offer_sent_ = false;
+        net_pending_joins_.clear();
+        return;
+      }
+      ++it;
+      continue;
+    }
     it->second.ttl_ms -= delta;
     if (it->second.ttl_ms <= 0) net_pending_joins_.erase(it++);
     else ++it;
