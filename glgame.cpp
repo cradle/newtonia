@@ -3569,8 +3569,20 @@ void GLGame::net_send_local_identity() {
 void GLGame::net_host_report_seats() {
   if (net_mode_ != NetHost || !net_signal_) return;
   int free = 0;
-  for (const NetPeer *p : net_peers_)
-    if (p->lost && !p->session) free++;
+  for (const NetPeer *p : net_peers_) {
+    if (!p->lost) continue;
+    // A rejoin attempt whose joiner has left signalling and never
+    // connected (adopt_joiner_left) no longer holds its seat against the
+    // relay: its pilot backing out to the menu and joining again by code
+    // is a FRESH join, which the relay refused "room-full" for as long as
+    // the dead attempt's ICE took to time out, ~40 s (field, 2026-12-14).
+    // Once the relay lets the join through, the PeerJoin branches of the
+    // poll decide what happens to the attempt, exactly as for a retry.
+    const bool abandoned =
+        p->session && p->adopt_joiner_left &&
+        !(p->session->transport() && p->session->transport()->connected());
+    if (!p->session || abandoned) free++;
+  }
   if (free == net_seats_reported_) return;
   net_seats_reported_ = free;
   NET_LOG("net: seats free %d reported\n", free);
