@@ -3569,8 +3569,22 @@ void GLGame::net_send_local_identity() {
 void GLGame::net_host_report_seats() {
   if (net_mode_ != NetHost || !net_signal_) return;
   int free = 0;
-  for (const NetPeer *p : net_peers_)
-    if (p->lost && !p->session) free++;
+  for (const NetPeer *p : net_peers_) {
+    if (!p->lost) continue;
+    // A rejoin attempt whose joiner has left signalling and never
+    // connected (adopt_joiner_left) no longer holds its seat against the
+    // relay: its pilot backing out to the menu and joining again by code
+    // is a FRESH join, which the relay refused "room-full" for as long as
+    // the dead attempt's ICE took to time out, ~40 s (field, 2026-12-14).
+    // Once the relay lets the join through, the identity resolver
+    // (net_host_rejoin_flap_check) decides: the attempt's own pilot takes
+    // the door, anyone else waits, and an attempt that goes on to connect
+    // is never touched.
+    const bool abandoned =
+        p->session && p->adopt_joiner_left &&
+        !(p->session->transport() && p->session->transport()->connected());
+    if (!p->session || abandoned) free++;
+  }
   if (free == net_seats_reported_) return;
   net_seats_reported_ = free;
   NET_LOG("net: seats free %d reported\n", free);
@@ -4242,7 +4256,9 @@ void GLGame::net_host_rejoin_poll(int delta) {
       net_send_local_identity();  // re-attest for the (re)joiner
       net_seats_reported_ = -1;   // the reclaimed room forgot the count
     } else if (ev.kind == NetSignal::Event::PeerJoin && net_peers_.size() == 1 &&
-               net_session()) {
+               net_session() &&
+               !(!ev.rejoin && net_handshaking_lost_peer() &&
+                 net_handshaking_lost_peer()->adopt_joiner_left)) {
       // A rejoiner re-entered the room while we ALREADY have a handshaking
       // session with them. The relay sends the host a PeerJoin the instant a
       // joiner arrives, BEFORE its answer — so the normal single rejoin's
@@ -4288,7 +4304,24 @@ void GLGame::net_host_rejoin_poll(int delta) {
                 "signalling after %d ms, not connected yet - keeping it\n",
                 (int)hs->seat, ev.peer.c_str(), hs->adopt_ms);
       }
-    } else if (ev.kind == NetSignal::Event::PeerJoin && net_peers_.size() > 1) {
+      // A socket that only knocked (a pending join the resolver has not
+      // judged yet) and has now gone is nobody's waiter any more: its
+      // record must not stay behind to make a left attempt look waited
+      // on (the unidentified give-up in net_host_rejoin_flap_check).
+      if (!ev.peer.empty() && net_pending_joins_.erase(ev.peer))
+        NET_LOG("net: jid %s left before it was identified - no longer "
+                "waiting\n", ev.peer.c_str());
+    } else if (ev.kind == NetSignal::Event::PeerJoin &&
+               (net_peers_.size() > 1 || net_session())) {
+      // At one peer this is reached only for an UNFLAGGED join onto an
+      // attempt marked adopt_joiner_left (the branch above takes every
+      // other join, a flagged retry included): the seat report offers
+      // that seat to the relay again, so an unflagged join may be a FRESH
+      // one by anybody with the code, not just the attempt's own pilot. Its joiner may still be completing
+      // on the transport it has (only its signalling socket dropped), so
+      // the join gets the same identity question as in a bigger room
+      // instead of the one-peer inference.
+      //
       // The N>1 twin of the branch above (O4). The inference that made
       // that one safe — "a join while a session exists is that session's
       // owner coming back" — does not hold here: the relay mints a fresh
@@ -4624,6 +4657,39 @@ void GLGame::net_host_rejoin_flap_check(int delta) {
     // name arrives later than a claim and comes from the platform, so it
     // can identify a socket a claim could not. If neither ever does, the
     // patience below hands the case back to the ICE timeout.
+    //
+    // Except for an attempt its joiner has left (adopt_joiner_left): a
+    // pilot with no name and no account token who backed out and joined
+    // again by code can never be matched, the door cannot offer while the
+    // old handshake exists, and the newcomer's lobby has no offer to time
+    // out on, so it would sit through the whole ICE timeout (~40 s). Such
+    // an attempt has no signalling socket and, FLAP_MIN_ADOPT_MS after its
+    // answer, still no transport: the same age at which an unmarked
+    // attempt may be judged on a claim. Past it the attempt is given up
+    // for whoever is waiting. Until then the record is kept, so an attempt
+    // that is still completing gets its time.
+    // The waiter gets its own identity wait first (NET_JOIN_IDENT_WAIT_MS
+    // of resolver ticks, the same patience as below): the relay announces
+    // a join when the socket is accepted, before that socket's claim or
+    // attestation, so a different pilot knocking after the 12 s mark is
+    // nameless for a tick or more and must not end the attempt on that.
+    if (left) {
+      if (it->second.ttl_ms > 0) it->second.ttl_ms -= delta;
+      if (hs->adopt_ms >= FLAP_MIN_ADOPT_MS && it->second.ttl_ms <= 0) {
+        NET_LOG("net: rejoin attempt for seat %d: its joiner left and it has "
+                "not connected after %d ms, jid %s is waiting unidentified - "
+                "re-offering\n",
+                (int)hs->seat, hs->adopt_ms, jid.c_str());
+        hs->attested = NetIdentity();
+        hs->adopt_claim = NetIdentity();
+        net_drop_session(*hs);
+        net_rehost_offer_sent_ = false;
+        net_pending_joins_.clear();
+        return;
+      }
+      ++it;
+      continue;
+    }
     it->second.ttl_ms -= delta;
     if (it->second.ttl_ms <= 0) net_pending_joins_.erase(it++);
     else ++it;

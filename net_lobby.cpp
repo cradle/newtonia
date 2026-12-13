@@ -1761,6 +1761,15 @@ bool NetLobby::room_lookups() const {
 
 void NetLobby::send_local_identity(bool late) {
   if (!signal_) return;
+  if (!late && ident_test_delay_ms_ == 0) {
+    const char *e = getenv("NEWTONIA_NET_TEST_IDENT_DELAY_MS");
+    int ms = e ? atoi(e) : 0;
+    if (ms > 0) {
+      NET_LOG("[lobby] TEST_IDENT_DELAY: announcing in %d ms\n", ms);
+      ident_test_delay_ms_ = ms;
+      return;
+    }
+  }
   const NetIdentity &me = net_local_identity();
   std::string cred = net_local_verify_credential();
   // Arms tick's one late re-announce (each fresh socket re-arms it).
@@ -3179,6 +3188,13 @@ void NetLobby::tick(int delta) {
   pump_signal(delta);
   host_report_seats();
   host_sync_joinable();
+  if (ident_test_delay_ms_ > 0 && signal_) {
+    ident_test_delay_ms_ -= delta;
+    if (ident_test_delay_ms_ <= 0) {
+      ident_test_delay_ms_ = -1;
+      send_local_identity(/*late=*/true);
+    }
+  }
   // The credential was still minting when we announced: announce again the
   // moment it lands (peek starts no new mint while we wait).
   if (identity_reannounce_ && signal_ &&

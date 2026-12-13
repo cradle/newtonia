@@ -304,7 +304,12 @@ bool parse_frame(const std::string &frame, NetSignal::Event &ev) {
     std::string e;
     if (!json_field(frame, "ev", e)) return false;
     json_field(frame, "from", ev.peer);  // which joiner (host side, PB-D5)
-    if (e == "join") { ev.kind = NetSignal::Event::PeerJoin; return true; }
+    if (e == "join") {
+      ev.kind = NetSignal::Event::PeerJoin;
+      bool rj = false;
+      ev.rejoin = json_bool_field(frame, "rejoin", rj) ? rj : false;
+      return true;
+    }
     if (e == "waiting") { ev.kind = NetSignal::Event::PeerWaiting; return true; }
     if (e == "leave" || e == "host-lost") { ev.kind = NetSignal::Event::PeerLeave; return true; }
     if (e == "host-back") { ev.kind = NetSignal::Event::HostBack; return true; }
