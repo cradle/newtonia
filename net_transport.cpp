@@ -312,8 +312,9 @@ static bool net_selftest_ports(const char* spec) {
 // held an allocation, which nothing can release: "hold" allocates on the
 // preferred port and exits without closing; "stale", run straight after
 // it with the same NEWTONIA_NET_UDP_PORT, must see its first connection
-// come up on that port with no relay and its second leave from an
-// ephemeral port with one.
+// come up on that port with no relay and its second, made after closing
+// the first at the lobby's 10 s deadline, leave from an ephemeral port
+// with one.
 static bool selftest_turn_gather(NetTransport* t, int tenths) {
   bool relay = false;
   std::string c;
@@ -348,11 +349,12 @@ static bool net_selftest_turn_killed(const std::vector<std::string>& servers,
     std::_Exit(relay && pinned ? 0 : 1);  // no close: the allocation stays
   }
   // stale: the 437 retries take ~4 s, then gathering ends without a relay.
-  // Gathering ends only when every server has answered or timed out, so
-  // wait for the port to be set aside, not for a fixed time.
-  bool relay1 = false;
-  for (int i = 0; i < 400 && !relay1 && !rtc_port_no_relay(want); i++)
-    relay1 = selftest_turn_gather(t, 1);
+  // Close it when the lobby would: at the 10 s relay-only deadline,
+  // whether or not gathering has ended by then (with a silent STUN server,
+  // NEWTONIA_NET_TEST_STUN, it has not, and the port must still be set
+  // aside for the retry).
+  const bool relay1 = selftest_turn_gather(t, 100);
+  const bool early = rtc_port_no_relay(want);
   const bool pinned1 = rtc_port_held(want);
   t->close();
   delete t;
@@ -367,8 +369,10 @@ static bool net_selftest_turn_killed(const std::vector<std::string>& servers,
   delete t;
   const bool ok = pinned1 && !relay1 && !pinned2 && relay2;
   SDL_Log("net_selftest turn stale: first connection on port %u %d, relay "
-          "%d (want 1, 0); second on the port %d, relay %d (want 0, 1): %s",
-          (unsigned)want, (int)pinned1, (int)relay1, (int)pinned2,
+          "%d (want 1, 0), set aside %s; second on the port %d, relay %d "
+          "(want 0, 1): %s",
+          (unsigned)want, (int)pinned1, (int)relay1,
+          early ? "when gathering ended" : "at close", (int)pinned2,
           (int)relay2, ok ? "PASS" : "FAIL");
   return ok;
 }

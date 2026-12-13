@@ -379,6 +379,7 @@ public:
     if (dc_rel_ >= 0) { rtcDeleteDataChannel(dc_rel_); dc_rel_ = -1; }
     if (dc_unrel_ >= 0) { rtcDeleteDataChannel(dc_unrel_); dc_unrel_ = -1; }
     if (pc_ >= 0) { rtcDeletePeerConnection(pc_); pc_ = -1; }
+    note_relay_missing();
     release_port();
     rel_open_ = false;
     unrel_open_ = false;
@@ -391,6 +392,28 @@ private:
     if (port_ == 0) return;
     release_reserved_port(port_);
     port_ = 0;
+  }
+
+  // Closing a connection that sat on the preferred port, asked TURN and
+  // has no relay candidate RELAY_MISS_MS on: set the port aside now
+  // (s_ports_no_relay). The mark at the end of gathering is not enough by
+  // itself: gathering ends only when every server has answered or timed
+  // out, and with a silent STUN server that is some 23 s, past the
+  // lobby's 10 s relay-only and 15 s connect deadlines. The caller's
+  // retry would re-pin the same port before the mark existed and be
+  // refused again. A healthy allocation answers well inside a second and
+  // the 437 retries give up after about four, so five is no relay.
+  static const int RELAY_MISS_MS = 5000;
+  void note_relay_missing() {
+    const unsigned short pinned = port_;
+    if (!pinned || !peer_turn_ || !gather_started_ || relay_seen_) return;
+    int waited = (int)std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - gather_start_).count();
+    if (waited < RELAY_MISS_MS || port_no_relay_age(pinned) >= 0) return;
+    mark_port_no_relay(pinned);
+    NET_LOG("net: closed with no TURN relay on preferred UDP port %u after"
+            " %d ms - later connections use an ephemeral port for %d min\n",
+            (unsigned)pinned, waited, PORT_NO_RELAY_MS / 60000);
   }
 
   // The ICE agent binds its socket when negotiation starts (the host's
@@ -562,10 +585,19 @@ private:
     std::memset(&config, 0, sizeof(config));
     ice_ptrs_.clear();
     if (!lan_only_) {
-      ice_ptrs_.push_back(STUN_SERVER);
+      // NEWTONIA_NET_TEST_STUN: another STUN server for a test, e.g. a
+      // silent address, which keeps gathering open for its full timeout.
+      const char *stun = std::getenv("NEWTONIA_NET_TEST_STUN");
+      ice_ptrs_.push_back(stun && *stun ? stun : STUN_SERVER);
       for (size_t i = 0; i < ice_extra_.size(); i++)
         ice_ptrs_.push_back(ice_extra_[i].c_str());
     }
+    // What THIS peer was configured with, for its callbacks: ice_extra_
+    // can be refilled on the game thread while the peer is gathering
+    // (fresh credentials during a room reclaim), which the library's
+    // thread must not read, and servers that arrive after the peer was
+    // made were never asked for a relay.
+    peer_turn_ = !lan_only_ && !ice_extra_.empty();
     // LAN pairing: zero ICE servers — host candidates gather instantly
     // (no offline-unreachable STUN query to wait out) and are all a
     // local network needs.
@@ -694,7 +726,7 @@ private:
     // Gathering is over, TURN was asked and gave nothing, on the
     // preferred port: see s_ports_no_relay.
     const unsigned short pinned = self->port_;
-    if (pinned && !self->relay_seen_ && !self->ice_extra_.empty()) {
+    if (pinned && !self->relay_seen_ && self->peer_turn_) {
       mark_port_no_relay(pinned);
       NET_LOG("net: no TURN relay on preferred UDP port %u - later"
               " connections use an ephemeral port for %d min\n",
@@ -744,7 +776,9 @@ private:
   std::vector<const char *> ice_ptrs_;
   bool relay_only_ = false;              // set_force_relay (lobby test hook)
   bool lan_only_ = false;                // set_lan_only (net_lan pairing)
-  unsigned short port_ = 0;              // preferred UDP port held, 0 = none
+  // Preferred UDP port held, 0 = none. Read by the gathering callback.
+  std::atomic<unsigned short> port_{0};
+  std::atomic<bool> peer_turn_{false};   // this peer was given TURN servers
   bool no_port_ = false;                 // its bind failed: ephemeral from now
 
   std::atomic<bool> rel_open_, unrel_open_;
