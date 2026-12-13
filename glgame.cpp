@@ -4304,6 +4304,13 @@ void GLGame::net_host_rejoin_poll(int delta) {
                 "signalling after %d ms, not connected yet - keeping it\n",
                 (int)hs->seat, ev.peer.c_str(), hs->adopt_ms);
       }
+      // A socket that only knocked (a pending join the resolver has not
+      // judged yet) and has now gone is nobody's waiter any more: its
+      // record must not stay behind to make a left attempt look waited
+      // on (the unidentified give-up in net_host_rejoin_flap_check).
+      if (!ev.peer.empty() && net_pending_joins_.erase(ev.peer))
+        NET_LOG("net: jid %s left before it was identified - no longer "
+                "waiting\n", ev.peer.c_str());
     } else if (ev.kind == NetSignal::Event::PeerJoin &&
                (net_peers_.size() > 1 || net_session())) {
       // At one peer this is reached only for an UNFLAGGED join onto an
@@ -4659,10 +4666,16 @@ void GLGame::net_host_rejoin_flap_check(int delta) {
     // an attempt has no signalling socket and, FLAP_MIN_ADOPT_MS after its
     // answer, still no transport: the same age at which an unmarked
     // attempt may be judged on a claim. Past it the attempt is given up
-    // for whoever is waiting. Until then the record is kept (no patience
-    // countdown), so an attempt that is still completing gets its time.
+    // for whoever is waiting. Until then the record is kept, so an attempt
+    // that is still completing gets its time.
+    // The waiter gets its own identity wait first (NET_JOIN_IDENT_WAIT_MS
+    // of resolver ticks, the same patience as below): the relay announces
+    // a join when the socket is accepted, before that socket's claim or
+    // attestation, so a different pilot knocking after the 12 s mark is
+    // nameless for a tick or more and must not end the attempt on that.
     if (left) {
-      if (hs->adopt_ms >= FLAP_MIN_ADOPT_MS) {
+      if (it->second.ttl_ms > 0) it->second.ttl_ms -= delta;
+      if (hs->adopt_ms >= FLAP_MIN_ADOPT_MS && it->second.ttl_ms <= 0) {
         NET_LOG("net: rejoin attempt for seat %d: its joiner left and it has "
                 "not connected after %d ms, jid %s is waiting unidentified - "
                 "re-offering\n",

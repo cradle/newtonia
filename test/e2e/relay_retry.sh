@@ -221,76 +221,111 @@ run_ingame() {
 # 6 s, the socket closes at 2 s). The lobby plays that out on the transport
 # it has, so the host must keep the attempt: tearing it down re-offers to a
 # joiner with no socket and turns a recoverable drop into a failed attempt.
+#
+# "late" (mode 6 again, slower): the candidates are held past the 12 s at
+# which the host gives a left attempt up for an unidentified waiter, and
+# two sockets test that rule's edges. A nameless one knocks and leaves
+# again: gone, it is nobody's waiter. A different pilot knocks close to
+# the 12 s mark with its name announced 2 s after its socket: the host
+# must wait for the name before judging. Either way the first attempt
+# completes on the transport it has.
 run_sigdrop() {
-  echo "== mode 6 (rejoiner loses only its signalling socket)"
-  export XDG_DATA_HOME="$OUT/xdg6"
-  PA=$(launch host6 NEWTONIA_NET_TEST_CAND_HOLD_MS=6000)
+  LATE6=${1:-}
+  T6=6; HOLD6=6000
+  [ -z "$LATE6" ] || { T6=6x; HOLD6=14000; }
+  echo "== mode 6 (rejoiner loses only its signalling socket${LATE6:+, slow connect})"
+  export XDG_DATA_HOME="$OUT/xdg$T6"
+  PA=$(launch host$T6 NEWTONIA_NET_TEST_CAND_HOLD_MS=$HOLD6)
   sleep 2
-  PB=$(launch joiner6)
+  PB=$(launch joiner$T6)
   sleep 4
   WINS=$(newtonia_windows)
   A=$(echo "$WINS" | head -1); B=$(echo "$WINS" | tail -1)
   [ "$A" != "$B" ] || { echo "only one window"; kill $PA $PB; exit 1; }
   key $A Return; sleep 1; key $A s; key $A Return; sleep 1; key $A Return
-  CODE=$(host_room_code host6)
+  CODE=$(host_room_code host$T6)
   [ -n "$CODE" ] || { echo "NO ROOM CODE"; kill $PA $PB; exit 1; }
   echo "room code: $CODE"
-  nav_join $B "$CODE" joiner6
+  nav_join $B "$CODE" joiner$T6
   for i in $(seq 1 30); do
-    grep -aq "seat 2 filled" "$OUT/host6.log" && break; sleep 1
+    grep -aq "seat 2 filled" "$OUT/host$T6.log" && break; sleep 1
   done
   key $A Return; sleep 2
   for i in $(seq 1 30); do
-    grep -aq "bootstrap adopted" "$OUT/joiner6.log" && break; sleep 1
+    grep -aq "bootstrap adopted" "$OUT/joiner$T6.log" && break; sleep 1
   done
-  grep -aq "bootstrap adopted" "$OUT/joiner6.log" || {
+  grep -aq "bootstrap adopted" "$OUT/joiner$T6.log" || {
     echo "GAME NEVER STARTED"; kill $PA $PB; exit 1; }
   sleep 3
   kill -9 $PB 2>/dev/null; wait $PB 2>/dev/null
   for i in $(seq 1 30); do
-    grep -aq "player 2 lost" "$OUT/host6.log" && break; sleep 1
+    grep -aq "player 2 lost" "$OUT/host$T6.log" && break; sleep 1
   done
-  grep -aq "player 2 lost" "$OUT/host6.log" || {
+  grep -aq "player 2 lost" "$OUT/host$T6.log" || {
     echo "HOST NEVER NOTICED THE LOSS"; kill $PA; exit 1; }
   echo "== joiner killed; a new one knocks and drops its socket mid-connect"
-  env NEWTONIA_NET_NAME=PILOTA NEWTONIA_NET_TEST_CAND_HOLD_MS=6000 \
+  env NEWTONIA_NET_NAME=PILOTA NEWTONIA_NET_TEST_CAND_HOLD_MS=$HOLD6 \
     NEWTONIA_NET_TEST_SIGNAL_DROP_MS=2000 \
-    "$ROOT/newtonia" +connect "$CODE" > "$OUT/rejoiner6.log" 2>&1 & PB=$!
+    "$ROOT/newtonia" +connect "$CODE" > "$OUT/rejoiner$T6.log" 2>&1 & PB=$!
   # A DIFFERENT pilot joins by code between the drop and the candidates'
   # release: the host offers the marked attempt's seat to the relay again
   # (mode 7), so this fresh join is admitted, and it must not end the
   # attempt that is still completing for someone else.
-  PC=""
-  for i in $(seq 1 40); do
+  PC=""; PD=""; N6=0
+  for i in $(seq 1 50); do
     sleep 0.5; alive $PA host; alive $PB rejoiner
-    if [ -z "$PC" ] && grep -aq "left signalling after .* not connected yet - keeping it" "$OUT/host6.log"; then
-      env NEWTONIA_NET_NAME=PILOTB "$ROOT/newtonia" +connect "$CODE" \
-        > "$OUT/intruder6.log" 2>&1 & PC=$!
+    if grep -aq "left signalling after .* not connected yet - keeping it" "$OUT/host$T6.log"; then
+      N6=$((N6 + 1))
+      if [ -z "$LATE6" ]; then
+        [ -n "$PC" ] || { env NEWTONIA_NET_NAME=PILOTB "$ROOT/newtonia" \
+          +connect "$CODE" > "$OUT/intruder$T6.log" 2>&1 & PC=$!; }
+      else
+        # The leave is noted ~2 s after the answer. A nameless socket
+        # knocks now and is gone 2 s later; PILOTB knocks ~11 s after the
+        # answer, its name held back 2 s, so it is nameless at the 12 s
+        # mark.
+        [ $N6 -ne 1 ] || { "$ROOT/newtonia" +connect "$CODE" \
+          > "$OUT/passer$T6.log" 2>&1 & PD=$!; }
+        [ $N6 -ne 5 ] || { kill -9 $PD 2>/dev/null; wait $PD 2>/dev/null; }
+        [ $N6 -ne 17 ] || { env NEWTONIA_NET_NAME=PILOTB \
+          NEWTONIA_NET_TEST_IDENT_DELAY_MS=2000 "$ROOT/newtonia" \
+          +connect "$CODE" > "$OUT/intruder$T6.log" 2>&1 & PC=$!; }
+      fi
     fi
-    grep -aq "player 2 rejoined" "$OUT/host6.log" && break
+    grep -aq "player 2 rejoined" "$OUT/host$T6.log" && break
   done
   [ -n "$PC" ] || { echo "THE SECOND PILOT NEVER JOINED"; kill $PA $PB; exit 1; }
   kill $PC 2>/dev/null; wait $PC 2>/dev/null
-  grep -aq "is pilot 'PILOTB', not 'PILOTA' who holds the handshake - leaving it alone" "$OUT/host6.log" || {
-    echo "HOST NEVER JUDGED THE SECOND PILOT"; tail -30 "$OUT/host6.log"
+  if [ -n "$LATE6" ]; then
+    grep -aq "left before it was identified - no longer waiting" "$OUT/host$T6.log" || {
+      echo "HOST KEPT A WAITER THAT LEFT"; tail -30 "$OUT/host$T6.log"
+      kill $PA $PB; exit 1; }
+    grep -aq "TEST_IDENT_DELAY" "$OUT/intruder$T6.log" || {
+      echo "THE SECOND PILOT'S NAME WAS NOT DELAYED"; kill $PA $PB; exit 1; }
+    grep -aq "waiting unidentified - re-offering" "$OUT/host$T6.log" && {
+      echo "HOST GAVE UP A LIVE ATTEMPT"; tail -30 "$OUT/host$T6.log"
+      kill $PA $PB; exit 1; }
+  fi
+  grep -aq "is pilot 'PILOTB', not 'PILOTA' who holds the handshake - leaving it alone" "$OUT/host$T6.log" || {
+    echo "HOST NEVER JUDGED THE SECOND PILOT"; tail -30 "$OUT/host$T6.log"
     kill $PA $PB; exit 1; }
-  grep -aq "TEST_SIGNAL_DROP" "$OUT/rejoiner6.log" || {
-    echo "THE SOCKET WAS NEVER DROPPED"; tail -30 "$OUT/rejoiner6.log"
+  grep -aq "TEST_SIGNAL_DROP" "$OUT/rejoiner$T6.log" || {
+    echo "THE SOCKET WAS NEVER DROPPED"; tail -30 "$OUT/rejoiner$T6.log"
     kill $PA $PB; exit 1; }
-  grep -aq "left signalling after .* not connected yet - keeping it" "$OUT/host6.log" || {
-    echo "HOST NEVER SAW THE LEAVE MID-CONNECT"; tail -30 "$OUT/host6.log"
+  grep -aq "left signalling after .* not connected yet - keeping it" "$OUT/host$T6.log" || {
+    echo "HOST NEVER SAW THE LEAVE MID-CONNECT"; tail -30 "$OUT/host$T6.log"
     kill $PA $PB; exit 1; }
-  grep -aq "abandoned by its joiner" "$OUT/host6.log" && {
-    echo "HOST TORE DOWN A LIVE ATTEMPT"; tail -30 "$OUT/host6.log"
+  grep -aq "abandoned by its joiner" "$OUT/host$T6.log" && {
+    echo "HOST TORE DOWN A LIVE ATTEMPT"; tail -30 "$OUT/host$T6.log"
     kill $PA $PB; exit 1; }
-  grep -aq "joining room $CODE again" "$OUT/rejoiner6.log" && {
-    echo "THE REJOINER HAD TO START AGAIN"; tail -30 "$OUT/rejoiner6.log"
+  grep -aq "joining room $CODE again" "$OUT/rejoiner$T6.log" && {
+    echo "THE REJOINER HAD TO START AGAIN"; tail -30 "$OUT/rejoiner$T6.log"
     kill $PA $PB; exit 1; }
-  grep -aq "player 2 rejoined" "$OUT/host6.log" || {
-    echo "NEVER REJOINED"; tail -30 "$OUT/host6.log"; kill $PA $PB; exit 1; }
+  grep -aq "player 2 rejoined" "$OUT/host$T6.log" || {
+    echo "NEVER REJOINED"; tail -30 "$OUT/host$T6.log"; kill $PA $PB; exit 1; }
   echo "== rejoined on the first attempt"
   kill $PA $PB 2>/dev/null; wait $PA $PB 2>/dev/null
-  assert_clean "$OUT/host6.log" "$OUT/rejoiner6.log"
+  assert_clean "$OUT/host$T6.log" "$OUT/rejoiner$T6.log"
 }
 
 # MODE 7: the rejoiner backs out for good and comes back by code (field,
@@ -391,6 +426,8 @@ if [ "${ONLY_MODE:-}" = 7 ]; then
 fi
 if [ "${ONLY_MODE:-}" = 6 ]; then
   run_sigdrop
+  sleep 2
+  run_sigdrop late
   echo "RELAY-RETRY-E2E-OK"
   exit 0
 fi
@@ -410,6 +447,8 @@ sleep 2
 run_ingame
 sleep 2
 run_sigdrop
+sleep 2
+run_sigdrop late
 sleep 2
 run_backout PILOTA
 sleep 2

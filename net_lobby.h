@@ -611,6 +611,10 @@ private:
   // re-announces once the credential arrives, so a slow mint costs a beat
   // instead of the whole session's attestation.
   bool identity_reannounce_ = false;
+  // Test hook NEWTONIA_NET_TEST_IDENT_DELAY_MS: the first announce goes out
+  // that long after its socket came up, so a host sees the join before it
+  // can know who joined. 0 = not armed, -1 = already sent.
+  int ident_test_delay_ms_ = 0;
   // Consume a worker `identity` broadcast describing the peer.
   void apply_peer_attestation(uint8_t platform, const std::string &name,
                               bool verified, const std::string &key,
