@@ -314,7 +314,9 @@ static bool net_selftest_ports(const char* spec) {
 // it with the same NEWTONIA_NET_UDP_PORT, must see its first connection
 // come up on that port with no relay and its second, made after closing
 // the first at the lobby's 10 s deadline, leave from an ephemeral port
-// with one.
+// with one. "expire" (in place of "stale", with an answering STUN server
+// and NEWTONIA_NET_TEST_PORT_NO_RELAY_MS=8000): the first connection stays
+// up past the set-aside time, and closing it must not start that again.
 static bool selftest_turn_gather(NetTransport* t, int tenths) {
   bool relay = false;
   std::string c;
@@ -355,6 +357,30 @@ static bool net_selftest_turn_killed(const std::vector<std::string>& servers,
   // aside for the retry).
   const bool relay1 = selftest_turn_gather(t, 100);
   const bool early = rtc_port_no_relay(want);
+  if (mode == "expire") {
+    // A long direct session: gathering ended without a relay and set the
+    // port aside, and the connection outlives that (shortened with
+    // NEWTONIA_NET_TEST_PORT_NO_RELAY_MS). Closing it must not set the
+    // port aside again: the next connection pins it.
+    while (rtc_port_no_relay(want)) selftest_sleep(100);
+    t->close();
+    delete t;
+    const bool again = rtc_port_no_relay(want);
+    t = NetTransport::create();
+    if (!t) return false;
+    t->set_ice_servers(servers);
+    t->set_trickle(true);
+    t->start_host();
+    const bool pinned2 = rtc_port_held(want);
+    t->close();
+    delete t;
+    const bool ok = early && !relay1 && !again && pinned2;
+    SDL_Log("net_selftest turn expire: set aside when gathering ended %d, "
+            "set aside again by the close %d (want 0), next connection on "
+            "port %u %d: %s", (int)early, (int)again, (unsigned)want,
+            (int)pinned2, ok ? "PASS" : "FAIL");
+    return ok;
+  }
   const bool pinned1 = rtc_port_held(want);
   t->close();
   delete t;

@@ -67,6 +67,15 @@ void release_reserved_port(unsigned short port) {
 // port, whose address is new to the TURN server, so a peer that needs the
 // relay gets in on its retry.
 const int PORT_NO_RELAY_MS = 10 * 60 * 1000;
+// NEWTONIA_NET_TEST_PORT_NO_RELAY_MS shortens it for the self-test.
+int port_no_relay_ms() {
+  static const int ms = []() {
+    const char *e = std::getenv("NEWTONIA_NET_TEST_PORT_NO_RELAY_MS");
+    int v = e ? std::atoi(e) : 0;
+    return v > 0 ? v : PORT_NO_RELAY_MS;
+  }();
+  return ms;
+}
 std::map<unsigned short, std::chrono::steady_clock::time_point>
     s_ports_no_relay;
 
@@ -84,7 +93,7 @@ int port_no_relay_age(unsigned short port) {
   if (it == s_ports_no_relay.end()) return -1;
   int age = (int)std::chrono::duration_cast<std::chrono::milliseconds>(
       std::chrono::steady_clock::now() - it->second).count();
-  if (age >= PORT_NO_RELAY_MS) {
+  if (age >= port_no_relay_ms()) {
     s_ports_no_relay.erase(it);
     return -1;
   }
@@ -407,13 +416,20 @@ private:
   void note_relay_missing() {
     const unsigned short pinned = port_;
     if (!pinned || !peer_turn_ || !gather_started_ || relay_seen_) return;
+    // A peer whose gathering ended was dealt with there. Marking again
+    // here would restart the ten minutes at the end of a long direct
+    // session, long after the old allocation had expired, and cost the
+    // next game its preferred port for nothing.
+    if (gather_done_) return;
     int waited = (int)std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() - gather_start_).count();
-    if (waited < RELAY_MISS_MS || port_no_relay_age(pinned) >= 0) return;
+    if (waited < RELAY_MISS_MS || waited >= port_no_relay_ms() ||
+        port_no_relay_age(pinned) >= 0)
+      return;
     mark_port_no_relay(pinned);
     NET_LOG("net: closed with no TURN relay on preferred UDP port %u after"
             " %d ms - later connections use an ephemeral port for %d min\n",
-            (unsigned)pinned, waited, PORT_NO_RELAY_MS / 60000);
+            (unsigned)pinned, waited, port_no_relay_ms() / 60000);
   }
 
   // The ICE agent binds its socket when negotiation starts (the host's
@@ -730,7 +746,7 @@ private:
       mark_port_no_relay(pinned);
       NET_LOG("net: no TURN relay on preferred UDP port %u - later"
               " connections use an ephemeral port for %d min\n",
-              (unsigned)pinned, PORT_NO_RELAY_MS / 60000);
+              (unsigned)pinned, port_no_relay_ms() / 60000);
     }
     self->gather_done_ = true;
     self->desc_ready_ = true;
