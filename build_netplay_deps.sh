@@ -60,6 +60,7 @@ clone_retry "$SRC" --branch "$TAG" --depth 1 --recurse-submodules --shallow-subm
 # cmake/apply_patch.cmake for the same job with re-run idempotence.
 echo "== patching libdatachannel (WS CA certificate)"
 git -C "$SRC" apply "$ROOT/patches/libdatachannel-ws-ca-cert.patch"
+git -C "$SRC" apply "$ROOT/patches/libjuice-turn-release.patch"
 
 # Windows (MSYS2 MINGW64 shell) — mirrors .github/workflows/windows.yml:
 # static libdatachannel (+ vendored libjuice/usrsctp) against msys2's

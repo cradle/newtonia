@@ -201,6 +201,10 @@ if(NEWTONIA_NET)
             -DPATCH=${CMAKE_SOURCE_DIR}/../patches/libdatachannel-ws-ca-cert.patch
             -DREPO=<SOURCE_DIR>
             -P ${CMAKE_SOURCE_DIR}/../cmake/apply_patch.cmake
+        COMMAND ${CMAKE_COMMAND}
+            -DPATCH=${CMAKE_SOURCE_DIR}/../patches/libjuice-turn-release.patch
+            -DREPO=<SOURCE_DIR>
+            -P ${CMAKE_SOURCE_DIR}/../cmake/apply_patch.cmake
     )
     set(USE_MBEDTLS  ON  CACHE BOOL "" FORCE)
     set(NO_MEDIA     ON  CACHE BOOL "" FORCE)

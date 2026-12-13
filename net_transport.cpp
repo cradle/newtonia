@@ -7,6 +7,7 @@
 #if defined(NEWTONIA_NET_RTC)
 NetTransport* create_rtc_transport();
 bool rtc_port_held(unsigned short port);
+bool rtc_port_no_relay(unsigned short port);
 void rtc_set_test_port(int port);
 #elif defined(__EMSCRIPTEN__)
 NetTransport* create_web_transport();
@@ -298,9 +299,162 @@ static bool net_selftest_ports(const char* spec) {
   return ok;
 }
 
+// NEWTONIA_NET_SELFTEST_TURN="urls|user|cred" (the NEWTONIA_NET_TURN
+// format; needs a TURN server, so it is a hand-run check): three connections
+// in a row gather a relay candidate. With NEWTONIA_NET_UDP_PORT set they all
+// leave from the same local port, and a TURN server allows one allocation
+// per client address: a connection that closed without releasing its
+// allocation leaves the next one without a relay (error 437) for as long as
+// the allocation lives. Guards the release-on-close hunk of the libjuice
+// patch.
+//
+// NEWTONIA_NET_SELFTEST_TURN_MODE covers a game that was KILLED while it
+// held an allocation, which nothing can release: "hold" allocates on the
+// preferred port and exits without closing; "stale", run straight after
+// it with the same NEWTONIA_NET_UDP_PORT, must see its first connection
+// come up on that port with no relay and its second, made after closing
+// the first at the lobby's 10 s deadline, leave from an ephemeral port
+// with one. "expire" (in place of "stale", with an answering STUN server
+// and NEWTONIA_NET_TEST_PORT_NO_RELAY_MS=8000): the first connection stays
+// up past the set-aside time, and closing it must not start that again.
+static bool selftest_turn_gather(NetTransport* t, int tenths) {
+  bool relay = false;
+  std::string c;
+  for (int i = 0; i < tenths && !relay; i++) {
+    while (t->poll_local_candidate(c))
+      if (c.find(" typ relay") != std::string::npos) relay = true;
+    if (!relay) selftest_sleep(100);
+  }
+  return relay;
+}
+
+static bool net_selftest_turn_killed(const std::vector<std::string>& servers,
+                                     const std::string& mode) {
+  const unsigned short want = net_preferred_udp_port();
+  if (!want) {
+    SDL_Log("net_selftest turn %s: needs NEWTONIA_NET_UDP_PORT: FAIL",
+            mode.c_str());
+    return false;
+  }
+  NetTransport* t = NetTransport::create();
+  if (!t) return false;
+  t->set_ice_servers(servers);
+  t->set_trickle(true);
+  t->start_host();
+  if (mode == "hold") {
+    const bool relay = selftest_turn_gather(t, 80);
+    const bool pinned = rtc_port_held(want);
+    SDL_Log("net_selftest turn hold: relay %d on port %u %d - exiting "
+            "without closing: %s", (int)relay, (unsigned)want, (int)pinned,
+            relay && pinned ? "PASS" : "FAIL");
+    fflush(NULL);
+    std::_Exit(relay && pinned ? 0 : 1);  // no close: the allocation stays
+  }
+  // stale: the 437 retries take ~4 s, then gathering ends without a relay.
+  // Close it when the lobby would: at the 10 s relay-only deadline,
+  // whether or not gathering has ended by then (with a silent STUN server,
+  // NEWTONIA_NET_TEST_STUN, it has not, and the port must still be set
+  // aside for the retry).
+  const bool relay1 = selftest_turn_gather(t, 100);
+  const bool early = rtc_port_no_relay(want);
+  if (mode == "expire") {
+    // A long direct session: gathering ended without a relay and set the
+    // port aside, and the connection outlives that (shortened with
+    // NEWTONIA_NET_TEST_PORT_NO_RELAY_MS). Closing it must not set the
+    // port aside again: the next connection pins it.
+    while (rtc_port_no_relay(want)) selftest_sleep(100);
+    t->close();
+    delete t;
+    const bool again = rtc_port_no_relay(want);
+    t = NetTransport::create();
+    if (!t) return false;
+    t->set_ice_servers(servers);
+    t->set_trickle(true);
+    t->start_host();
+    const bool pinned2 = rtc_port_held(want);
+    t->close();
+    delete t;
+    const bool ok = early && !relay1 && !again && pinned2;
+    SDL_Log("net_selftest turn expire: set aside when gathering ended %d, "
+            "set aside again by the close %d (want 0), next connection on "
+            "port %u %d: %s", (int)early, (int)again, (unsigned)want,
+            (int)pinned2, ok ? "PASS" : "FAIL");
+    return ok;
+  }
+  const bool pinned1 = rtc_port_held(want);
+  t->close();
+  delete t;
+  t = NetTransport::create();
+  if (!t) return false;
+  t->set_ice_servers(servers);
+  t->set_trickle(true);
+  t->start_host();
+  const bool relay2 = selftest_turn_gather(t, 80);
+  const bool pinned2 = rtc_port_held(want);
+  t->close();
+  delete t;
+  const bool ok = pinned1 && !relay1 && !pinned2 && relay2;
+  SDL_Log("net_selftest turn stale: first connection on port %u %d, relay "
+          "%d (want 1, 0), set aside %s; second on the port %d, relay %d "
+          "(want 0, 1): %s",
+          (unsigned)want, (int)pinned1, (int)relay1,
+          early ? "when gathering ended" : "at close", (int)pinned2,
+          (int)relay2, ok ? "PASS" : "FAIL");
+  return ok;
+}
+
+static bool net_selftest_turn(const char* spec) {
+  std::string s(spec);
+  for (size_t i = 0; i < s.size(); i++)
+    if (s[i] == '|') s[i] = '\n';
+  std::vector<std::string> servers(1, s);
+  if (const char* mode = std::getenv("NEWTONIA_NET_SELFTEST_TURN_MODE"))
+    return net_selftest_turn_killed(servers, mode);
+  for (int round = 1; round <= 3; round++) {
+    NetTransport* t = NetTransport::create();
+    if (!t) return false;
+    t->set_ice_servers(servers);
+    t->set_trickle(true);
+    t->start_host();
+    bool relay = false;
+    std::string c;
+    for (int i = 0; i < 80 && !relay; i++) {  // the 437 retries take ~4 s
+      while (t->poll_local_candidate(c))
+        if (c.find(" typ relay") != std::string::npos) relay = true;
+      if (!relay) selftest_sleep(100);
+    }
+    // With a preferred port set, the check is only about the leak if this
+    // connection really sits on that port: a busy port falls back to an
+    // ephemeral one, whose 5-tuple is new and would allocate fine with
+    // the leak still there.
+    const unsigned short want = net_preferred_udp_port();
+    const bool pinned = !want || rtc_port_held(want);
+    t->close();
+    delete t;
+    SDL_Log("net_selftest turn: connection %d %s relay candidate", round,
+            relay ? "got a" : "got NO");
+    if (!pinned) {
+      SDL_Log("net_selftest turn: connection %d is NOT on the preferred UDP "
+              "port %u: FAIL", round, (unsigned)want);
+      return false;
+    }
+    if (want)
+      SDL_Log("net_selftest turn: connection %d on preferred UDP port %u",
+              round, (unsigned)want);
+    if (!relay) {
+      SDL_Log("net_selftest turn: FAIL");
+      return false;
+    }
+  }
+  SDL_Log("net_selftest turn: PASS");
+  return true;
+}
+
 bool net_selftest() {
   if (const char* spec = std::getenv("NEWTONIA_NET_SELFTEST_PORTS"))
     if (!net_selftest_ports(spec)) return false;
+  if (const char* spec = std::getenv("NEWTONIA_NET_SELFTEST_TURN"))
+    if (!net_selftest_turn(spec)) return false;
   // The loopback ICE handshake can flake on CI runners: offer and answer
   // ready in ~100 ms, then the connect wait times out with neither side
   // failed (seen on windows-latest). A fresh transport pair gets fresh

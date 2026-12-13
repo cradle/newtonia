@@ -1,0 +1,111 @@
+Releases a closed connection's TURN allocation and retries an Allocate
+answered 437 (Allocation Mismatch). Applies ON TOP of
+libdatachannel-ws-ca-cert.patch (both touch deps/libjuice/src/agent.c), to
+libdatachannel v0.24.5. Kept as its own file so a source tree that already
+holds the first patch takes this one by itself (cmake/apply_patch.cmake
+checks each patch separately). Re-check every hunk on a libdatachannel bump.
+
+diff --git a/deps/libjuice/src/agent.c b/deps/libjuice/src/agent.c
+index 6ed217b..4285dc6 100644
+--- a/deps/libjuice/src/agent.c
++++ b/deps/libjuice/src/agent.c
+@@ -158,6 +158,43 @@ error:
+ 	return NULL;
+ }
+ 
++// RFC 8656 section 7: a client deletes its allocation by sending a Refresh
++// with a zero lifetime. Without it the server keeps the allocation until it
++// expires (up to TURN_LIFETIME), and a new agent bound to the same local port
++// gets 437 Allocation Mismatch, so it gathers no relay candidate for that
++// time. Best effort: the response is not awaited.
++static void agent_release_turn_allocations(juice_agent_t *agent) {
++	conn_lock(agent);
++	for (int i = 0; i < agent->entries_count; ++i) {
++		agent_stun_entry_t *entry = agent->entries + i;
++		if (entry->type != AGENT_STUN_ENTRY_TYPE_RELAY || !entry->turn)
++			continue;
++		if (entry->state != AGENT_STUN_ENTRY_STATE_SUCCEEDED &&
++		    entry->state != AGENT_STUN_ENTRY_STATE_SUCCEEDED_KEEPALIVE)
++			continue;
++		if (*entry->turn->credentials.nonce == '\0')
++			continue;
++
++		stun_message_t msg;
++		memset(&msg, 0, sizeof(msg));
++		msg.msg_class = STUN_CLASS_REQUEST;
++		msg.msg_method = STUN_METHOD_REFRESH;
++		juice_random(msg.transaction_id, STUN_TRANSACTION_ID_SIZE);
++		msg.lifetime = 0;
++		msg.lifetime_set = true;
++		msg.credentials = entry->turn->credentials;
++
++		char buffer[BUFFER_SIZE];
++		int size = stun_write(buffer, BUFFER_SIZE, &msg, entry->turn->password);
++		if (size <= 0)
++			continue;
++		JLOG_DEBUG("Releasing TURN allocation");
++		if (agent_direct_send(agent, &entry->record, buffer, size, 0) < 0)
++			JLOG_WARN("TURN allocation release send failed");
++	}
++	conn_unlock(agent);
++}
++
+ void agent_destroy(juice_agent_t *agent) {
+ 	JLOG_DEBUG("Destroying agent");
+ 
+@@ -167,6 +204,7 @@ void agent_destroy(juice_agent_t *agent) {
+ 	}
+ 
+ 	if (agent->conn_impl) {
++		agent_release_turn_allocations(agent);
+ 		conn_destroy(agent);
+ 	}
+ 
+@@ -419,6 +457,7 @@ int agent_resolve_servers(juice_agent_t *agent) {
+ 					entry->pair = NULL;
+ 					entry->record = *record;
+ 					entry->turn_redirections = 0;
++					entry->turn_mismatch_retries = 0;
+ 					entry->turn = calloc(1, sizeof(agent_turn_state_t));
+ 					if (!entry->turn) {
+ 						JLOG_ERROR("Memory allocation for TURN state failed");
+@@ -1940,6 +1979,18 @@ int agent_process_turn_allocate(juice_agent_t *agent, const stun_message_t *msg,
+ 			entry->record = msg->alternate_server;
+ 			agent_arm_transmission(agent, entry, 0);
+ 
++		} else if (msg->msg_method == STUN_METHOD_ALLOCATE && msg->error_code == 437 &&
++		           entry->turn_mismatch_retries < MAX_TURN_MISMATCH_RETRIES) {
++			// 437 Allocation Mismatch: the server still holds an allocation for
++			// this local address, typically the previous agent's on the same
++			// local port while the server is still deleting it after its
++			// zero-lifetime Refresh. Retry a few times with a new transaction.
++			++entry->turn_mismatch_retries;
++			JLOG_INFO("TURN Allocate mismatch, retrying (%u/%d)", entry->turn_mismatch_retries,
++			          MAX_TURN_MISMATCH_RETRIES);
++			juice_random(entry->transaction_id, STUN_TRANSACTION_ID_SIZE);
++			agent_arm_transmission(agent, entry, TURN_MISMATCH_RETRY_DELAY);
++
+ 		} else {
+ 			if (msg->error_code != STUN_ERROR_INTERNAL_VALIDATION_FAILED)
+ 				JLOG_WARN("Got TURN %s error response, code=%u",
+diff --git a/deps/libjuice/src/agent.h b/deps/libjuice/src/agent.h
+index bccdde3..608e340 100644
+--- a/deps/libjuice/src/agent.h
++++ b/deps/libjuice/src/agent.h
+@@ -57,6 +57,8 @@
+ #define NOMINATION_TIMEOUT 2000
+ 
+ // TURN refresh period
++#define MAX_TURN_MISMATCH_RETRIES 4                 // 437 retries of an Allocate
++#define TURN_MISMATCH_RETRY_DELAY 1000              // msecs
+ #define TURN_LIFETIME 600000                        // msecs (10 min)
+ #define TURN_REFRESH_PERIOD (TURN_LIFETIME - 60000) // msecs (lifetime - 1 min)
+ 
+@@ -121,6 +123,7 @@ typedef struct agent_stun_entry {
+ 	// TURN
+ 	agent_turn_state_t *turn;
+ 	unsigned int turn_redirections;
++	unsigned int turn_mismatch_retries;
+ 	struct agent_stun_entry *relay_entry;
+ 
+ } agent_stun_entry_t;

@@ -41,7 +41,7 @@ jobs:
             SDL2_mixer
             libdatachannel
             netlibs
-          key: ios-sim-deps-v1-min15.0-sdl2.32.10-mix2.8.2-mbedtls3.6.6-ldc0.24.5-${{ hashFiles('newtonia/xbox/mbedtls_user_config.h', 'newtonia/patches/libdatachannel-ws-ca-cert.patch') }}
+          key: ios-sim-deps-v1-min15.0-sdl2.32.10-mix2.8.2-mbedtls3.6.6-ldc0.24.5-${{ hashFiles('newtonia/xbox/mbedtls_user_config.h', 'newtonia/patches/*.patch') }}
 
       # Network fetches retry with backoff, wiping partial state between
       # attempts — one transient GitHub 503 wave took out four workflow
@@ -146,6 +146,7 @@ jobs:
           # $GITHUB_WORKSPACE/newtonia, not $GITHUB_WORKSPACE: this workflow
           # checks the repo out into a subdirectory (path: newtonia).
           git -C libdatachannel apply "$GITHUB_WORKSPACE/newtonia/patches/libdatachannel-ws-ca-cert.patch"
+          git -C libdatachannel apply "$GITHUB_WORKSPACE/newtonia/patches/libjuice-turn-release.patch"
           cmake -S libdatachannel -B libdatachannel/build-ios-sim \
             -DCMAKE_SYSTEM_NAME=iOS \
             -DCMAKE_OSX_SYSROOT=iphonesimulator \

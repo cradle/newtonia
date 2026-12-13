@@ -151,6 +151,7 @@ jobs:
           # $GITHUB_WORKSPACE/newtonia, not $GITHUB_WORKSPACE: this workflow
           # checks the repo out into a subdirectory (path: newtonia).
           git -C libdatachannel apply "$GITHUB_WORKSPACE/newtonia/patches/libdatachannel-ws-ca-cert.patch"
+          git -C libdatachannel apply "$GITHUB_WORKSPACE/newtonia/patches/libjuice-turn-release.patch"
           cmake -S libdatachannel -B libdatachannel/build-ios \
             -DCMAKE_SYSTEM_NAME=iOS \
             -DCMAKE_OSX_SYSROOT=iphoneos \

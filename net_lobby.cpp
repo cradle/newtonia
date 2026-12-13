@@ -1038,7 +1038,12 @@ void NetLobby::restart_join(NetSignal *fresh) {
   join_wait_ms_ = 0;
   set_status(cold_invite_ ? "JOINING THE ROOM" : "CONNECTING");
   screen_ = RoomJoining;
-  signal_->connect_join(net_signal_url(), code_entry_, false);
+  // Flagged as a rejoin: the relay admitted this pilot a moment ago, and
+  // the host may still count the seat it gave the abandoned attempt, so
+  // an unflagged knock was refused "room-full" by a room holding a seat
+  // for nobody but us (field, 2026-12-11). The relay's own cap on joiner
+  // sockets still applies.
+  signal_->connect_join(net_signal_url(), code_entry_, true);
 }
 
 NetLobby::~NetLobby() {
@@ -3568,6 +3573,16 @@ void NetLobby::tick(int delta) {
 
     case WaitConnect: {
       connect_wait_ms_ += delta;
+      // E2e hook (relay_retry.sh mode 6): lose only the signalling socket
+      // N ms after the answer, with the transport still completing.
+      static int test_sig_drop =
+          test_env_int("NEWTONIA_NET_TEST_SIGNAL_DROP_MS", 0);
+      if (test_sig_drop > 0 && !hosting_ && signal_ && answer_sent_ &&
+          connect_wait_ms_ >= test_sig_drop) {
+        test_sig_drop = 0;
+        NET_LOG("[lobby] TEST_SIGNAL_DROP: closing the signalling socket\n");
+        signal_->close();
+      }
       session_->update(delta);
       NetSession::Phase p = session_->phase();
       if (p == NetSession::Ready) {
