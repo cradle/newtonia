@@ -25,6 +25,7 @@
 #include <cstring>
 #include <deque>
 #include <mutex>
+#include <map>
 #include <set>
 
 namespace {
@@ -53,6 +54,41 @@ bool reserve_port(unsigned short port) {
 void release_reserved_port(unsigned short port) {
   std::lock_guard<std::mutex> lock(s_port_mutex);
   s_ports_held.erase(port);
+}
+
+// A preferred port whose connection finished gathering with TURN servers
+// configured and no relay candidate. The usual cause is a TURN allocation
+// this address still holds from a game that was killed (a crash, the
+// system ending a suspended game): a TURN server allows one allocation
+// per client address, a dead process cannot release its own, and a new
+// one cannot release it either (the credentials differ), so the port gets
+// error 437 until the old allocation expires - ten minutes by default
+// (field, 2026-12-13). Connections made meanwhile leave from an ephemeral
+// port, whose address is new to the TURN server, so a peer that needs the
+// relay gets in on its retry.
+const int PORT_NO_RELAY_MS = 10 * 60 * 1000;
+std::map<unsigned short, std::chrono::steady_clock::time_point>
+    s_ports_no_relay;
+
+void mark_port_no_relay(unsigned short port) {
+  std::lock_guard<std::mutex> lock(s_port_mutex);
+  s_ports_no_relay[port] = std::chrono::steady_clock::now();
+}
+
+// Milliseconds since the port last came up without a relay, -1 when it
+// has not inside PORT_NO_RELAY_MS.
+int port_no_relay_age(unsigned short port) {
+  std::lock_guard<std::mutex> lock(s_port_mutex);
+  std::map<unsigned short, std::chrono::steady_clock::time_point>::iterator
+      it = s_ports_no_relay.find(port);
+  if (it == s_ports_no_relay.end()) return -1;
+  int age = (int)std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now() - it->second).count();
+  if (age >= PORT_NO_RELAY_MS) {
+    s_ports_no_relay.erase(it);
+    return -1;
+  }
+  return age;
 }
 
 const char *STUN_SERVER = "stun:stun.l.google.com:19302";
@@ -556,7 +592,11 @@ private:
     // libdatachannel, so such a port is not worth claiming.
     if (!lan_only_ && !no_port_ && port_ == 0) {
       unsigned short want = preferred_port();
-      if (want > 1024) {
+      int stale = want > 1024 ? port_no_relay_age(want) : -1;
+      if (stale >= 0) {
+        NET_LOG("net: preferred UDP port %u got no TURN relay %d s ago"
+                " - using an ephemeral port\n", (unsigned)want, stale / 1000);
+      } else if (want > 1024) {
         if (reserve_port(want)) {
           port_ = want;
           NET_LOG("net: ICE pinned to preferred UDP port %u\n",
@@ -651,6 +691,15 @@ private:
     // Non-trickle flows never see on_local_candidate; the full SDP lists
     // the same candidates.
     if (std::strstr(buffer, " typ relay")) self->relay_seen_ = true;
+    // Gathering is over, TURN was asked and gave nothing, on the
+    // preferred port: see s_ports_no_relay.
+    const unsigned short pinned = self->port_;
+    if (pinned && !self->relay_seen_ && !self->ice_extra_.empty()) {
+      mark_port_no_relay(pinned);
+      NET_LOG("net: no TURN relay on preferred UDP port %u - later"
+              " connections use an ephemeral port for %d min\n",
+              (unsigned)pinned, PORT_NO_RELAY_MS / 60000);
+    }
     self->gather_done_ = true;
     self->desc_ready_ = true;
   }
@@ -734,6 +783,12 @@ void rtc_set_test_port(int port) { s_test_port.store(port); }
 bool rtc_port_held(unsigned short port) {
   std::lock_guard<std::mutex> lock(s_port_mutex);
   return s_ports_held.count(port) != 0;
+}
+
+// True while the port is set aside for having come up without a TURN
+// relay (s_ports_no_relay): the self-test's cue that gathering has ended.
+bool rtc_port_no_relay(unsigned short port) {
+  return port_no_relay_age(port) >= 0;
 }
 
 NetTransport *create_rtc_transport() {

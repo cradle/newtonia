@@ -7,6 +7,7 @@
 #if defined(NEWTONIA_NET_RTC)
 NetTransport* create_rtc_transport();
 bool rtc_port_held(unsigned short port);
+bool rtc_port_no_relay(unsigned short port);
 void rtc_set_test_port(int port);
 #elif defined(__EMSCRIPTEN__)
 NetTransport* create_web_transport();
@@ -306,11 +307,79 @@ static bool net_selftest_ports(const char* spec) {
 // allocation leaves the next one without a relay (error 437) for as long as
 // the allocation lives. Guards the release-on-close hunk of the libjuice
 // patch.
+//
+// NEWTONIA_NET_SELFTEST_TURN_MODE covers a game that was KILLED while it
+// held an allocation, which nothing can release: "hold" allocates on the
+// preferred port and exits without closing; "stale", run straight after
+// it with the same NEWTONIA_NET_UDP_PORT, must see its first connection
+// come up on that port with no relay and its second leave from an
+// ephemeral port with one.
+static bool selftest_turn_gather(NetTransport* t, int tenths) {
+  bool relay = false;
+  std::string c;
+  for (int i = 0; i < tenths && !relay; i++) {
+    while (t->poll_local_candidate(c))
+      if (c.find(" typ relay") != std::string::npos) relay = true;
+    if (!relay) selftest_sleep(100);
+  }
+  return relay;
+}
+
+static bool net_selftest_turn_killed(const std::vector<std::string>& servers,
+                                     const std::string& mode) {
+  const unsigned short want = net_preferred_udp_port();
+  if (!want) {
+    SDL_Log("net_selftest turn %s: needs NEWTONIA_NET_UDP_PORT: FAIL",
+            mode.c_str());
+    return false;
+  }
+  NetTransport* t = NetTransport::create();
+  if (!t) return false;
+  t->set_ice_servers(servers);
+  t->set_trickle(true);
+  t->start_host();
+  if (mode == "hold") {
+    const bool relay = selftest_turn_gather(t, 80);
+    const bool pinned = rtc_port_held(want);
+    SDL_Log("net_selftest turn hold: relay %d on port %u %d - exiting "
+            "without closing: %s", (int)relay, (unsigned)want, (int)pinned,
+            relay && pinned ? "PASS" : "FAIL");
+    fflush(NULL);
+    std::_Exit(relay && pinned ? 0 : 1);  // no close: the allocation stays
+  }
+  // stale: the 437 retries take ~4 s, then gathering ends without a relay.
+  // Gathering ends only when every server has answered or timed out, so
+  // wait for the port to be set aside, not for a fixed time.
+  bool relay1 = false;
+  for (int i = 0; i < 400 && !relay1 && !rtc_port_no_relay(want); i++)
+    relay1 = selftest_turn_gather(t, 1);
+  const bool pinned1 = rtc_port_held(want);
+  t->close();
+  delete t;
+  t = NetTransport::create();
+  if (!t) return false;
+  t->set_ice_servers(servers);
+  t->set_trickle(true);
+  t->start_host();
+  const bool relay2 = selftest_turn_gather(t, 80);
+  const bool pinned2 = rtc_port_held(want);
+  t->close();
+  delete t;
+  const bool ok = pinned1 && !relay1 && !pinned2 && relay2;
+  SDL_Log("net_selftest turn stale: first connection on port %u %d, relay "
+          "%d (want 1, 0); second on the port %d, relay %d (want 0, 1): %s",
+          (unsigned)want, (int)pinned1, (int)relay1, (int)pinned2,
+          (int)relay2, ok ? "PASS" : "FAIL");
+  return ok;
+}
+
 static bool net_selftest_turn(const char* spec) {
   std::string s(spec);
   for (size_t i = 0; i < s.size(); i++)
     if (s[i] == '|') s[i] = '\n';
   std::vector<std::string> servers(1, s);
+  if (const char* mode = std::getenv("NEWTONIA_NET_SELFTEST_TURN_MODE"))
+    return net_selftest_turn_killed(servers, mode);
   for (int round = 1; round <= 3; round++) {
     NetTransport* t = NetTransport::create();
     if (!t) return false;
