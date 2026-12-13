@@ -14,7 +14,8 @@
 //   join  -> {t:"answer", sdp}        relayed to the host, stamped {from: jid}
 //   both  -> {t:"cand", mid, cand[, to]}  trickle ICE, same addressing rules;
 //                                     joiner->host cands are stamped {from}
-//   host  <- {t:"peer", ev:"join"|"leave", from}
+//   host  <- {t:"peer", ev:"join"|"leave", from}   (join: rejoin:true when the
+//                                                  knock was flagged a rejoin)
 //   host  <- {t:"peer", ev:"waiting", from}  on a token reclaim, one per
 //                                     joiner still on the room (reclaim_host)
 //   join  <- {t:"peer", ev:"host-lost"|"host-back"}   (broadcast to all)
@@ -882,7 +883,8 @@ export class Room {
       if (this.room_full(url.searchParams.get("rejoin") === "1"))
         return this.reject_ws("room-full");
       const pair = new WebSocketPair();
-      await this.accept_joiner(pair[1], ice, ro);
+      await this.accept_joiner(pair[1], ice, ro,
+                               url.searchParams.get("rejoin") === "1");
       return new Response(null, { status: 101, webSocket: pair[0] });
     }
 
@@ -1338,7 +1340,7 @@ export class Room {
     }
   }
 
-  async accept_joiner(ws, ice, ro = false) {
+  async accept_joiner(ws, ice, ro = false, rejoin = false) {
     // Mint the jid and carry it in the socket's tags — the only per-socket
     // state that survives hibernation. Never reused (see the header), which
     // is what keeps the late-verify race one-sided: a fresh player can
@@ -1367,7 +1369,14 @@ export class Room {
     this.send_ice(ws, ice);
     this.safeSend(ws, { t: "joined" });
     const h = this.hostWs();
-    if (h) this.safeSend(h, { t: "peer", ev: "join", from: String(jid) });
+    // `rejoin` tells the host this knock flagged itself a rejoin (the
+    // client's auto-reconnect or its retry of a failed attempt) and so was
+    // let past the host's free-seat count; a join without it is a fresh
+    // one, which a host holding a rejoin attempt must not mistake for that
+    // attempt's own pilot. Old builds ignore the field.
+    if (h) this.safeSend(h, rejoin
+        ? { t: "peer", ev: "join", from: String(jid), rejoin: true }
+        : { t: "peer", ev: "join", from: String(jid) });
     // Replay the legacy unaddressed offer slot — CONSUMED on delivery: the
     // SDP is single-use, so a second joiner must never receive the same
     // one. (Addressed offers are relay-only; a fresh jid can't have one.)

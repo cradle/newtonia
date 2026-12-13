@@ -67,6 +67,7 @@ public:
     // the frame's "from" stamp — Answer/Cand/PeerJoin/PeerLeave/Identity
     // on the host side. Empty for host-role events and legacy frames.
     std::string peer;
+    bool rejoin = false;   // PeerJoin: the knock flagged itself a rejoin
   };
 
   virtual ~NetSignal() {}

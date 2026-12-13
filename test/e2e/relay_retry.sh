@@ -253,12 +253,27 @@ run_sigdrop() {
   grep -aq "player 2 lost" "$OUT/host6.log" || {
     echo "HOST NEVER NOTICED THE LOSS"; kill $PA; exit 1; }
   echo "== joiner killed; a new one knocks and drops its socket mid-connect"
-  env NEWTONIA_NET_TEST_CAND_HOLD_MS=6000 NEWTONIA_NET_TEST_SIGNAL_DROP_MS=2000 \
+  env NEWTONIA_NET_NAME=PILOTA NEWTONIA_NET_TEST_CAND_HOLD_MS=6000 \
+    NEWTONIA_NET_TEST_SIGNAL_DROP_MS=2000 \
     "$ROOT/newtonia" +connect "$CODE" > "$OUT/rejoiner6.log" 2>&1 & PB=$!
+  # A DIFFERENT pilot joins by code between the drop and the candidates'
+  # release: the host offers the marked attempt's seat to the relay again
+  # (mode 7), so this fresh join is admitted, and it must not end the
+  # attempt that is still completing for someone else.
+  PC=""
   for i in $(seq 1 40); do
-    sleep 1; alive $PA host; alive $PB rejoiner
+    sleep 0.5; alive $PA host; alive $PB rejoiner
+    if [ -z "$PC" ] && grep -aq "left signalling after .* not connected yet - keeping it" "$OUT/host6.log"; then
+      env NEWTONIA_NET_NAME=PILOTB "$ROOT/newtonia" +connect "$CODE" \
+        > "$OUT/intruder6.log" 2>&1 & PC=$!
+    fi
     grep -aq "player 2 rejoined" "$OUT/host6.log" && break
   done
+  [ -n "$PC" ] || { echo "THE SECOND PILOT NEVER JOINED"; kill $PA $PB; exit 1; }
+  kill $PC 2>/dev/null; wait $PC 2>/dev/null
+  grep -aq "is pilot 'PILOTB', not 'PILOTA' who holds the handshake - leaving it alone" "$OUT/host6.log" || {
+    echo "HOST NEVER JUDGED THE SECOND PILOT"; tail -30 "$OUT/host6.log"
+    kill $PA $PB; exit 1; }
   grep -aq "TEST_SIGNAL_DROP" "$OUT/rejoiner6.log" || {
     echo "THE SOCKET WAS NEVER DROPPED"; tail -30 "$OUT/rejoiner6.log"
     kill $PA $PB; exit 1; }
@@ -318,8 +333,8 @@ run_backout() {
   grep -aq "player 2 lost" "$OUT/host7.log" || {
     echo "HOST NEVER NOTICED THE LOSS"; kill $PA; exit 1; }
   echo "== joiner killed; a new one knocks and is killed mid-connect"
-  env NEWTONIA_NET_TEST_CAND_HOLD_MS=8000 "$ROOT/newtonia" +connect "$CODE" \
-    > "$OUT/rejoiner7a.log" 2>&1 & PB=$!
+  env NEWTONIA_NET_NAME=PILOTA NEWTONIA_NET_TEST_CAND_HOLD_MS=8000 \
+    "$ROOT/newtonia" +connect "$CODE" > "$OUT/rejoiner7a.log" 2>&1 & PB=$!
   for i in $(seq 1 20); do
     grep -aq "rejoin answer for seat 2" "$OUT/host7.log" && break; sleep 0.5
   done
@@ -335,8 +350,9 @@ run_backout() {
     echo "HOST NEVER SAW THE BACK-OUT"; tail -30 "$OUT/host7.log"; kill $PA; exit 1; }
   sleep 1
   echo "== the same pilot joins again by code (a fresh join)"
-  "$ROOT/newtonia" +connect "$CODE" > "$OUT/rejoiner7b.log" 2>&1 & PB=$!
-  for i in $(seq 1 25); do
+  env NEWTONIA_NET_NAME=PILOTA "$ROOT/newtonia" +connect "$CODE" \
+    > "$OUT/rejoiner7b.log" 2>&1 & PB=$!
+  for i in $(seq 1 12); do
     sleep 1; alive $PA host; alive $PB rejoiner
     grep -aq "player 2 rejoined" "$OUT/host7.log" && break
   done
@@ -344,8 +360,11 @@ run_backout() {
     echo "THE FRESH JOIN WAS REFUSED AS ROOM-FULL"; tail -30 "$OUT/rejoiner7b.log"
     kill $PA $PB; exit 1; }
   grep -aq "player 2 rejoined" "$OUT/host7.log" || {
-    echo "NEVER REJOINED INSIDE 25 s"; tail -30 "$OUT/host7.log"
+    echo "NEVER REJOINED INSIDE 12 s"; tail -30 "$OUT/host7.log"
     tail -30 "$OUT/rejoiner7b.log"; kill $PA $PB; exit 1; }
+  grep -aq "abandoned by its joiner" "$OUT/host7.log" || {
+    echo "THE HOST DID NOT RECOGNISE ITS PILOT"; tail -30 "$OUT/host7.log"
+    kill $PA $PB; exit 1; }
   echo "== rejoined by code"
   kill $PA $PB 2>/dev/null; wait $PA $PB 2>/dev/null
   assert_clean "$OUT/host7.log" "$OUT/rejoiner7b.log"

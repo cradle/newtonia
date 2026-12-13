@@ -3576,8 +3576,10 @@ void GLGame::net_host_report_seats() {
     // relay: its pilot backing out to the menu and joining again by code
     // is a FRESH join, which the relay refused "room-full" for as long as
     // the dead attempt's ICE took to time out, ~40 s (field, 2026-12-14).
-    // Once the relay lets the join through, the PeerJoin branches of the
-    // poll decide what happens to the attempt, exactly as for a retry.
+    // Once the relay lets the join through, the identity resolver
+    // (net_host_rejoin_flap_check) decides: the attempt's own pilot takes
+    // the door, anyone else waits, and an attempt that goes on to connect
+    // is never touched.
     const bool abandoned =
         p->session && p->adopt_joiner_left &&
         !(p->session->transport() && p->session->transport()->connected());
@@ -4254,7 +4256,9 @@ void GLGame::net_host_rejoin_poll(int delta) {
       net_send_local_identity();  // re-attest for the (re)joiner
       net_seats_reported_ = -1;   // the reclaimed room forgot the count
     } else if (ev.kind == NetSignal::Event::PeerJoin && net_peers_.size() == 1 &&
-               net_session()) {
+               net_session() &&
+               !(!ev.rejoin && net_handshaking_lost_peer() &&
+                 net_handshaking_lost_peer()->adopt_joiner_left)) {
       // A rejoiner re-entered the room while we ALREADY have a handshaking
       // session with them. The relay sends the host a PeerJoin the instant a
       // joiner arrives, BEFORE its answer — so the normal single rejoin's
@@ -4300,7 +4304,17 @@ void GLGame::net_host_rejoin_poll(int delta) {
                 "signalling after %d ms, not connected yet - keeping it\n",
                 (int)hs->seat, ev.peer.c_str(), hs->adopt_ms);
       }
-    } else if (ev.kind == NetSignal::Event::PeerJoin && net_peers_.size() > 1) {
+    } else if (ev.kind == NetSignal::Event::PeerJoin &&
+               (net_peers_.size() > 1 || net_session())) {
+      // At one peer this is reached only for an UNFLAGGED join onto an
+      // attempt marked adopt_joiner_left (the branch above takes every
+      // other join, a flagged retry included): the seat report offers
+      // that seat to the relay again, so an unflagged join may be a FRESH
+      // one by anybody with the code, not just the attempt's own pilot. Its joiner may still be completing
+      // on the transport it has (only its signalling socket dropped), so
+      // the join gets the same identity question as in a bigger room
+      // instead of the one-peer inference.
+      //
       // The N>1 twin of the branch above (O4). The inference that made
       // that one safe — "a join while a session exists is that session's
       // owner coming back" — does not hold here: the relay mints a fresh

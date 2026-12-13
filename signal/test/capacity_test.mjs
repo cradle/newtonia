@@ -10,6 +10,7 @@ import { connect, t, check, finish, host_room, join_room } from "./ws_harness.mj
   const j1 = await join_room(code);
   const p1 = await host._recvType("peer");
   check("joiner 1 admitted, join event has from", p1 && p1.ev === "join" && !!p1.from);
+  check("a fresh join carries no rejoin flag", p1 && p1.rejoin === undefined);
   const j2 = await join_room(code);
   const p2 = await host._recvType("peer");
   const j3 = await join_room(code);
@@ -51,6 +52,7 @@ import { connect, t, check, finish, host_room, join_room } from "./ws_harness.mj
   check("host reports free=0: a rejoin is still admitted", !!fr);
   const pr = await r2.host._recvType("peer");
   check("the rejoin reaches the host as a join event", pr && pr.ev === "join");
+  check("and the host is told the knock was a flagged rejoin", pr && pr.rejoin === true);
   jr.close();
   await t(300);
   r2.host.send(JSON.stringify({ t: "seats", free: 1 }));
