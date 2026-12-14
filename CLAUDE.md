@@ -161,7 +161,8 @@ LOADING CONTROLLERS line under it (`draw_pads_loading`), and the tick's
 answers or at `PAD_SCAN_DEADLINE_MS` (3000, counted from the probe's start);
 the pads then arrive through `check_controller`'s hot-plug path. A late
 answer starts SDL as it is (its own scan holds the menu for about as long
-as the probe took, and every pad is kept); no answer sets
+as the probe took, and every pad is kept); no answer by the deadline
+(judged by when the probe finished, not by when a late tick reads it) sets
 `SDL_HINT_DIRECTINPUT_ENABLED=0` and `SDL_HINT_JOYSTICK_HIDAPI=0` for the
 run, because SDL's scan cannot leave the main thread and would freeze such
 a PC again on every plug-in. The shot and video harnesses have no tick and

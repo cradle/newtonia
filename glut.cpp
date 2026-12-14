@@ -1387,7 +1387,8 @@ void isVisible(int state) {
 // the probe answers or PAD_SCAN_DEADLINE_MS after its start, whichever is
 // first. A late answer starts SDL as it is: its own scan then holds the
 // menu for about as long as the probe took, at most the deadline, and every
-// pad is kept. No answer switches those two drivers off for this run
+// pad is kept. No answer by the deadline, whenever the tick gets to read
+// it, switches those two drivers off for this run
 // (SDL_HINT_DIRECTINPUT_ENABLED, SDL_HINT_JOYSTICK_HIDAPI): SDL's scan
 // cannot be moved off this thread, and with them on such a PC freezes again
 // on every later plug-in. SDL's XInput, raw-input and Windows.Gaming.Input
@@ -1418,7 +1419,7 @@ enum { PAD_SCAN_IDLE = 0, PAD_SCAN_DINPUT_CREATE, PAD_SCAN_DINPUT_ENUM, PAD_SCAN
 static HANDLE        s_pad_scan_thread = NULL;
 static DWORD         s_pad_scan_started = 0;          // GetTickCount at start
 static volatile LONG s_pad_scan_stage = PAD_SCAN_IDLE;
-static volatile LONG s_pad_scan_took_ms = 0;
+static volatile LONG s_pad_scan_took_ms = 0;        // from s_pad_scan_started to the answer
 static volatile LONG s_pad_scan_dinput_devices = 0;
 static volatile LONG s_pad_scan_hid_opens = 0;
 
@@ -1524,13 +1525,12 @@ static void pad_scan_hid() {
 }
 
 static DWORD WINAPI pad_scan_main(void *) {
-  const DWORD t0 = GetTickCount();
   if (const char *stall = getenv("NEWTONIA_TEST_PAD_SCAN_STALL_MS")) Sleep((DWORD)atoi(stall));
   const HRESULT com = CoInitializeEx(NULL, COINIT_MULTITHREADED);
   pad_scan_dinput();
   pad_scan_hid();
   if (SUCCEEDED(com)) CoUninitialize();
-  InterlockedExchange(&s_pad_scan_took_ms, (LONG)(GetTickCount() - t0));
+  InterlockedExchange(&s_pad_scan_took_ms, (LONG)(GetTickCount() - s_pad_scan_started));
   InterlockedExchange(&s_pad_scan_stage, PAD_SCAN_DONE);
   return 0;
 }
@@ -1553,6 +1553,10 @@ static bool pad_scan_settled() {
 
 // Called once, just before SDL's joystick init. Waits out what is left of
 // the deadline, which is nothing when pad_scan_settled() already said so.
+// The answer counts by when the probe gave it, not by when this runs: the
+// first tick after the deadline can be late (a window held in a move or
+// resize loop, a long start-up before the main loop), and a probe that took
+// 5 s but had finished by then says SDL's own scan would take 5 s too.
 static void pad_scan_decide() {
   pad_scan_start();   // the harness paths come here without main()'s early start
   if (!s_pad_scan_thread) {
@@ -1561,9 +1565,10 @@ static void pad_scan_decide() {
   }
   const DWORD waited = GetTickCount() - s_pad_scan_started;
   const DWORD left = waited < PAD_SCAN_DEADLINE_MS ? PAD_SCAN_DEADLINE_MS - waited : 0;
-  const bool answered = WaitForSingleObject(s_pad_scan_thread, left) == WAIT_OBJECT_0;
+  const bool finished = WaitForSingleObject(s_pad_scan_thread, left) == WAIT_OBJECT_0;
   CloseHandle(s_pad_scan_thread);   // the thread itself runs on to its end
   s_pad_scan_thread = NULL;
+  const bool answered = finished && (DWORD)s_pad_scan_took_ms < PAD_SCAN_DEADLINE_MS;
   if (answered) {
     startup_tracef("controllers: scan probe answered in %ld ms (%ld DirectInput devices, %ld HID opens)",
                    (long)s_pad_scan_took_ms, (long)s_pad_scan_dinput_devices, (long)s_pad_scan_hid_opens);
@@ -1571,13 +1576,15 @@ static void pad_scan_decide() {
   }
   static const char *const stage_names[] =
     {"starting", "DirectInput8Create", "DirectInput EnumDevices", "the HID device opens", "done"};
-  const char *stuck = stage_names[s_pad_scan_stage];
+  char stuck[64];
+  if (finished) snprintf(stuck, sizeof(stuck), "answered after %ld ms", (long)s_pad_scan_took_ms);
+  else          snprintf(stuck, sizeof(stuck), "in %s", stage_names[s_pad_scan_stage]);
   SDL_SetHint(SDL_HINT_DIRECTINPUT_ENABLED, "0");
   SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI, "0");
-  std::cout << "Controller scan gave no answer in " << PAD_SCAN_DEADLINE_MS << " ms (in " << stuck
+  std::cout << "Controller scan gave no answer in " << PAD_SCAN_DEADLINE_MS << " ms (" << stuck
             << "); DirectInput and HIDAPI are off for this run, Xbox and Steam Input pads are unaffected"
             << std::endl;
-  startup_tracef("controllers: scan probe gave no answer in %u ms (in %s), DirectInput + HIDAPI off for this run",
+  startup_tracef("controllers: scan probe gave no answer in %u ms (%s), DirectInput + HIDAPI off for this run",
                  (unsigned)PAD_SCAN_DEADLINE_MS, stuck);
 }
 #endif // _WIN32
