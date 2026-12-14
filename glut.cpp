@@ -1341,11 +1341,13 @@ void isVisible(int state) {
 // ---- Slow-controller-scan guard --------------------------------------------
 // SDL's joystick init runs on this thread, after the window is up, and two
 // of its Windows drivers walk every HID device on the PC: DirectInput
-// (IDirectInput8 create + EnumDevices) and HIDAPI (a CreateFile on each
-// device). On some PCs one device makes each open hang for five seconds,
-// so the player sat on a white window: 15 s on the maintainer's PC with no
-// controller attached at all (DirectInput8Create 5 s + EnumDevices 10 s;
-// HIDAPI alone another 5 s; both off, 5 ms; 2026-12-14). SDL's own source
+// (IDirectInput8 create + EnumDevices) and HIDAPI (an open and a few
+// questions per device). One device that is slow to answer holds each walk
+// up for seconds, so the player sat on a white window: 10 to 15 s on the
+// maintainer's PC with no controller attached at all (2026-12-14: an RGB
+// lighting hub left in its firmware bootloader took 5 s over each first
+// question; DirectInput8Create 5 s + EnumDevices 10 s, HIDAPI alone
+// another 5 s, both off 5 ms). SDL's own source
 // says of DirectInput "can take a minute even with no controllers" and
 // offers only switches. Both scans also run again on every device change,
 // so such a PC froze mid-game on a hot-plug too.
@@ -1373,6 +1375,8 @@ void isVisible(int state) {
 #endif
 #include <dinput.h>
 #include <setupapi.h>
+#include <hidsdi.h>
+#include <hidpi.h>
 
 static const DWORD PAD_SCAN_DEADLINE_MS = 1500;
 enum { PAD_SCAN_IDLE = 0, PAD_SCAN_DINPUT_CREATE, PAD_SCAN_DINPUT_ENUM, PAD_SCAN_HID, PAD_SCAN_DONE };
@@ -1411,11 +1415,32 @@ static void pad_scan_dinput() {
 
 // What SDL's hid_enumerate does (src/hidapi/windows/hid.c): every present
 // HID interface that is not an XInput one ("&ig_") and has a driver bound
-// is opened for read and write, shared.
+// is opened for read and write, shared, and asked for its ids and usage;
+// a gamepad or joystick is asked for its strings too. The open itself was
+// never the slow step on the PC this was written for: the first question
+// put to the handle was.
 static void pad_scan_hid() {
   static const GUID hid_class =
     {0x4D1E55B2, 0xF16F, 0x11CF, {0x88, 0xCB, 0x00, 0x11, 0x11, 0x00, 0x00, 0x30}};
   InterlockedExchange(&s_pad_scan_stage, PAD_SCAN_HID);
+  // hid.dll by name, as SDL does, so no link line grows.
+  typedef BOOLEAN (__stdcall *AttrFn)(HANDLE, PHIDD_ATTRIBUTES);
+  typedef BOOLEAN (__stdcall *PreparsedFn)(HANDLE, PHIDP_PREPARSED_DATA *);
+  typedef BOOLEAN (__stdcall *FreeFn)(PHIDP_PREPARSED_DATA);
+  typedef NTSTATUS (__stdcall *CapsFn)(PHIDP_PREPARSED_DATA, PHIDP_CAPS);
+  typedef BOOLEAN (__stdcall *StringFn)(HANDLE, PVOID, ULONG);
+  HMODULE hid = LoadLibraryA("hid.dll");
+  if (!hid) return;
+  AttrFn      get_attributes = (AttrFn)(void *)GetProcAddress(hid, "HidD_GetAttributes");
+  PreparsedFn get_preparsed  = (PreparsedFn)(void *)GetProcAddress(hid, "HidD_GetPreparsedData");
+  FreeFn      free_preparsed = (FreeFn)(void *)GetProcAddress(hid, "HidD_FreePreparsedData");
+  CapsFn      get_caps       = (CapsFn)(void *)GetProcAddress(hid, "HidP_GetCaps");
+  static const char *const string_names[] =
+    {"HidD_GetSerialNumberString", "HidD_GetManufacturerString", "HidD_GetProductString"};
+  StringFn get_string[3];
+  for (int n = 0; n < 3; n++) get_string[n] = (StringFn)(void *)GetProcAddress(hid, string_names[n]);
+  if (!get_attributes || !get_preparsed || !free_preparsed || !get_caps
+      || !get_string[0] || !get_string[1] || !get_string[2]) return;
   HDEVINFO set = SetupDiGetClassDevsA(&hid_class, NULL, NULL, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
   if (set == INVALID_HANDLE_VALUE) return;
   LONG opens = 0;
@@ -1437,8 +1462,27 @@ static void pad_scan_hid() {
     if (!SetupDiGetDeviceRegistryPropertyA(set, &info, SPDRP_DRIVER, NULL, (PBYTE)text, sizeof(text), NULL)) continue;
     HANDLE h = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
                            NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+    if (h == INVALID_HANDLE_VALUE) continue;
     opens++;
-    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    HIDD_ATTRIBUTES attrib;
+    attrib.Size = sizeof(attrib);
+    attrib.VendorID = 0;
+    get_attributes(h, &attrib);
+    PHIDP_PREPARSED_DATA pp = NULL;
+    HIDP_CAPS caps;
+    bool pad = false;
+    if (get_preparsed(h, &pp)) {
+      const bool ok = get_caps(pp, &caps) == HIDP_STATUS_SUCCESS;
+      free_preparsed(pp);
+      // Generic desktop page; joystick, gamepad or multi-axis controller. Valve's devices always.
+      pad = ok && (attrib.VendorID == 0x28de
+                   || (caps.UsagePage == 0x0001 && (caps.Usage == 0x0004 || caps.Usage == 0x0005 || caps.Usage == 0x0008)));
+    }
+    if (pad) {
+      wchar_t wstr[512];
+      for (int n = 0; n < 3; n++) get_string[n](h, wstr, sizeof(wstr));
+    }
+    CloseHandle(h);
   }
   SetupDiDestroyDeviceInfoList(set);
   InterlockedExchange(&s_pad_scan_hid_opens, opens);

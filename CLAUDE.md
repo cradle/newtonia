@@ -147,11 +147,12 @@ windows.yml does.
 **Slow-controller-scan guard (Windows desktop, `glut.cpp`).** SDL's joystick
 init runs on the main thread after the window is up, and two of its Windows
 drivers walk every HID device on the PC: DirectInput (create + `EnumDevices`)
-and HIDAPI (a `CreateFile` per device). On some PCs one device makes each
-open hang for five seconds: 15 s of white window at every start on the
-maintainer's PC with no controller attached (2026-12-14; DirectInput alone
-15 s, HIDAPI alone 5 s, both off 5 ms), and the same freeze again on any
-device change mid-game. `pad_scan_start()` makes the same calls on a thread
+and HIDAPI (an open and a few questions per device). One device that is slow
+to answer holds each walk up for seconds: 10 to 15 s of white window at every
+start on the maintainer's PC with no controller attached (2026-12-14: an RGB
+lighting hub left in its firmware bootloader took 5 s over each first
+question; DirectInput alone 15 s, HIDAPI alone 5 s, both off 5 ms), and the
+same freeze again on any device change mid-game. `pad_scan_start()` makes the same calls on a thread
 of its own early in `main()`, and `init_controllers_and_audio()` gives it
 until `PAD_SCAN_DEADLINE_MS` (1500, counted from the probe's start) before
 SDL's init: an answer in time leaves SDL as it was; no answer sets
