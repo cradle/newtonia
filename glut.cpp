@@ -113,6 +113,7 @@ static void apply_window_mode(int want);
 static int s_last_frame_draws = 0, s_last_frame_segs = 0;
 
 static void draw_tap_debug();
+static void draw_pads_loading();
 
 // The Options RESOLUTION row (port_display.h). The window is s_win_w x
 // s_win_h; the game is handed s_render_w x s_render_h, which differs only
@@ -221,6 +222,7 @@ void draw() {
   s_last_frame_draws = g_gles2_dbg_draws;
   s_last_frame_segs  = g_gles2_dbg_line_segs;
   draw_tap_debug();
+  draw_pads_loading();
   RenderTarget::present(s_win_w, s_win_h);
   glutSwapBuffers();
   // A Steam join accepted while the game is already running (steam://run into
@@ -694,6 +696,27 @@ static void draw_tap_debug() {
   Typer::draw_centered(0, -top * 0.8f, s_tap_debug_line.c_str(), 14);
 }
 
+// Windows: SDL's controller start-up is waiting on the slow-controller-scan
+// probe (the guard above init_controllers_and_audio) while the menu runs.
+// Never set elsewhere.
+static bool s_pads_deferred = false;
+#ifdef _WIN32
+static void pads_deferred_poll();
+#endif
+
+// The line that says why no pad answers yet, over whatever the state drew.
+static void draw_pads_loading() {
+  if (!s_pads_deferred) return;
+  int w = 0, h = 0;
+  port_render_size(&w, &h);
+  if (w <= 0 || h <= 0) return;
+  float ortho[16];
+  mat4_ortho(ortho, (float)-w, (float)w, (float)-h, (float)h, -1.0f, 1.0f);
+  gles2_set_vp(ortho);
+  float top = h / Typer::scale;
+  Typer::draw_centered(0, -top * 0.9f, "LOADING CONTROLLERS", 18);
+}
+
 #ifdef __linux__
 // Steam Deck touch, the real delivery path. Both gamescope (Gaming Mode)
 // and the Plasma desktop present the touchscreen to X11 clients as
@@ -998,7 +1021,7 @@ static void sdl_probe_steam_handle(int device_index) {
 // 2 — a layout switch on the Deck worked or not by which event won
 // (field, 2026-09-07).
 void sdl_pads_sync_now() {
-  if (!steam_input_active() || !game) return;
+  if (!steam_input_active() || !game || s_pads_deferred) return;
   // Close first, open second: a seat whose pad is closed here waits for
   // the next pad (GLShip::awaiting_pad), so the replacement opened below
   // lands on the same seat instead of a new one.
@@ -1059,6 +1082,9 @@ static void sdl_pads_sync() {
 }
 
 void check_controller() {
+#ifdef _WIN32
+  pads_deferred_poll();
+#endif
   sdl_pads_sync();
   SDL_Event e;
   while(SDL_PollEvent(&e)) {
@@ -1337,7 +1363,302 @@ void isVisible(int state) {
   }
 }
 
-void init_controllers_and_audio() {
+#ifdef _WIN32
+// ---- Slow-controller-scan guard --------------------------------------------
+// SDL's joystick init runs on this thread, after the window is up, and two
+// of its Windows drivers walk every HID device on the PC: DirectInput
+// (IDirectInput8 create + EnumDevices) and HIDAPI (an open and a few
+// questions per device). One device that is slow to answer holds each walk
+// up for seconds, so the player sat on a white window: 10 to 15 s on the
+// maintainer's PC with no controller attached at all (2026-12-14: an RGB
+// lighting hub left in its firmware bootloader took 5 s over each first
+// question; DirectInput8Create 5 s + EnumDevices 10 s, HIDAPI alone
+// another 5 s, both off 5 ms). SDL's own source
+// says of DirectInput "can take a minute even with no controllers" and
+// offers only switches. Both scans also run again on every device change,
+// so such a PC froze mid-game on a hot-plug too.
+//
+// So the same calls are made first on a thread of their own, started early
+// in main(), and nothing waits for it. An answer by the time the controllers
+// are asked for (the ordinary PC: tens of milliseconds, over before the
+// window exists) leaves the start-up exactly as it was. Otherwise the menu
+// comes up without controllers, with a LOADING CONTROLLERS line under it
+// (draw_pads_loading), and the tick's pads_deferred_poll() starts them when
+// the probe answers or PAD_SCAN_DEADLINE_MS after its start, whichever is
+// first. A late answer starts SDL as it is: its own scan then holds the
+// menu for about as long as the probe took, at most the deadline, and every
+// pad is kept. No answer by the deadline, whenever the tick gets to read
+// it, switches those two drivers off for this run
+// (SDL_HINT_DIRECTINPUT_ENABLED, SDL_HINT_JOYSTICK_HIDAPI): SDL's scan
+// cannot be moved off this thread, and with them on such a PC freezes again
+// on every later plug-in. SDL's XInput, raw-input and Windows.Gaming.Input
+// drivers do not open devices that way and stay on, so Xbox pads and the
+// virtual pads Steam Input presents (its default for PlayStation and Switch
+// pads) work as before; what is lost, on a PC where waiting for it cost the
+// stall, is a pad only those two drivers see: a PlayStation or Switch pad
+// read directly, or an old DirectInput-only pad. The thread is left to
+// finish by itself; it touches only its own objects and the numbers below.
+// The shot and video harnesses have no tick to defer into and wait out the
+// deadline in pad_scan_decide() instead.
+//
+// SDL_DIRECTINPUT_ENABLED in the environment (either value) is the player's
+// own decision and skips the probe: =1 is the old behaviour, stall and all.
+// NEWTONIA_TEST_PAD_SCAN_STALL_MS=N makes the probe sleep N ms first, to
+// walk both paths on a healthy PC: under the deadline for the late answer,
+// over it for the fallback.
+#ifndef DIRECTINPUT_VERSION
+#define DIRECTINPUT_VERSION 0x0800
+#endif
+#include <dinput.h>
+#include <setupapi.h>
+#include <hidsdi.h>
+#include <hidpi.h>
+
+static const DWORD PAD_SCAN_DEADLINE_MS = 3000;
+enum { PAD_SCAN_IDLE = 0, PAD_SCAN_DINPUT_CREATE, PAD_SCAN_DINPUT_ENUM, PAD_SCAN_HID, PAD_SCAN_DONE };
+static HANDLE        s_pad_scan_thread = NULL;
+static DWORD         s_pad_scan_started = 0;          // GetTickCount at start
+static volatile LONG s_pad_scan_stage = PAD_SCAN_IDLE;
+static volatile LONG s_pad_scan_took_ms = 0;        // from s_pad_scan_started to the answer
+static volatile LONG s_pad_scan_dinput_devices = 0;
+static volatile LONG s_pad_scan_hid_opens = 0;
+
+static BOOL CALLBACK pad_scan_count(const DIDEVICEINSTANCEW *, void *ctx) {
+  ++*static_cast<LONG *>(ctx);
+  return DIENUM_CONTINUE;
+}
+
+// What SDL_DINPUT_JoystickInit + its first detect do.
+static void pad_scan_dinput() {
+  // Loaded by name and the interface id spelled out, so this adds nothing
+  // to any link line (dinput8 / dxguid).
+  static const GUID iid_dinput8w =
+    {0xBF798031, 0x483A, 0x4DA2, {0xAA, 0x99, 0x5D, 0x64, 0xED, 0x36, 0x97, 0x00}};
+  typedef HRESULT (WINAPI *CreateFn)(HINSTANCE, DWORD, REFIID, void **, IUnknown *);
+  HMODULE dll = LoadLibraryA("dinput8.dll");
+  CreateFn create = dll ? (CreateFn)(void *)GetProcAddress(dll, "DirectInput8Create") : NULL;
+  IDirectInput8W *di = NULL;
+  LONG count = 0;
+  InterlockedExchange(&s_pad_scan_stage, PAD_SCAN_DINPUT_CREATE);
+  if (create && SUCCEEDED(create(GetModuleHandle(NULL), DIRECTINPUT_VERSION, iid_dinput8w,
+                                 (void **)&di, NULL)) && di) {
+    InterlockedExchange(&s_pad_scan_stage, PAD_SCAN_DINPUT_ENUM);
+    di->EnumDevices(DI8DEVCLASS_GAMECTRL, pad_scan_count, &count, DIEDFL_ATTACHEDONLY);
+    di->Release();
+  }
+  InterlockedExchange(&s_pad_scan_dinput_devices, count);
+}
+
+// What SDL's hid_enumerate does (src/hidapi/windows/hid.c): every present
+// HID interface that is not an XInput one ("&ig_") and has a driver bound
+// is opened for read and write, shared, and asked for its ids and usage;
+// a gamepad or joystick is asked for its strings too. The open itself was
+// never the slow step on the PC this was written for: the first question
+// put to the handle was.
+static void pad_scan_hid() {
+  static const GUID hid_class =
+    {0x4D1E55B2, 0xF16F, 0x11CF, {0x88, 0xCB, 0x00, 0x11, 0x11, 0x00, 0x00, 0x30}};
+  InterlockedExchange(&s_pad_scan_stage, PAD_SCAN_HID);
+  // hid.dll by name, as SDL does, so no link line grows.
+  typedef BOOLEAN (__stdcall *AttrFn)(HANDLE, PHIDD_ATTRIBUTES);
+  typedef BOOLEAN (__stdcall *PreparsedFn)(HANDLE, PHIDP_PREPARSED_DATA *);
+  typedef BOOLEAN (__stdcall *FreeFn)(PHIDP_PREPARSED_DATA);
+  typedef NTSTATUS (__stdcall *CapsFn)(PHIDP_PREPARSED_DATA, PHIDP_CAPS);
+  typedef BOOLEAN (__stdcall *StringFn)(HANDLE, PVOID, ULONG);
+  HMODULE hid = LoadLibraryA("hid.dll");
+  if (!hid) return;
+  AttrFn      get_attributes = (AttrFn)(void *)GetProcAddress(hid, "HidD_GetAttributes");
+  PreparsedFn get_preparsed  = (PreparsedFn)(void *)GetProcAddress(hid, "HidD_GetPreparsedData");
+  FreeFn      free_preparsed = (FreeFn)(void *)GetProcAddress(hid, "HidD_FreePreparsedData");
+  CapsFn      get_caps       = (CapsFn)(void *)GetProcAddress(hid, "HidP_GetCaps");
+  static const char *const string_names[] =
+    {"HidD_GetSerialNumberString", "HidD_GetManufacturerString", "HidD_GetProductString"};
+  StringFn get_string[3];
+  for (int n = 0; n < 3; n++) get_string[n] = (StringFn)(void *)GetProcAddress(hid, string_names[n]);
+  if (!get_attributes || !get_preparsed || !free_preparsed || !get_caps
+      || !get_string[0] || !get_string[1] || !get_string[2]) return;
+  HDEVINFO set = SetupDiGetClassDevsA(&hid_class, NULL, NULL, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
+  if (set == INVALID_HANDLE_VALUE) return;
+  LONG opens = 0;
+  for (DWORD i = 0; ; i++) {
+    SP_DEVICE_INTERFACE_DATA iface;
+    iface.cbSize = sizeof(iface);
+    if (!SetupDiEnumDeviceInterfaces(set, NULL, &hid_class, i, &iface)) break;
+    union { SP_DEVICE_INTERFACE_DETAIL_DATA_A detail; char room[1024]; } buf;
+    buf.detail.cbSize = sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_A);
+    SP_DEVINFO_DATA info;
+    info.cbSize = sizeof(info);
+    if (!SetupDiGetDeviceInterfaceDetailA(set, &iface, &buf.detail, sizeof(buf) - 1, NULL, &info)) continue;
+    buf.room[sizeof(buf.room) - 1] = '\0';
+    const char *path = buf.detail.DevicePath;
+    if (strstr(path, "&ig_")) continue;
+    char text[256];
+    if (!SetupDiGetDeviceRegistryPropertyA(set, &info, SPDRP_CLASS, NULL, (PBYTE)text, sizeof(text), NULL)
+        || strcmp(text, "HIDClass") != 0) continue;
+    if (!SetupDiGetDeviceRegistryPropertyA(set, &info, SPDRP_DRIVER, NULL, (PBYTE)text, sizeof(text), NULL)) continue;
+    HANDLE h = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                           NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+    if (h == INVALID_HANDLE_VALUE) continue;
+    opens++;
+    HIDD_ATTRIBUTES attrib;
+    attrib.Size = sizeof(attrib);
+    attrib.VendorID = 0;
+    get_attributes(h, &attrib);
+    PHIDP_PREPARSED_DATA pp = NULL;
+    HIDP_CAPS caps;
+    bool pad = false;
+    if (get_preparsed(h, &pp)) {
+      const bool ok = get_caps(pp, &caps) == HIDP_STATUS_SUCCESS;
+      free_preparsed(pp);
+      // Generic desktop page; joystick, gamepad or multi-axis controller. Valve's devices always.
+      pad = ok && (attrib.VendorID == 0x28de
+                   || (caps.UsagePage == 0x0001 && (caps.Usage == 0x0004 || caps.Usage == 0x0005 || caps.Usage == 0x0008)));
+    }
+    if (pad) {
+      wchar_t wstr[512];
+      for (int n = 0; n < 3; n++) get_string[n](h, wstr, sizeof(wstr));
+    }
+    CloseHandle(h);
+  }
+  SetupDiDestroyDeviceInfoList(set);
+  InterlockedExchange(&s_pad_scan_hid_opens, opens);
+}
+
+static DWORD WINAPI pad_scan_main(void *) {
+  if (const char *stall = getenv("NEWTONIA_TEST_PAD_SCAN_STALL_MS")) Sleep((DWORD)atoi(stall));
+  const HRESULT com = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+  pad_scan_dinput();
+  pad_scan_hid();
+  if (SUCCEEDED(com)) CoUninitialize();
+  InterlockedExchange(&s_pad_scan_took_ms, (LONG)(GetTickCount() - s_pad_scan_started));
+  InterlockedExchange(&s_pad_scan_stage, PAD_SCAN_DONE);
+  return 0;
+}
+
+static void pad_scan_start() {
+  static bool ran = false;
+  if (ran || getenv("SDL_DIRECTINPUT_ENABLED")) return;
+  ran = true;
+  s_pad_scan_started = GetTickCount();
+  s_pad_scan_thread = CreateThread(NULL, 0, pad_scan_main, NULL, 0, NULL);
+}
+
+// True once there is nothing left to wait for: the probe has answered, its
+// deadline has passed, or it never ran.
+static bool pad_scan_settled() {
+  if (!s_pad_scan_thread) return true;
+  if (WaitForSingleObject(s_pad_scan_thread, 0) == WAIT_OBJECT_0) return true;
+  return GetTickCount() - s_pad_scan_started >= PAD_SCAN_DEADLINE_MS;
+}
+
+// Called once, just before SDL's joystick init. Waits out what is left of
+// the deadline, which is nothing when pad_scan_settled() already said so.
+// The answer counts by when the probe gave it, not by when this runs: the
+// first tick after the deadline can be late (a window held in a move or
+// resize loop, a long start-up before the main loop), and a probe that took
+// 5 s but had finished by then says SDL's own scan would take 5 s too.
+static void pad_scan_decide() {
+  pad_scan_start();   // the harness paths come here without main()'s early start
+  if (!s_pad_scan_thread) {
+    startup_trace("controllers: scan probe skipped (SDL_DIRECTINPUT_ENABLED set, or no thread)");
+    return;
+  }
+  const DWORD waited = GetTickCount() - s_pad_scan_started;
+  const DWORD left = waited < PAD_SCAN_DEADLINE_MS ? PAD_SCAN_DEADLINE_MS - waited : 0;
+  const bool finished = WaitForSingleObject(s_pad_scan_thread, left) == WAIT_OBJECT_0;
+  CloseHandle(s_pad_scan_thread);   // the thread itself runs on to its end
+  s_pad_scan_thread = NULL;
+  const bool answered = finished && (DWORD)s_pad_scan_took_ms < PAD_SCAN_DEADLINE_MS;
+  if (answered) {
+    startup_tracef("controllers: scan probe answered in %ld ms (%ld DirectInput devices, %ld HID opens)",
+                   (long)s_pad_scan_took_ms, (long)s_pad_scan_dinput_devices, (long)s_pad_scan_hid_opens);
+    return;
+  }
+  static const char *const stage_names[] =
+    {"starting", "DirectInput8Create", "DirectInput EnumDevices", "the HID device opens", "done"};
+  char stuck[64];
+  if (finished) snprintf(stuck, sizeof(stuck), "answered after %ld ms", (long)s_pad_scan_took_ms);
+  else          snprintf(stuck, sizeof(stuck), "in %s", stage_names[s_pad_scan_stage]);
+  SDL_SetHint(SDL_HINT_DIRECTINPUT_ENABLED, "0");
+  SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI, "0");
+  std::cout << "Controller scan gave no answer in " << PAD_SCAN_DEADLINE_MS << " ms (" << stuck
+            << "); DirectInput and HIDAPI are off for this run, Xbox and Steam Input pads are unaffected"
+            << std::endl;
+  startup_tracef("controllers: scan probe gave no answer in %u ms (%s), DirectInput + HIDAPI off for this run",
+                 (unsigned)PAD_SCAN_DEADLINE_MS, stuck);
+}
+#endif // _WIN32
+
+// The pads present when SDL's controller subsystem comes up: opened here,
+// announced to the StateManager by main() once it exists.
+static void open_startup_controllers() {
+  SDL_JoystickEventState(SDL_ENABLE);
+  int opened = 0;
+  for (int i = 0; i < SDL_NumJoysticks() && opened < LOCAL_PLAYER_CAP; ++i) {
+    if (steam_input_active() && SDL_IsGameController(i)) sdl_probe_steam_handle(i);
+    if (SDL_IsGameController(i) && !pad_sdl_device_is_steam_virtual(i)) {
+      controllers[opened] = SDL_GameControllerOpen(i);
+      if (controllers[opened]) {
+        controller_ids[opened] = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(controllers[opened]));
+        std::cout << "Controller " << opened+1 << ": " << SDL_GameControllerName(controllers[opened])
+                  << " (" << pad_style_name(pad_style_for_id(controller_ids[opened])) << " glyphs)" << std::endl;
+        opened++;
+      } else {
+        std::cout << "Could not open gamecontroller " << i << ": " << SDL_GetError() << std::endl;
+      }
+    }
+  }
+  if(opened == 0 && !steam_input_active()) std::cout << "No controllers found" << std::endl;
+  if(steam_input_active()) std::cout << "Controllers: Steam Input presents its pads; SDL keeps the rest" << std::endl;
+  // The mapping SDL chose for each opened pad — the whole button table
+  // in one line. On a Deck under the gamepad template, LB reached the
+  // game as nothing at all (field, 2026-09-07): the emulated device
+  // carries the Deck's own vid/pid, so whether SDL applied its Deck
+  // mapping or an Xbox one to Steam's virtual pad is the question.
+  for (int i = 0; i < opened; i++) {
+    char *map = SDL_GameControllerMapping(controllers[i]);
+    startup_tracef("controllers: pad %d mapping: %s", i + 1, map ? map : "(none)");
+    if (map) SDL_free(map);
+  }
+  {
+    char line[200];
+    // Steam hides the physical pads behind its virtual ones from SDL games
+    // through this env var; whether it reached this process is the first
+    // question when a pad shows up twice.
+    const char *ign = SDL_getenv("SDL_GAMECONTROLLER_IGNORE_DEVICES");
+    snprintf(line, sizeof(line), "controllers: SDL_GAMECONTROLLER_IGNORE_DEVICES=%s", ign ? ign : "(unset)");
+    startup_trace(line);
+    snprintf(line, sizeof(line), "controllers: SDL_NumJoysticks=%d opened=%d steam_input=%d", SDL_NumJoysticks(), opened,
+             (int)steam_input_active());
+    startup_trace(line);
+    for (int i = 0; i < SDL_NumJoysticks(); i++) {
+      snprintf(line, sizeof(line), "  joystick %d: %s (gamecontroller=%d vid=%04x pid=%04x steam_handle=%llu steam_virtual=%d)", i,
+               SDL_JoystickNameForIndex(i) ? SDL_JoystickNameForIndex(i) : "?", (int)SDL_IsGameController(i),
+#if SDL_VERSION_ATLEAST(2, 0, 6)
+               (unsigned)SDL_JoystickGetDeviceVendor(i), (unsigned)SDL_JoystickGetDeviceProduct(i),
+#else
+               0u, 0u,
+#endif
+               pad_sdl_steam_handle(SDL_JoystickGetDeviceInstanceID(i)),
+               (int)pad_sdl_device_is_steam_virtual(i));
+      startup_trace(line);
+    }
+  }
+}
+
+// may_defer (main() only, Windows only in effect): when the scan probe has
+// not answered yet, bring up audio alone and let the menu run; the tick's
+// pads_deferred_poll() starts the controllers once the probe settles. The
+// harness paths have no such tick, so they wait here as before.
+void init_controllers_and_audio(bool may_defer = false) {
+  bool defer = false;
+#ifdef _WIN32
+  defer = may_defer && !pad_scan_settled();
+  if (!defer) pad_scan_decide();
+  else startup_trace("controllers: scan probe still running, menu first, controllers when it settles");
+#else
+  (void)may_defer;
+#endif
   SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
   SDL_SetHint(SDL_HINT_GAMECONTROLLERCONFIG, "1");
   // STEAMINPUT.md §5 rule 1 — a pad has exactly one owner — is kept per
@@ -1348,7 +1669,7 @@ void init_controllers_and_audio() {
   // Input disabled for it) still arrives through SDL. Silencing SDL
   // wholesale left the second kind with no controller at all (field,
   // 2026-09-06).
-  Uint32 SDL_INIT_FLAGS = SDL_INIT_GAMECONTROLLER;
+  Uint32 SDL_INIT_FLAGS = defer ? SDL_INIT_EVENTS : SDL_INIT_GAMECONTROLLER;
   if(ENABLE_AUDIO) {
     SDL_INIT_FLAGS |= SDL_INIT_AUDIO;
   }
@@ -1371,63 +1692,33 @@ void init_controllers_and_audio() {
       Mix_AllocateChannels(128);
       Mix_ReserveChannels(WorldSound::FIRST_CHANNEL + WorldSound::POOL);
     }
-    SDL_JoystickEventState(SDL_ENABLE);
-    int opened = 0;
-    for (int i = 0; i < SDL_NumJoysticks() && opened < LOCAL_PLAYER_CAP; ++i) {
-      if (steam_input_active() && SDL_IsGameController(i)) sdl_probe_steam_handle(i);
-      if (SDL_IsGameController(i) && !pad_sdl_device_is_steam_virtual(i)) {
-        controllers[opened] = SDL_GameControllerOpen(i);
-        if (controllers[opened]) {
-          controller_ids[opened] = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(controllers[opened]));
-          std::cout << "Controller " << opened+1 << ": " << SDL_GameControllerName(controllers[opened])
-                    << " (" << pad_style_name(pad_style_for_id(controller_ids[opened])) << " glyphs)" << std::endl;
-          opened++;
-        } else {
-          std::cout << "Could not open gamecontroller " << i << ": " << SDL_GetError() << std::endl;
-        }
-      }
-    }
-    if(opened == 0 && !steam_input_active()) std::cout << "No controllers found" << std::endl;
-    if(steam_input_active()) std::cout << "Controllers: Steam Input presents its pads; SDL keeps the rest" << std::endl;
-    // The mapping SDL chose for each opened pad — the whole button table
-    // in one line. On a Deck under the gamepad template, LB reached the
-    // game as nothing at all (field, 2026-09-07): the emulated device
-    // carries the Deck's own vid/pid, so whether SDL applied its Deck
-    // mapping or an Xbox one to Steam's virtual pad is the question.
-    for (int i = 0; i < opened; i++) {
-      char *map = SDL_GameControllerMapping(controllers[i]);
-      startup_tracef("controllers: pad %d mapping: %s", i + 1, map ? map : "(none)");
-      if (map) SDL_free(map);
-    }
-    {
-      char line[200];
-      // Steam hides the physical pads behind its virtual ones from SDL games
-      // through this env var; whether it reached this process is the first
-      // question when a pad shows up twice.
-      const char *ign = SDL_getenv("SDL_GAMECONTROLLER_IGNORE_DEVICES");
-      snprintf(line, sizeof(line), "controllers: SDL_GAMECONTROLLER_IGNORE_DEVICES=%s", ign ? ign : "(unset)");
-      startup_trace(line);
-      snprintf(line, sizeof(line), "controllers: SDL_NumJoysticks=%d opened=%d steam_input=%d", SDL_NumJoysticks(), opened,
-               (int)steam_input_active());
-      startup_trace(line);
-      for (int i = 0; i < SDL_NumJoysticks(); i++) {
-        snprintf(line, sizeof(line), "  joystick %d: %s (gamecontroller=%d vid=%04x pid=%04x steam_handle=%llu steam_virtual=%d)", i,
-                 SDL_JoystickNameForIndex(i) ? SDL_JoystickNameForIndex(i) : "?", (int)SDL_IsGameController(i),
-#if SDL_VERSION_ATLEAST(2, 0, 6)
-                 (unsigned)SDL_JoystickGetDeviceVendor(i), (unsigned)SDL_JoystickGetDeviceProduct(i),
-#else
-                 0u, 0u,
-#endif
-                 pad_sdl_steam_handle(SDL_JoystickGetDeviceInstanceID(i)),
-                 (int)pad_sdl_device_is_steam_virtual(i));
-        startup_trace(line);
-      }
-    }
+    if (defer) s_pads_deferred = true;
+    else open_startup_controllers();
   } else {
     std::cout << "SDL Failed to initialize" << std::endl;
     std::cout << SDL_GetError() << std::endl;
   }
 }
+
+#ifdef _WIN32
+// The deferred half of the start-up, run from the tick: once the probe has
+// answered or run out of time, decide the two hints and bring SDL's
+// controller subsystem up. SDL queues DEVICEADDED for every pad present,
+// so they arrive through check_controller's hot-plug path, as a pad
+// plugged in at this moment would.
+static void pads_deferred_poll() {
+  if (!s_pads_deferred || !pad_scan_settled()) return;
+  s_pads_deferred = false;
+  pad_scan_decide();
+  if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) != 0) {
+    std::cout << "SDL controllers failed to initialize: " << SDL_GetError() << std::endl;
+    return;
+  }
+  SDL_JoystickEventState(SDL_ENABLE);
+  startup_tracef("controllers: started after the menu, SDL_NumJoysticks=%d steam_input=%d",
+                 SDL_NumJoysticks(), (int)steam_input_active());
+}
+#endif
 
 // Which set of GLUT callbacks init() installs. The two offline harnesses run
 // their own minimal frame loops and must NOT get the interactive ones: those
@@ -1603,6 +1894,12 @@ int main(int argc, char* argv[]) {
   // Same deal for the video harness: a replay rendered to a frame or audio
   // stream, before any of the platform services a capture has no use for.
   if (VideoCapture::requested()) return video_main(argc, argv);
+#ifdef _WIN32
+  // Before Steam, the window and GL come up, so its answer is in long
+  // before the controllers are asked for (the slow-controller-scan guard
+  // above init_controllers_and_audio).
+  pad_scan_start();
+#endif
   s_tap_debug = SDL_getenv("NEWTONIA_TAP_DEBUG") != NULL;
   startup_trace("main: past the selftest/harness hooks");
   if (s_tap_debug) tap_debug_note("TAP DEBUG ON");
@@ -1655,7 +1952,7 @@ int main(int argc, char* argv[]) {
     apply_window_mode(launch_mode);
 #endif
   }
-  init_controllers_and_audio();
+  init_controllers_and_audio(true);
   startup_trace("controllers + audio done");
   atexit([]{
 #ifdef _WIN32
