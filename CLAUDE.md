@@ -153,18 +153,26 @@ start on the maintainer's PC with no controller attached (2026-12-14: an RGB
 lighting hub left in its firmware bootloader took 5 s over each first
 question; DirectInput alone 15 s, HIDAPI alone 5 s, both off 5 ms), and the
 same freeze again on any device change mid-game. `pad_scan_start()` makes the same calls on a thread
-of its own early in `main()`, and `init_controllers_and_audio()` gives it
-until `PAD_SCAN_DEADLINE_MS` (1500, counted from the probe's start) before
-SDL's init: an answer in time leaves SDL as it was; no answer sets
+of its own early in `main()`, and nothing waits for it. An answer by the
+time `init_controllers_and_audio(true)` runs (the ordinary PC) leaves the
+start-up as it was. Otherwise the menu comes up without controllers, with a
+LOADING CONTROLLERS line under it (`draw_pads_loading`), and the tick's
+`pads_deferred_poll()` starts SDL's controller subsystem when the probe
+answers or at `PAD_SCAN_DEADLINE_MS` (3000, counted from the probe's start);
+the pads then arrive through `check_controller`'s hot-plug path. A late
+answer starts SDL as it is (its own scan holds the menu for about as long
+as the probe took, and every pad is kept); no answer sets
 `SDL_HINT_DIRECTINPUT_ENABLED=0` and `SDL_HINT_JOYSTICK_HIDAPI=0` for the
-run. SDL's XInput, raw-input and Windows.Gaming.Input drivers stay on, so
+run, because SDL's scan cannot leave the main thread and would freeze such
+a PC again on every plug-in. The shot and video harnesses have no tick and
+wait out the deadline instead. SDL's XInput, raw-input and Windows.Gaming.Input drivers stay on, so
 Xbox pads and the virtual pads Steam Input presents (its default for
 PlayStation and Switch pads) are unaffected; what a stalling PC loses is a
 pad only those two drivers see (a PlayStation or Switch pad read directly,
 an old DirectInput-only pad). `SDL_DIRECTINPUT_ENABLED` set in the
 environment (either value) skips the probe, and `=1` is the old behaviour;
 `NEWTONIA_TEST_PAD_SCAN_STALL_MS=N` makes the probe sleep first, to walk the
-fallback on a healthy PC; `NEWTONIA_TRACE` logs which way it went and, on a
+late answer (under 3000) or the fallback (over it) on a healthy PC; `NEWTONIA_TRACE` logs which way it went and, on a
 stall, which call it was stuck in. Windows-only code: Linux, the Deck and
 macOS never run it.
 
