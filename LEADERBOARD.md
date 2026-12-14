@@ -679,7 +679,7 @@ trust store to borrow from. Four parts:
 
 1. **`patches/libdatachannel-ws-ca-cert.patch`** (9 lines). Upstream exposes
    `caCertificatePemFile` only on the C++ `WebSocketConfiguration`; the game
-   speaks the C API, whose `rtcWsConfiguration` has no CA field on v0.24.5 or
+   speaks the C API, whose `rtcWsConfiguration` has no CA field on v0.24.9 or
    master (`capi.cpp` maps six fields and skips this one). The patch adds the
    field, maps it, and relaxes the `#ifdef _WIN32` block to fall back to
    unverified only when NO CA was supplied — Windows lacks a *trust store*

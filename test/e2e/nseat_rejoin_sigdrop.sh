@@ -94,12 +94,25 @@ env $(pilot_env 1) NEWTONIA_NET_TEST_CAND_HOLD_MS=6000 \
 PA=$!; ROOM_PIDS[1]=$PA
 wait_host "left signalling after .* not connected yet - keeping it" 20 ||
   room_fail "HOST NEVER SAW THE LEAVE MID-CONNECT" host
+# Which seat each pilot comes back to is the door's choice, not the
+# driver's: it serves the parked seats in the order they were lost, and one
+# kill -9 of both joiners leaves that order to whose last INPUT landed
+# first. PILOT1 holds the seat this attempt is for (SA), PILOT2 gets the
+# other (SB). Assuming 2 then 3 failed both attempts of a CI run on
+# 2026-12-14, with the host reporting "player 2 lost" for PILOT2.
+SA=$(sed -n 's/.*rejoin attempt for seat \([0-9]\): its joiner .* keeping it.*/\1/p' \
+     "$OUT/host.log" | head -1)
+case "$SA" in
+  2) SB=3 ;;
+  3) SB=2 ;;
+  *) room_fail "NO SEAT ON THE KEPT ATTEMPT ('$SA')" host ;;
+esac
 echo "== PILOT2 knocks while PILOT1's attempt is still connecting"
 env $(pilot_env 2) "$ROOT/newtonia" +connect "$ROOM_CODE" \
     > "$OUT/rejoinerB.log" 2>&1 &
 PB=$!; ROOM_PIDS[2]=$PB
-wait_host "player 2 rejoined" 40 || room_fail "PILOT1 NEVER REJOINED" host
-wait_host "player 3 rejoined" 60 || room_fail "PILOT2 NEVER REJOINED" host
+wait_host "player $SA rejoined" 40 || room_fail "PILOT1 NEVER REJOINED" host
+wait_host "player $SB rejoined" 60 || room_fail "PILOT2 NEVER REJOINED" host
 room_alive
 grep -aq "abandoned by its joiner\|dropping the stale adoption" "$OUT/host.log" &&
   room_fail "ANOTHER PILOT'S ARRIVAL TORE DOWN A LIVE ATTEMPT" host
@@ -112,30 +125,30 @@ else
   grep -aq "is pilot 'PILOT2', not 'PILOT1'" "$OUT/host.log" ||
     room_fail "THE RESOLVER NEVER RAN" host
 fi
-echo "both back, PILOT1 on its first attempt"
+echo "both back (PILOT1 seat $SA, PILOT2 seat $SB), PILOT1 on its first attempt"
 
 echo "== SIGKILL PILOT2 again; its next rejoin gives up its first attempt"
 kill -9 "$PB"; wait "$PB" 2>/dev/null
 ROOM_PIDS[2]=
-LOSSES=$(grep -ac "player 3 lost - room" "$OUT/host.log")
+LOSSES=$(grep -ac "player $SB lost - room" "$OUT/host.log")
 for _ in $(seq 1 45); do
-  [ "$(grep -ac "player 3 lost - room" "$OUT/host.log")" -gt "$LOSSES" ] && break
+  [ "$(grep -ac "player $SB lost - room" "$OUT/host.log")" -gt "$LOSSES" ] && break
   sleep 1
 done
-[ "$(grep -ac "player 3 lost - room" "$OUT/host.log")" -gt "$LOSSES" ] ||
-  room_fail "SECOND SEAT 3 LOSS NEVER DETECTED" host
+[ "$(grep -ac "player $SB lost - room" "$OUT/host.log")" -gt "$LOSSES" ] ||
+  room_fail "SECOND SEAT $SB LOSS NEVER DETECTED" host
 sleep 2
-REJOINS=$(grep -ac "player 3 rejoined" "$OUT/host.log")
+REJOINS=$(grep -ac "player $SB rejoined" "$OUT/host.log")
 START=$(date +%s)
 env $(pilot_env 2) NEWTONIA_NET_TEST_RELAY_FAIL_ONCE=1 \
     "$ROOT/newtonia" +connect "$ROOM_CODE" > "$OUT/rejoinerC.log" 2>&1 &
 PC=$!; ROOM_PIDS[2]=$PC
 for _ in $(seq 1 45); do
-  [ "$(grep -ac "player 3 rejoined" "$OUT/host.log")" -gt "$REJOINS" ] && break
+  [ "$(grep -ac "player $SB rejoined" "$OUT/host.log")" -gt "$REJOINS" ] && break
   sleep 1
 done
 ELAPSED=$(( $(date +%s) - START ))
-[ "$(grep -ac "player 3 rejoined" "$OUT/host.log")" -gt "$REJOINS" ] ||
+[ "$(grep -ac "player $SB rejoined" "$OUT/host.log")" -gt "$REJOINS" ] ||
   room_fail "THE RETRY NEVER REJOINED" host
 grep -aq "joining room $ROOM_CODE again" "$OUT/rejoinerC.log" ||
   room_fail "NO RETRY" rejoinerC

@@ -68,7 +68,7 @@ jobs:
                     echo "attempt $i failed; retrying in $((i*20))s"; sleep $((i*20))
                     if [ -n "${CLEAN:-}" ]; then rm -rf $CLEAN; fi; done; }
           mkdir netplay-deps
-          CLEAN=netplay-deps/libdatachannel try git clone --branch v0.24.5 --depth 1 --recurse-submodules --shallow-submodules \
+          CLEAN=netplay-deps/libdatachannel try git clone --branch v0.24.9 --depth 1 --recurse-submodules --shallow-submodules \
             https://github.com/paullouisageneau/libdatachannel.git netplay-deps/libdatachannel
           # WS CA patch (LEADERBOARD.md S1): the C API gains caCertificatePemFile,
           # without which the credential-carrying sockets cannot verify anything.

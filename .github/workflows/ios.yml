@@ -41,7 +41,7 @@ jobs:
             SDL2_mixer
             libdatachannel
             netlibs
-          key: ios-sim-deps-v1-min15.0-sdl2.32.10-mix2.8.2-mbedtls3.6.6-ldc0.24.5-${{ hashFiles('newtonia/xbox/mbedtls_user_config.h', 'newtonia/patches/*.patch') }}
+          key: ios-sim-deps-v1-min15.0-sdl2.32.10-mix2.8.2-mbedtls3.6.6-ldc0.24.9-${{ hashFiles('newtonia/xbox/mbedtls_user_config.h', 'newtonia/patches/*.patch') }}
 
       # Network fetches retry with backoff, wiping partial state between
       # attempts — one transient GitHub 503 wave took out four workflow
@@ -139,7 +139,7 @@ jobs:
           cmake --build mbedtls/build-ios-sim -j3
           cmake --install mbedtls/build-ios-sim
 
-          CLEAN=libdatachannel try git clone --branch v0.24.5 --depth 1 --recurse-submodules --shallow-submodules \
+          CLEAN=libdatachannel try git clone --branch v0.24.9 --depth 1 --recurse-submodules --shallow-submodules \
             https://github.com/paullouisageneau/libdatachannel.git libdatachannel
           # WS CA patch (LEADERBOARD.md S1): the C API gains caCertificatePemFile,
           # without which the credential-carrying sockets cannot verify anything.

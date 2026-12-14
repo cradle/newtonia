@@ -113,9 +113,16 @@ if(NEWTONIA_NET)
     # caCertificatePemFile only on the C++ configuration, and the game speaks
     # the C API. Without it net_tls.cpp's callers do not compile — a loud
     # failure, which is the one we want if this step is ever skipped.
+    # The source dir carries the tag. The patches edit files inside the
+    # libjuice SUBMODULE, and on a pin bump git refuses to move a submodule
+    # with local edits (the update step's stash covers the parent repo
+    # only), so an existing build tree failed in the update step, before
+    # the patch commands ever ran. A new tag gets a fresh clone instead.
+    set(NEWTONIA_LDC_TAG v0.24.9)   # keep in lockstep with xbox/CMakeLists.txt and build_netplay_deps.sh
     FetchContent_Declare(libdatachannel
         GIT_REPOSITORY https://github.com/paullouisageneau/libdatachannel.git
-        GIT_TAG        v0.24.5
+        GIT_TAG        ${NEWTONIA_LDC_TAG}
+        SOURCE_DIR     "${FETCHCONTENT_BASE_DIR}/libdatachannel-${NEWTONIA_LDC_TAG}-src"
         PATCH_COMMAND ${CMAKE_COMMAND}
             -DPATCH=${CMAKE_CURRENT_SOURCE_DIR}/patches/libdatachannel-ws-ca-cert.patch
             -DREPO=<SOURCE_DIR>

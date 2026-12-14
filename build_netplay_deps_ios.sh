@@ -7,7 +7,7 @@
 # Then wire the Xcode project (see ios/README.md): add NEWTONIA_NET_RTC=1
 # to GCC_PREPROCESSOR_DEFINITIONS, the libdatachannel include dir to
 # HEADER_SEARCH_PATHS, and every .a from the prefix to the link phase.
-# Pins match every other platform: MbedTLS v3.6.6, libdatachannel v0.24.5.
+# Pins match every other platform: MbedTLS v3.6.6, libdatachannel v0.24.9.
 set -e
 
 KIND="${1:-device}"
@@ -37,8 +37,8 @@ cmake -S "$SRC/mbedtls" -B "$SRC/mbedtls/build" "${IOSFLAGS[@]}" \
 cmake --build "$SRC/mbedtls/build" -j"$(sysctl -n hw.logicalcpu)"
 cmake --install "$SRC/mbedtls/build"
 
-echo "== libdatachannel v0.24.5 ($KIND)"
-git clone --branch v0.24.5 --depth 1 --recurse-submodules --shallow-submodules \
+echo "== libdatachannel v0.24.9 ($KIND)"
+git clone --branch v0.24.9 --depth 1 --recurse-submodules --shallow-submodules \
   https://github.com/paullouisageneau/libdatachannel.git "$SRC/libdatachannel"
 # WS CA patch — see build_netplay_deps.sh's copy (LEADERBOARD.md S1).
 git -C "$SRC/libdatachannel" apply "$ROOT/patches/libdatachannel-ws-ca-cert.patch"

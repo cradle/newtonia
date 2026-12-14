@@ -22,7 +22,7 @@ fi
 
 ROOT="$PWD"
 PREFIX="${1:-$PWD/netplay-libs}"
-TAG=v0.24.5           # keep in lockstep with xbox/CMakeLists.txt (see NETPLAY.md)
+TAG=v0.24.9           # keep in lockstep with xbox/CMakeLists.txt (see NETPLAY.md)
 MBEDTLS_TAG=v3.6.6    # same pin as the Windows FetchContent build
 # macOS deployment target — the SAME floor as the game (Makefile OSX_MIN,
 # the two macOS workflows) and the SDL stack (build_sdl_deps_macos.sh).
