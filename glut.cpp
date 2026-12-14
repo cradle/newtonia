@@ -1337,7 +1337,164 @@ void isVisible(int state) {
   }
 }
 
+#ifdef _WIN32
+// ---- Slow-controller-scan guard --------------------------------------------
+// SDL's joystick init runs on this thread, after the window is up, and two
+// of its Windows drivers walk every HID device on the PC: DirectInput
+// (IDirectInput8 create + EnumDevices) and HIDAPI (a CreateFile on each
+// device). On some PCs one device makes each open hang for five seconds,
+// so the player sat on a white window: 15 s on the maintainer's PC with no
+// controller attached at all (DirectInput8Create 5 s + EnumDevices 10 s;
+// HIDAPI alone another 5 s; both off, 5 ms; 2026-12-14). SDL's own source
+// says of DirectInput "can take a minute even with no controllers" and
+// offers only switches. Both scans also run again on every device change,
+// so such a PC froze mid-game on a hot-plug too.
+//
+// So the same calls are made first on a thread of their own, started early
+// in main(), and init_controllers_and_audio() gives that thread until
+// PAD_SCAN_DEADLINE_MS after its start. An answer in time (the ordinary PC:
+// tens of milliseconds, over before the window exists) leaves SDL exactly
+// as it was. No answer switches those two drivers off for this run
+// (SDL_HINT_DIRECTINPUT_ENABLED, SDL_HINT_JOYSTICK_HIDAPI). SDL's XInput,
+// raw-input and Windows.Gaming.Input drivers do not open devices that way
+// and stay on, so Xbox pads and the virtual pads Steam Input presents (its
+// default for PlayStation and Switch pads) work as before; what is lost, on
+// a PC where waiting for it cost the stall, is a pad only those two drivers
+// see: a PlayStation or Switch pad read directly, or an old DirectInput-only
+// pad. The thread is left to finish by itself; it touches only its own
+// objects and the numbers below.
+//
+// SDL_DIRECTINPUT_ENABLED in the environment (either value) is the player's
+// own decision and skips the probe: =1 is the old behaviour, stall and all.
+// NEWTONIA_TEST_PAD_SCAN_STALL_MS=N makes the probe sleep N ms first, to
+// walk the fallback on a healthy PC.
+#ifndef DIRECTINPUT_VERSION
+#define DIRECTINPUT_VERSION 0x0800
+#endif
+#include <dinput.h>
+#include <setupapi.h>
+
+static const DWORD PAD_SCAN_DEADLINE_MS = 1500;
+enum { PAD_SCAN_IDLE = 0, PAD_SCAN_DINPUT_CREATE, PAD_SCAN_DINPUT_ENUM, PAD_SCAN_HID, PAD_SCAN_DONE };
+static HANDLE        s_pad_scan_thread = NULL;
+static DWORD         s_pad_scan_started = 0;          // GetTickCount at start
+static volatile LONG s_pad_scan_stage = PAD_SCAN_IDLE;
+static volatile LONG s_pad_scan_took_ms = 0;
+static volatile LONG s_pad_scan_dinput_devices = 0;
+static volatile LONG s_pad_scan_hid_opens = 0;
+
+static BOOL CALLBACK pad_scan_count(const DIDEVICEINSTANCEW *, void *ctx) {
+  ++*static_cast<LONG *>(ctx);
+  return DIENUM_CONTINUE;
+}
+
+// What SDL_DINPUT_JoystickInit + its first detect do.
+static void pad_scan_dinput() {
+  // Loaded by name and the interface id spelled out, so this adds nothing
+  // to any link line (dinput8 / dxguid).
+  static const GUID iid_dinput8w =
+    {0xBF798031, 0x483A, 0x4DA2, {0xAA, 0x99, 0x5D, 0x64, 0xED, 0x36, 0x97, 0x00}};
+  typedef HRESULT (WINAPI *CreateFn)(HINSTANCE, DWORD, REFIID, void **, IUnknown *);
+  HMODULE dll = LoadLibraryA("dinput8.dll");
+  CreateFn create = dll ? (CreateFn)(void *)GetProcAddress(dll, "DirectInput8Create") : NULL;
+  IDirectInput8W *di = NULL;
+  LONG count = 0;
+  InterlockedExchange(&s_pad_scan_stage, PAD_SCAN_DINPUT_CREATE);
+  if (create && SUCCEEDED(create(GetModuleHandle(NULL), DIRECTINPUT_VERSION, iid_dinput8w,
+                                 (void **)&di, NULL)) && di) {
+    InterlockedExchange(&s_pad_scan_stage, PAD_SCAN_DINPUT_ENUM);
+    di->EnumDevices(DI8DEVCLASS_GAMECTRL, pad_scan_count, &count, DIEDFL_ATTACHEDONLY);
+    di->Release();
+  }
+  InterlockedExchange(&s_pad_scan_dinput_devices, count);
+}
+
+// What SDL's hid_enumerate does (src/hidapi/windows/hid.c): every present
+// HID interface that is not an XInput one ("&ig_") and has a driver bound
+// is opened for read and write, shared.
+static void pad_scan_hid() {
+  static const GUID hid_class =
+    {0x4D1E55B2, 0xF16F, 0x11CF, {0x88, 0xCB, 0x00, 0x11, 0x11, 0x00, 0x00, 0x30}};
+  InterlockedExchange(&s_pad_scan_stage, PAD_SCAN_HID);
+  HDEVINFO set = SetupDiGetClassDevsA(&hid_class, NULL, NULL, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
+  if (set == INVALID_HANDLE_VALUE) return;
+  LONG opens = 0;
+  for (DWORD i = 0; ; i++) {
+    SP_DEVICE_INTERFACE_DATA iface;
+    iface.cbSize = sizeof(iface);
+    if (!SetupDiEnumDeviceInterfaces(set, NULL, &hid_class, i, &iface)) break;
+    union { SP_DEVICE_INTERFACE_DETAIL_DATA_A detail; char room[1024]; } buf;
+    buf.detail.cbSize = sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_A);
+    SP_DEVINFO_DATA info;
+    info.cbSize = sizeof(info);
+    if (!SetupDiGetDeviceInterfaceDetailA(set, &iface, &buf.detail, sizeof(buf) - 1, NULL, &info)) continue;
+    buf.room[sizeof(buf.room) - 1] = '\0';
+    const char *path = buf.detail.DevicePath;
+    if (strstr(path, "&ig_")) continue;
+    char text[256];
+    if (!SetupDiGetDeviceRegistryPropertyA(set, &info, SPDRP_CLASS, NULL, (PBYTE)text, sizeof(text), NULL)
+        || strcmp(text, "HIDClass") != 0) continue;
+    if (!SetupDiGetDeviceRegistryPropertyA(set, &info, SPDRP_DRIVER, NULL, (PBYTE)text, sizeof(text), NULL)) continue;
+    HANDLE h = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                           NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+    opens++;
+    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+  }
+  SetupDiDestroyDeviceInfoList(set);
+  InterlockedExchange(&s_pad_scan_hid_opens, opens);
+}
+
+static DWORD WINAPI pad_scan_main(void *) {
+  const DWORD t0 = GetTickCount();
+  if (const char *stall = getenv("NEWTONIA_TEST_PAD_SCAN_STALL_MS")) Sleep((DWORD)atoi(stall));
+  const HRESULT com = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+  pad_scan_dinput();
+  pad_scan_hid();
+  if (SUCCEEDED(com)) CoUninitialize();
+  InterlockedExchange(&s_pad_scan_took_ms, (LONG)(GetTickCount() - t0));
+  InterlockedExchange(&s_pad_scan_stage, PAD_SCAN_DONE);
+  return 0;
+}
+
+static void pad_scan_start() {
+  if (s_pad_scan_thread || getenv("SDL_DIRECTINPUT_ENABLED")) return;
+  s_pad_scan_started = GetTickCount();
+  s_pad_scan_thread = CreateThread(NULL, 0, pad_scan_main, NULL, 0, NULL);
+}
+
+// Called once, just before SDL's joystick init.
+static void pad_scan_decide() {
+  pad_scan_start();   // the harness paths come here without main()'s early start
+  if (!s_pad_scan_thread) {
+    startup_trace("controllers: scan probe skipped (SDL_DIRECTINPUT_ENABLED set, or no thread)");
+    return;
+  }
+  const DWORD waited = GetTickCount() - s_pad_scan_started;
+  const DWORD left = waited < PAD_SCAN_DEADLINE_MS ? PAD_SCAN_DEADLINE_MS - waited : 0;
+  const bool answered = WaitForSingleObject(s_pad_scan_thread, left) == WAIT_OBJECT_0;
+  CloseHandle(s_pad_scan_thread);   // the thread itself runs on to its end
+  if (answered) {
+    startup_tracef("controllers: scan probe answered in %ld ms (%ld DirectInput devices, %ld HID opens)",
+                   (long)s_pad_scan_took_ms, (long)s_pad_scan_dinput_devices, (long)s_pad_scan_hid_opens);
+    return;
+  }
+  static const char *const stage_names[] =
+    {"starting", "DirectInput8Create", "DirectInput EnumDevices", "the HID device opens", "done"};
+  const char *stuck = stage_names[s_pad_scan_stage];
+  SDL_SetHint(SDL_HINT_DIRECTINPUT_ENABLED, "0");
+  SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI, "0");
+  std::cout << "Controller scan gave no answer in " << PAD_SCAN_DEADLINE_MS << " ms (in " << stuck
+            << "); DirectInput and HIDAPI are off for this run, Xbox and Steam Input pads are unaffected"
+            << std::endl;
+  startup_tracef("controllers: scan probe gave no answer in %u ms (in %s), DirectInput + HIDAPI off for this run",
+                 (unsigned)PAD_SCAN_DEADLINE_MS, stuck);
+}
+#endif // _WIN32
+
 void init_controllers_and_audio() {
+#ifdef _WIN32
+  pad_scan_decide();
+#endif
   SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
   SDL_SetHint(SDL_HINT_GAMECONTROLLERCONFIG, "1");
   // STEAMINPUT.md §5 rule 1 — a pad has exactly one owner — is kept per
@@ -1603,6 +1760,12 @@ int main(int argc, char* argv[]) {
   // Same deal for the video harness: a replay rendered to a frame or audio
   // stream, before any of the platform services a capture has no use for.
   if (VideoCapture::requested()) return video_main(argc, argv);
+#ifdef _WIN32
+  // Before Steam, the window and GL come up, so its answer is in long
+  // before the controllers are asked for (the slow-controller-scan guard
+  // above init_controllers_and_audio).
+  pad_scan_start();
+#endif
   s_tap_debug = SDL_getenv("NEWTONIA_TAP_DEBUG") != NULL;
   startup_trace("main: past the selftest/harness hooks");
   if (s_tap_debug) tap_debug_note("TAP DEBUG ON");
