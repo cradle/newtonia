@@ -84,7 +84,7 @@ agent still pairs its own socket with every remote candidate, so a
 relay-only player could send directly to the peer's TURN allocation and the
 peer would learn their address. The patch passes the policy down as
 `juice_config_t::relay_only` and drops those pairs (`NEWTONIA_NET_RELAY_ONLY`
-builds depend on it). A third libjuice change, in its own file
+builds depend on it). It also carries a one-line fix to `WebSocket::outgoing`, which checked a snapshot of the transport and then sent through the member a remote disconnect can null (fixed on upstream master, not on the v0.24 branch; drop it when the pin has it). A third libjuice change, in its own file
 `patches/libjuice-turn-release.patch` (applied after the first by every
 same path; separate so an already-populated dependency tree takes it by
 itself), releases a closed

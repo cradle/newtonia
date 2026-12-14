@@ -37,10 +37,21 @@ index 80047fb..2803815 100644
  	if (config.enableIceUdpMux) {
  		PLOG_DEBUG << "Enabling ICE UDP mux";
 diff --git a/src/impl/websocket.cpp b/src/impl/websocket.cpp
-index f1cc27f..68a5a14 100644
+index f1cc27f..1439383 100644
 --- a/src/impl/websocket.cpp
 +++ b/src/impl/websocket.cpp
-@@ -380,7 +380,11 @@ shared_ptr<TlsTransport> WebSocket::initTlsTransport() {
+@@ -186,7 +186,9 @@ bool WebSocket::outgoing(message_ptr message) {
+ 	if (message->size() > maxMessageSize())
+ 		throw std::runtime_error("Message size exceeds limit");
+ 
+-	return mWsTransport->send(message);
++	// Send through the snapshot checked above: a remote disconnect can swap
++	// the member for null after that check (upstream master does the same).
++	return transport->send(message);
+ }
+ 
+ void WebSocket::incoming(message_ptr message) {
+@@ -380,7 +382,11 @@ shared_ptr<TlsTransport> WebSocket::initTlsTransport() {
  		bool verify = tlsHost.has_value() && !config.disableTlsVerification;
  
  #ifdef _WIN32
