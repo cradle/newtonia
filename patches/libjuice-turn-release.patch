@@ -1,12 +1,12 @@
 Releases a closed connection's TURN allocation and retries an Allocate
 answered 437 (Allocation Mismatch). Applies ON TOP of
 libdatachannel-ws-ca-cert.patch (both touch deps/libjuice/src/agent.c), to
-libdatachannel v0.24.5. Kept as its own file so a source tree that already
+libdatachannel v0.24.9 (libjuice v1.7.6). Kept as its own file so a source tree that already
 holds the first patch takes this one by itself (cmake/apply_patch.cmake
 checks each patch separately). Re-check every hunk on a libdatachannel bump.
 
 diff --git a/deps/libjuice/src/agent.c b/deps/libjuice/src/agent.c
-index 6ed217b..4285dc6 100644
+index 955f4c5..be054ed 100644
 --- a/deps/libjuice/src/agent.c
 +++ b/deps/libjuice/src/agent.c
 @@ -158,6 +158,43 @@ error:
@@ -69,7 +69,7 @@ index 6ed217b..4285dc6 100644
  					entry->turn = calloc(1, sizeof(agent_turn_state_t));
  					if (!entry->turn) {
  						JLOG_ERROR("Memory allocation for TURN state failed");
-@@ -1940,6 +1979,18 @@ int agent_process_turn_allocate(juice_agent_t *agent, const stun_message_t *msg,
+@@ -1972,6 +2011,18 @@ int agent_process_turn_allocate(juice_agent_t *agent, const stun_message_t *msg,
  			entry->record = msg->alternate_server;
  			agent_arm_transmission(agent, entry, 0);
  
@@ -89,7 +89,7 @@ index 6ed217b..4285dc6 100644
  			if (msg->error_code != STUN_ERROR_INTERNAL_VALIDATION_FAILED)
  				JLOG_WARN("Got TURN %s error response, code=%u",
 diff --git a/deps/libjuice/src/agent.h b/deps/libjuice/src/agent.h
-index bccdde3..608e340 100644
+index 0a4fa11..45de241 100644
 --- a/deps/libjuice/src/agent.h
 +++ b/deps/libjuice/src/agent.h
 @@ -57,6 +57,8 @@
@@ -101,7 +101,7 @@ index bccdde3..608e340 100644
  #define TURN_LIFETIME 600000                        // msecs (10 min)
  #define TURN_REFRESH_PERIOD (TURN_LIFETIME - 60000) // msecs (lifetime - 1 min)
  
-@@ -121,6 +123,7 @@ typedef struct agent_stun_entry {
+@@ -123,6 +125,7 @@ typedef struct agent_stun_entry {
  	// TURN
  	agent_turn_state_t *turn;
  	unsigned int turn_redirections;

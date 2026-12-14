@@ -196,7 +196,7 @@ if(NEWTONIA_NET)
     # WS CA patch — see the root CMakeLists' copy (LEADERBOARD.md S1).
     FetchContent_Declare(libdatachannel
         GIT_REPOSITORY https://github.com/paullouisageneau/libdatachannel.git
-        GIT_TAG        v0.24.5
+        GIT_TAG        v0.24.9
         PATCH_COMMAND ${CMAKE_COMMAND}
             -DPATCH=${CMAKE_SOURCE_DIR}/../patches/libdatachannel-ws-ca-cert.patch
             -DREPO=<SOURCE_DIR>

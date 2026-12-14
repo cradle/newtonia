@@ -144,7 +144,7 @@ jobs:
           cmake --build mbedtls/build-ios -j3
           cmake --install mbedtls/build-ios
 
-          CLEAN=libdatachannel try git clone --branch v0.24.5 --depth 1 --recurse-submodules --shallow-submodules \
+          CLEAN=libdatachannel try git clone --branch v0.24.9 --depth 1 --recurse-submodules --shallow-submodules \
             https://github.com/paullouisageneau/libdatachannel.git libdatachannel
           # WS CA patch (LEADERBOARD.md S1): the C API gains caCertificatePemFile,
           # without which the credential-carrying sockets cannot verify anything.

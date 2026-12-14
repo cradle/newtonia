@@ -10,7 +10,7 @@ Working doc for the netplay effort. The full approved plan is reproduced in the 
 - **M1 platforms**: Windows (xbox/CMakeLists.txt GDK Desktop) + web. Other platforms compile the seam disabled (`NEWTONIA_NET_RTC` defined only by xbox CMake; web keys off `__EMSCRIPTEN__`; console smoke/Android/iOS get empty TUs).
 - **Client sync**: snapshot-driven + local extrapolation (no lockstep — `rand()` is host-only authority). Asteroids get `uint32_t net_id` for cross-snapshot matching; local ship lerp-corrected (~0.35/snapshot); pickups rebuilt per snapshot.
 - **Save protection**: all save paths (`save_progress`, death save, game-over delete) hard-gated off when `net_mode_ != Off`. Intro states suppressed online (2 s banner instead). `focus_lost` doesn't auto-pause online.
-- **Pins**: MbedTLS `v3.6.6`, libdatachannel `v0.24.5` (verified to exist via ls-remote 2026-07-04).
+- **Pins**: MbedTLS `v3.6.6`, libdatachannel `v0.24.9` (bumped from `v0.24.5` on 2026-12-14; both patch files regenerated against it).
 
 ## Phase status
 
