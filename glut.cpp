@@ -714,7 +714,7 @@ static void draw_pads_loading() {
   mat4_ortho(ortho, (float)-w, (float)w, (float)-h, (float)h, -1.0f, 1.0f);
   gles2_set_vp(ortho);
   float top = h / Typer::scale;
-  Typer::draw_centered(0, -top * 0.9f, "LOADING CONTROLLERS", 12);
+  Typer::draw_centered(0, -top * 0.9f, "LOADING CONTROLLERS", 18);
 }
 
 #ifdef __linux__
