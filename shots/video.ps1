@@ -62,7 +62,7 @@ $exe = $null
 if (Test-Path .\newtonia.exe) { $exe = (Resolve-Path .\newtonia.exe).Path }
 if (-not $exe) {
   Write-Error ("video.ps1: newtonia.exe not found. Build it in an MSYS2 " +
-    "MINGW64 shell (make NETPLAY=0 -j8), or take the Windows workflow's " +
+    "UCRT64 shell (make NETPLAY=0 -j8), or take the Windows workflow's " +
     "artifact from a green run. With neither, the 'Render replay video' " +
     "workflow does the whole job in CI and hands back an mp4 - no local " +
     "toolchain at all.")
@@ -77,7 +77,7 @@ if (-not $exe) {
 $img = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($exe))
 if ($img.IndexOf("NEWTONIA_VIDEO_REPLAY") -lt 0) {
   Write-Error ("video.ps1: this newtonia.exe predates the video harness - it " +
-    "would just open the game. Rebuild it after pulling: in an MSYS2 MINGW64 " +
+    "would just open the game. Rebuild it after pulling: in an MSYS2 UCRT64 " +
     "shell, 'make NETPLAY=0 -j8'.")
   exit 1
 }
@@ -147,6 +147,7 @@ function Resolve-Ffmpeg {
   $onPath = Get-Command ffmpeg -ErrorAction SilentlyContinue
   if ($onPath) { return $onPath.Source }
   $candidates = @(
+    "C:\msys64\ucrt64\bin\ffmpeg.exe",
     "C:\msys64\mingw64\bin\ffmpeg.exe",
     "$env:LOCALAPPDATA\Microsoft\WinGet\Links\ffmpeg.exe",
     "$env:ProgramData\chocolatey\bin\ffmpeg.exe",

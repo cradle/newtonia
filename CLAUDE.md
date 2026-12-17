@@ -115,15 +115,15 @@ brew install cmake openssl@3                    # only for ./build_netplay_deps.
 ```
 GLUT ships with Xcode Command Line Tools (`xcode-select --install`).
 
-#### Windows (MSYS2/MinGW64)
+#### Windows (MSYS2/UCRT64)
 One-time setup (installs MSYS2 via winget, all packages, netplay deps, and
 builds + selftests; idempotent, safe to re-run):
 ```powershell
 ./setup_windows_build.ps1                # add -SkipNetplay for a plain build
 ```
-Day-to-day, from the **MSYS2 MINGW64** shell (not "MSYS2 MSYS" — only
-MINGW64 has g++/SDL on PATH), or from PowerShell via
-`$env:MSYSTEM='MINGW64'; C:\msys64\usr\bin\bash.exe -lc 'cd "$PWD" && make -j8'`:
+Day-to-day, from the **MSYS2 UCRT64** shell (not "MSYS2 MSYS" — only
+UCRT64 has g++/SDL on PATH; MSYS2 deprecated `MINGW64` and dropped `mingw-w64-x86_64-freeglut`), or from PowerShell via
+`$env:MSYSTEM='UCRT64'; C:\msys64\usr\bin\bash.exe -lc 'cd "$PWD" && make -j8'`:
 ```sh
 make -j8              # netplay build, the default (needs ./netplay-libs — see below)
 make NETPLAY=0 -j8    # plain netless build

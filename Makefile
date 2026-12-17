@@ -11,8 +11,8 @@ ifeq ($(UNAME), Darwin)
   CFLAGS += -DGL_SILENCE_DEPRECATION -Wno-char-subscripts
   ALL_SRCS := $(filter-out $(ANDROID_SRCS),$(wildcard *.cpp) $(wildcard */*.cpp))
 else ifneq (,$(findstring _NT,$(UNAME)))
-  # Windows (MSYS2 MINGW64 shell) — mirrors .github/workflows/windows.yml:
-  # static link so newtonia.exe runs without mingw64 DLLs on PATH.
+  # Windows (MSYS2 UCRT64 shell) — mirrors .github/workflows/windows.yml:
+  # static link so newtonia.exe runs without MSYS2 DLLs on PATH.
   CFLAGS += -D_USE_MATH_DEFINES -DFREEGLUT_STATIC
   LIBS = -static $(shell pkg-config --libs --static sdl2 SDL2_mixer freeglut) \
          -lopengl32 -lglu32
@@ -57,7 +57,7 @@ make NETPLAY=0)
   endif
   CFLAGS += -DNEWTONIA_NET_RTC -I$(NETPLAY_PREFIX)/include
   ifneq (,$(findstring _NT,$(UNAME)))
-    # Windows (MSYS2 MINGW64) — mirrors .github/workflows/windows.yml: static
+    # Windows (MSYS2 UCRT64) — mirrors .github/workflows/windows.yml: static
     # libdatachannel + vendored libjuice/usrsctp archives ("--start-group"
     # resolves their circular references), msys2's static OpenSSL, and the
     # Winsock/crypto system libs. RTC_STATIC stops rtc.h declaring dllimport
@@ -515,7 +515,7 @@ ifeq ($(UNAME), Darwin)
   STEAM_SDK_LIB = $(STEAM_SDK)/redistributable_bin/osx/libsteam_api.dylib
   STEAM_LINK = -L. -lsteam_api
 else ifneq (,$(findstring _NT,$(UNAME)))
-  # Windows (MSYS2 MINGW64): the SDK ships steam_api64.dll. MinGW's linker
+  # Windows (MSYS2 UCRT64): the SDK ships steam_api64.dll. MinGW's linker
   # links directly against the DLL — no gendef/dlltool import library needed
   # — and the DLL rides beside newtonia-steam.exe at runtime (copied by the
   # $(STEAM_RUNTIME) rule below). The Windows _NT netplay branch above already

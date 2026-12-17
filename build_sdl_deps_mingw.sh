@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 # Builds static SDL2 + SDL2_mixer from pinned source for the Windows
-# (MSYS2 MINGW64) builds, and installs them into the MINGW64 prefix so
-# `pkg-config sdl2 SDL2_mixer` and `sdl2-config` find them exactly where the
-# old pacman packages put them.
+# (MSYS2 UCRT64) builds, and installs them into the active MSYS2 prefix
+# ($MINGW_PREFIX, defaulting to /ucrt64) so `pkg-config sdl2 SDL2_mixer` and
+# `sdl2-config` find them where pacman packages live.
 #
-#   ./build_sdl_deps_mingw.sh            # installs into /mingw64
+#   ./build_sdl_deps_mingw.sh            # installs into $MINGW_PREFIX (/ucrt64)
 #   ./build_sdl_deps_mingw.sh <prefix>   # anywhere else
 #
-# Why not pacman: on 2026-11-09 MSYS2's mingw-w64-x86_64-SDL2_mixer started
-# depending on sdl2-compat, which conflicts with (and so displaces) the real
-# SDL2 package. sdl2-compat is a shim that loads SDL3 at run time and ships no
-# static libSDL2.a, so the fully static newtonia.exe stopped linking
-# ("cannot find -lSDL2") on windows.yml and on deploy-steam's Windows job.
+# Why not pacman: on 2026-11-09 MSYS2's SDL2_mixer started depending on
+# sdl2-compat, which conflicts with (and so displaces) the real SDL2 package.
+# sdl2-compat is a shim that loads SDL3 at run time and ships no static
+# libSDL2.a, so the fully static newtonia.exe stopped linking ("cannot find
+# -lSDL2") on windows.yml and on deploy-steam's Windows job.
 #
 # The pins and the mixer's codec set (WAV + MP3, every other decoder off)
 # match deploy-steam's Linux job, so all three Steam depots run one SDL.
@@ -22,7 +22,7 @@ set -euo pipefail
 SDL2_TAG=release-2.32.10
 SDL2_MIXER_TAG=release-2.8.2
 
-PREFIX=${1:-/mingw64}
+PREFIX=${1:-${MINGW_PREFIX:-/ucrt64}}
 # CMake is a native Windows program: hand it a mixed-style path.
 if command -v cygpath >/dev/null 2>&1; then PREFIX_NATIVE=$(cygpath -m "$PREFIX"); else PREFIX_NATIVE=$PREFIX; fi
 

@@ -1,4 +1,4 @@
-# Render scene scripts to PNGs on Windows (the NEWTONIA_SHOT harness).
+﻿# Render scene scripts to PNGs on Windows (the NEWTONIA_SHOT harness).
 # PowerShell twin of run.sh — no Xvfb needed: a real window opens briefly
 # per scene and the PNG lands in shots\out\.
 #
@@ -6,15 +6,15 @@
 #   .\shots\run.ps1 shots\steam1_level1.shot   # just one
 #   $env:NEWTONIA_SHOT_SIZE="2560x1440"; .\shots\run.ps1 shots\hero.shot
 #
-# Wants .\newtonia.exe built first (MSYS2 MINGW64: make -j8, or
-# make NETPLAY=0 -j8 — see CLAUDE.md "Windows (MSYS2/MinGW64)").
+# Wants .\newtonia.exe built first (MSYS2 UCRT64: make -j8, or
+# make NETPLAY=0 -j8 — see CLAUDE.md "Windows (MSYS2/UCRT64)").
 # If ImageMagick's `magick` is on PATH the PNGs are losslessly
 # recompressed (~10x smaller); otherwise they're just bigger, not worse.
 param([string[]]$Scenes)
 
 Set-Location (Join-Path $PSScriptRoot "..")
 if (-not (Test-Path .\newtonia.exe)) {
-  Write-Error "run.ps1: build newtonia.exe first (MINGW64 shell: make -j8)"
+  Write-Error "run.ps1: build newtonia.exe first (UCRT64 shell: make -j8)"
   exit 1
 }
 New-Item -ItemType Directory -Force -Path shots\out | Out-Null

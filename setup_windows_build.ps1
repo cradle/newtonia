@@ -1,16 +1,16 @@
-# Bootstraps a Windows build environment for Newtonia (MSYS2/MinGW64) and
+﻿# Bootstraps a Windows build environment for Newtonia (MSYS2/UCRT64) and
 # builds the game — repeatable and idempotent, safe to re-run any time.
 #
 #   ./setup_windows_build.ps1                 # toolchain + netplay deps + build + selftest
 #   ./setup_windows_build.ps1 -SkipNetplay    # plain (netless) build: make NETPLAY=0
 #   ./setup_windows_build.ps1 -SkipBuild      # toolchain/deps only, no game build
 #
-# Mirrors .github/workflows/windows.yml: MSYS2 MINGW64 gcc + freeglut, static
+# Mirrors .github/workflows/windows.yml: MSYS2 UCRT64 gcc + freeglut, static
 # SDL2/SDL2_mixer built from source (build_sdl_deps_mingw.sh), and a static
 # libdatachannel for the default netplay build (built by build_netplay_deps.sh, which has a matching Windows branch).
 #
 # After setup, day-to-day builds don't need this script: open the
-# "MSYS2 MINGW64" shell and run `make -j8` (netplay by default) or
+# "MSYS2 UCRT64" shell and run `make -j8` (netplay by default) or
 # `make NETPLAY=0 -j8` for a netless binary.
 
 param(
@@ -24,7 +24,7 @@ $Bash = "$Msys\usr\bin\bash.exe"
 $Repo = ($PSScriptRoot -replace '\\', '/')
 
 function Invoke-Mingw([string]$Cmd) {
-    $env:MSYSTEM = 'MINGW64'
+    $env:MSYSTEM = 'UCRT64'
     & $Bash -lc $Cmd
     if ($LASTEXITCODE) { throw "MSYS2 command failed (exit $LASTEXITCODE): $Cmd" }
 }
@@ -49,17 +49,17 @@ if ($fresh) { Invoke-Mingw 'pacman -Syu --noconfirm --ask=4' }
 
 Write-Host '== installing toolchain packages'
 Invoke-Mingw ('pacman -S --noconfirm --ask=4 --needed make git ' +
-    'mingw-w64-x86_64-gcc mingw-w64-x86_64-pkgconf ' +
-    'mingw-w64-x86_64-freeglut ' +
-    'mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja mingw-w64-x86_64-openssl')
+    'mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-pkgconf ' +
+    'mingw-w64-ucrt-x86_64-freeglut ' +
+    'mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-openssl')
 
 # --- static SDL2 + SDL2_mixer -------------------------------------------------
 # Built from pinned source (build_sdl_deps_mingw.sh): MSYS2's SDL2_mixer now
 # pulls in sdl2-compat, which has no static libSDL2.a (2026-11-09). Remove any
 # pacman SDL2 packages first, or their headers and .pc files would shadow ours.
 Write-Host '== removing pacman SDL2 packages (if any)'
-Invoke-Mingw ('for p in mingw-w64-x86_64-SDL2_mixer mingw-w64-x86_64-sdl2-mixer ' +
-    'mingw-w64-x86_64-sdl2-compat mingw-w64-x86_64-SDL2; do ' +
+Invoke-Mingw ('for p in mingw-w64-ucrt-x86_64-SDL2_mixer mingw-w64-ucrt-x86_64-sdl2-mixer ' +
+    'mingw-w64-ucrt-x86_64-sdl2-compat mingw-w64-ucrt-x86_64-SDL2; do ' +
     'if pacman -Q $p >/dev/null 2>&1; then pacman -Rdd --noconfirm $p; fi; done')
 Write-Host '== building static SDL2 + SDL2_mixer'
 Invoke-Mingw "cd '$Repo' && ./build_sdl_deps_mingw.sh"
@@ -88,6 +88,6 @@ if (-not $SkipBuild) {
 }
 
 Write-Host ''
-Write-Host 'Done. Day-to-day: open the "MSYS2 MINGW64" shell and run:'
+Write-Host 'Done. Day-to-day: open the "MSYS2 UCRT64" shell and run:'
 Write-Host '  make -j8              # netplay build (the default)'
 Write-Host '  make NETPLAY=0 -j8    # plain netless build'
