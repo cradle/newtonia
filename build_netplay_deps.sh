@@ -80,8 +80,15 @@ MINGW*|MSYS*|UCRT*|CLANG*)
   cmake --build "$SRC/build" --target datachannel-static
   echo "== installing into $PREFIX"
   mkdir -p "$PREFIX/include" "$PREFIX/lib"
+  # The Makefile links every lib/*.a, so an archive left by an earlier
+  # build (another libdatachannel pin, another MSYS2 environment) must go.
+  rm -f "$PREFIX"/lib/*.a
   cp -r "$SRC/include/." "$PREFIX/include/"
   find "$SRC/build" -name '*.a' -exec cp {} "$PREFIX/lib/" \;
+  # Which MSYS2 environment, and so which C runtime, these archives link:
+  # the Makefile and setup_windows_build.ps1 refuse a prefix whose record
+  # differs from the shell they run in (MINGW64 is MSVCRT, UCRT64 is UCRT).
+  echo "${MSYSTEM:-unknown}" > "$PREFIX/.msystem"
   echo ""
   echo "Done. Build the game with:"
   echo "  make NETPLAY=1"

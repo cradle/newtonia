@@ -66,7 +66,21 @@ Invoke-Mingw "cd '$Repo' && ./build_sdl_deps_mingw.sh"
 
 # --- netplay deps (static libdatachannel into ./netplay-libs) ---------------
 if (-not $SkipNetplay) {
-    if (Test-Path "$Repo/netplay-libs/include/rtc/rtc.h") {
+    # The archives link the C runtime of the MSYS2 environment that built
+    # them (MINGW64: MSVCRT, UCRT64: UCRT), and build_netplay_deps.sh records
+    # which in netplay-libs/.msystem. A prefix from another environment, or
+    # one with no record (built before the 2026-12 move to UCRT64), is
+    # rebuilt: linked into a UCRT64 exe it fails, or mixes two C runtimes.
+    $have = Test-Path "$Repo/netplay-libs/include/rtc/rtc.h"
+    $builtIn = if (Test-Path "$Repo/netplay-libs/.msystem") {
+        (Get-Content "$Repo/netplay-libs/.msystem" -TotalCount 1).Trim() } else { '' }
+    if ($have -and $builtIn -ne 'UCRT64') {
+        $was = if ($builtIn) { $builtIn } else { 'MINGW64 (unrecorded)' }
+        Write-Host "== netplay deps were built under $was - removing netplay-libs/ to rebuild under UCRT64"
+        Remove-Item -Recurse -Force "$Repo/netplay-libs"
+        $have = $false
+    }
+    if ($have) {
         Write-Host '== netplay deps already present (netplay-libs/) — skipping; delete the dir to force a rebuild'
     } else {
         Write-Host '== building netplay deps (libdatachannel)'
