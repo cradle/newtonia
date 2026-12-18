@@ -25,11 +25,16 @@ on:
 
 jobs:
   deploy:
-    runs-on: macos-26
+    # The xcode-27 image (macOS 27) is the only hosted runner with Xcode 27:
+    # a runner image carries one major Xcode, so macos-26 stops at 26.x.
+    # App Store Connect takes only iOS 27 SDK builds from April 2027
+    # (ITMS-90725, first warned on a 26.3 build, 2026-12-18). ios.yml pins
+    # the same Xcode, so the build CI checks is the one that ships.
+    runs-on: xcode-27
 
     steps:
-      - name: Select Xcode 26.3
-        run: sudo xcode-select -switch /Applications/Xcode_26.3.app
+      - name: Select Xcode 27.2
+        run: sudo xcode-select -switch /Applications/Xcode_27.2.app
 
       - name: Print Xcode version
         run: xcodebuild -version
