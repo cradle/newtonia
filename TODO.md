@@ -27,6 +27,10 @@ by hand, on an iPhone, with a TestFlight build made with Xcode 27:
   sound;
 - a join link opens the room, both with the app closed and with it open;
 - the share sheet opens from the waiting room, and Game Center signs in.
+- on an iPad, if one is at hand: the game opens and fills its window when
+  the app starts in a window, not full screen, and follows a resize (with
+  the iOS 27 SDK `UIRequiresFullScreen` no longer keeps the app full
+  screen, Apple TN3192). CI only runs an iPhone simulator, full screen.
 
 ## Window mode: hand tests on macOS and Steam
 
