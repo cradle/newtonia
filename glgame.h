@@ -1311,6 +1311,7 @@ private:
   int net_resume_ticket_ms_ = 0;
 
   int net_signal_retry_ms_ = 0;       // >0: reclaim attempt countdown
+  static const int NET_CLIENT_REJOIN_DELAY_MS = 1500;
   int net_client_rejoin_ms_ = 0;      // client: auto-rejoin countdown
   std::vector<std::string> net_ice_;  // TURN triples for rejoin re-hosts
   NetTransport *net_rehost_ = nullptr;  // owned until handed to a session

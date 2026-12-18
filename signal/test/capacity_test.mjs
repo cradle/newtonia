@@ -60,5 +60,53 @@ import { connect, t, check, finish, host_room, join_room } from "./ws_harness.mj
   const j6 = await join_room(r2.code);
   check("host reports free=1: fresh join admitted", !!j6);
   r2.host.close(); j6.close();
+
+  // Seat-bound rejoin tokens (W-02): when the host includes confirmed `jids`
+  // in {t:"seats", free, jids} and the seated pilot joined with `&rt=1`, an
+  // unauthenticated or forged `?rejoin=1` is refused room-full while the
+  // seated pilot's token is admitted and revoked on kick/removal.
+  const r3 = await host_room();
+  const jp = await connect("?role=join&code=" + r3.code + "&rt=1");
+  const fp = await jp._recvType("joined");
+  const pp = await r3.host._recvType("peer");
+  check("rt=1 join receives a seat-bound token",
+        fp && typeof fp.token === "string" && fp.token.length >= 16);
+  jp.close();
+  await r3.host._recvType("peer");  // leave (WebRTC up, relay socket closed)
+  r3.host.send(JSON.stringify({ t: "seats", free: 0, jids: pp.from }));
+  await t(300);
+
+  const jbad1 = await connect("?role=join&code=" + r3.code + "&rejoin=1");
+  const ebad1 = await jbad1._recvType("err");
+  check("token-aware room refuses bare ?rejoin=1",
+        ebad1 && ebad1.reason === "room-full");
+
+  const jbad2 = await connect(
+      "?role=join&code=" + r3.code +
+      "&rejoin=1&rt=00000000-0000-0000-0000-000000000000");
+  const ebad2 = await jbad2._recvType("err");
+  check("token-aware room refuses forged rejoin token",
+        ebad2 && ebad2.reason === "room-full");
+
+  const jok = await connect(
+      "?role=join&code=" + r3.code +
+      "&rejoin=1&rt=" + encodeURIComponent(fp.token));
+  const fok = await jok._recvType("joined");
+  const pok = await r3.host._recvType("peer");
+  check("token-aware room admits seated pilot's rejoin token",
+        fok && typeof fok.token === "string" && pok && pok.rejoin === true);
+  jok.close();
+  await r3.host._recvType("peer");
+
+  r3.host.send(JSON.stringify({ t: "seats", free: 0, jids: "" }));
+  await t(300);
+  const jrev = await connect(
+      "?role=join&code=" + r3.code +
+      "&rejoin=1&rt=" + encodeURIComponent(fok.token));
+  const erev = await jrev._recvType("err");
+  check("kicked/removed pilot's token is revoked",
+        erev && erev.reason === "room-full");
+  r3.host.close();
+
   finish("CAPACITY-TEST-OK");
 })();

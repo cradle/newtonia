@@ -3929,10 +3929,12 @@ void GLGame::net_host_signal_maintain(int delta) {
         // delivering frames right now (125 Hz INPUT while running, 1 Hz
         // PING/PONG while paused), a PeerJoin on the signaling relay cannot
         // reflect a dead transport — dropping a live session let anyone with
-        // the 5-char room code kick Player 2. A real auto-rejoin waits
-        // 1500 ms after client loss before knocking.
+        // the 5-char room code kick Player 2. While paused, 1400 ms sits
+        // between the 1 Hz ping cadence (> 1000 ms) and the client's knock
+        // delay (NET_CLIENT_REJOIN_DELAY_MS = 1500 ms) so a genuine paused
+        // rejoin is still fast-detected instead of waiting out the watchdog.
         const NetPeer &sole = net_peer_make();
-        const int fresh_ms = running ? 1000 : 2000;
+        const int fresh_ms = running ? 1000 : 1400;
         if (sole.session && sole.session->transport() &&
             sole.session->transport()->connected() &&
             !sole.session->transport()->failed() &&
@@ -5099,7 +5101,6 @@ bool GLGame::net_host_door_hold(NetPeer &dp) {
     Net::Reader r(msg.empty() ? nullptr : &msg[0], msg.size());
     Net::Header h;
     if (!Net::read_header(r, h)) continue;
-    peer.last_rx_time = current_time;
     if (h.msg_type == Net::MSG_ROOM_ALLOWED && !dp.door_room_ok) {
       dp.door_room_ok = true;
       NET_LOG("net: the newcomer for seat %d allows everyone here\n",
@@ -7678,7 +7679,8 @@ void GLGame::tick_net_client(int delta) {
     // out, not a loss to recover from — stay on the GAME OVER card.
     if ((!net_room_code_.empty() || !net_lan_host_name_.empty()) &&
         !game_over) {
-      if (net_client_rejoin_ms_ <= 0) net_client_rejoin_ms_ = 1500;
+      if (net_client_rejoin_ms_ <= 0)
+        net_client_rejoin_ms_ = NET_CLIENT_REJOIN_DELAY_MS;
       net_client_rejoin_ms_ -= delta;
       if (net_client_rejoin_ms_ <= 0) {
         if (!net_room_code_.empty()) {
@@ -8518,7 +8520,6 @@ void GLGame::net_client_poll() {
     Net::Reader r(msg.empty() ? nullptr : &msg[0], msg.size());
     Net::Header h;
     if (!Net::read_header(r, h)) continue;
-    peer.last_rx_time = current_time;
     // MSG_PEER_IDENT joins the exemption list for EVENT's exact reason:
     // reliable + consumed-once with NO periodic re-send (it re-fires only
     // on a first INPUT or an attestation change), so a post-stall drain

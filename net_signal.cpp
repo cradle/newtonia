@@ -155,6 +155,11 @@ std::string join_query(const std::string &code, bool rejoin,
   }
   std::string q = "?role=join&code=" + upper;
   if (rejoin) q += "&rejoin=1";
+  // E2e hook (test/e2e/rejoin_auth.sh): simulate a pre-token client build in
+  // a mixed room so the worker takes its legacy fallback and the host's live
+  // DataChannel PeerJoin guard is exercised directly.
+  static bool no_rt = getenv("NEWTONIA_NET_TEST_NO_REJOIN_TOKEN") != NULL;
+  if (no_rt) return q;
   if (!rejoin_token.empty()) {
     std::string clean;
     for (size_t i = 0; i < rejoin_token.size() && clean.size() < 64; i++) {

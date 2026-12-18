@@ -4,7 +4,8 @@
 //
 // Wire protocol (JSON text frames, all fields lowercase):
 //   host  -> /ws?role=host            {t:"room", code}        assigned code
-//   join  -> /ws?role=join&code=ABCDE {t:"joined"}             or {t:"err",reason}
+//   join  -> /ws?role=join&code=ABCDE {t:"joined", token}     or {t:"err",reason}
+//            (&rt=1 on initial join, &rejoin=1&rt=<token> on seat-bound rejoin)
 //   host  -> {t:"offer", sdp[, to]}   addressed (`to` = joiner id) offers go
 //                                     to that joiner and are stored per-jid;
 //                                     an UNADDRESSED offer keeps the legacy
@@ -19,9 +20,10 @@
 //   host  <- {t:"peer", ev:"waiting", from}  on a token reclaim, one per
 //                                     joiner still on the room (reclaim_host)
 //   join  <- {t:"peer", ev:"host-lost"|"host-back"}   (broadcast to all)
-//   host  -> {t:"seats", free}        how many seats the host would still
-//                                     OFFER (see room_full below); additive,
-//                                     legacy hosts never send it
+//   host  -> {t:"seats", free[, jids]} how many seats the host would still
+//                                     OFFER, plus confirmed seated jids for
+//                                     rejoin-token auth (see room_full below);
+//                                     additive, legacy hosts omit jids / frame
 //   look  -> /ws?role=look&code=ABCDE {t:"lookready"}           or {t:"err",reason}
 //   look  -> {t:"identity", ...}      as a joiner's, so the worker knows who
 //                                     is asking (see accept_look)
