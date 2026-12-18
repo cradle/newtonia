@@ -383,15 +383,33 @@ jobs:
             echo "::group::no verdict: is the app still running?"
             { lim 20 xcrun simctl spawn "$UDID" launchctl list || true; } | grep -i newtonia || echo "not running"
             echo "::endgroup::"
-            echo "::group::no verdict: simulator log for the app (last 5 min)"
-            { lim 90 xcrun simctl spawn "$UDID" log show --last 5m --style compact \
-              --predicate 'process == "Newtonia" OR eventMessage CONTAINS[c] "cc.gfm.Newtonia" OR eventMessage CONTAINS "UIScene"' \
-              || true; } | tail -n 120
-            echo "::endgroup::"
+            # The crash report first: it named the cause when the log could
+            # not (2026-12-18: the app's own log lines came back as
+            # "<compose failure>", while the report's crashed thread read
+            # UIApplicationEvaluateRuntimeIssueForNoSceneLifecycleAdoption).
             echo "::group::no verdict: crash reports"
             find "$HOME/Library/Logs/DiagnosticReports" -name 'Newtonia*' -newer devices.json 2>/dev/null \
-              | head -n 2 | while IFS= read -r rep; do echo "== $rep"; head -n 80 "$rep"; done
+              | head -n 2 | while IFS= read -r rep; do
+                echo "== $rep"
+                python3 -c "
+          import json, sys
+          body = open(sys.argv[1]).read().split('\n', 1)[1]
+          r = json.loads(body)
+          print('exception:', json.dumps(r.get('exception')))
+          print('termination:', json.dumps(r.get('termination')))
+          imgs = r.get('usedImages', [])
+          t = r['threads'][r.get('faultingThread', 0)]
+          for n, f in enumerate(t.get('frames', [])[:40]):
+              i = f.get('imageIndex', -1)
+              img = imgs[i].get('name', '?') if 0 <= i < len(imgs) else '?'
+              print('%2d %-24s %s' % (n, img, f.get('symbol', hex(f.get('imageOffset', 0)))))
+          " "$rep" 2>/dev/null || head -n 60 "$rep"
+              done
             echo "(end of crash reports)"
+            echo "::endgroup::"
+            echo "::group::no verdict: simulator log, the app's own lines (last 5 min)"
+            { lim 60 xcrun simctl spawn "$UDID" log show --last 5m --style compact \
+              --predicate 'process == "Newtonia"' || true; } | tail -n 60
             echo "::endgroup::"
           }
 
