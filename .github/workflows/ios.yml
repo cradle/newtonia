@@ -344,17 +344,22 @@ jobs:
           # holds the step open after the script is done.
           trap 'xcrun simctl shutdown "$UDID" </dev/null >/dev/null 2>&1 || true' EXIT
           # Bounded: the first boot of a simulator migrates its data (about
-          # 2.5 min on the macOS 26 image, 3 min 20 s on xcode-27, and it
-          # is `simctl boot` itself that waits for it there; bootstatus
-          # then returns at once). A boot that never finishes used to run
-          # into the job's timeout, which CANCELS the job and keeps no log
-          # of this step (2026-12-18, first run on the xcode-27 image), so
-          # stop it here with the state on record. 360 s of boot plus the
+          # 2.5 min on the macOS 26 image, 3 min 20 s on xcode-27). Either
+          # call can be the one that waits for it: `simctl boot` held for
+          # the whole migration in two runs and returned in seconds in a
+          # third, which left the wait to bootstatus. So the two share one
+          # 360 s budget. A boot that never finishes used to run into the
+          # job's timeout, which CANCELS the job and keeps no log of this
+          # step (2026-12-18, first run on the xcode-27 image), so stop it
+          # here with the state on record. 360 s of boot plus the
           # self-tests' own watchdogs stays inside the 20 minutes.
           lim() { perl -e 'alarm shift; exec @ARGV' "$@" </dev/null; }
-          if ! lim 360 xcrun simctl boot "$UDID" ||
-             ! lim 60 xcrun simctl bootstatus "$UDID" -b; then
-            echo "::error::simulator $PICK did not finish booting (360 s limit)"
+          BOOT_LIMIT=360
+          SECONDS=0
+          if ! lim "$BOOT_LIMIT" xcrun simctl boot "$UDID" ||
+             ! lim "$(( BOOT_LIMIT > SECONDS + 10 ? BOOT_LIMIT - SECONDS : 10 ))" \
+                 xcrun simctl bootstatus "$UDID" -b; then
+            echo "::error::simulator $PICK did not finish booting in ${BOOT_LIMIT} s (stopped after ${SECONDS} s)"
             xcrun simctl list devices
             xcrun simctl list runtimes
             exit 1
