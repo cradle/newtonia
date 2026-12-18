@@ -10,7 +10,7 @@
 //      attachment rather than the instance.
 //
 // Pure node, no wrangler. Run: node test/budget_test.mjs
-import { within_limit, Session } from "../src/worker.js";
+import { within_limit, Session, CONN_IDLE_MS } from "../src/worker.js";
 
 let failures = 0;
 function eq(name, a, b) {
@@ -204,6 +204,90 @@ for (const broken of ["throw", "garbage"])
   junk.hydrate({ deserializeAttachment: () => ({ qv: "yes", qid: { a: 1 } }) });
   eq("junk qualify identity refused", junk.qualify_identity_, null);
   eq("non-boolean qualify flag is false", junk.qualify_verified_, false);
+}
+
+// ---- 4. idle close rides a DO storage alarm, not an in-memory setTimeout ----
+eq("idle window is 2 minutes", CONN_IDLE_MS, 2 * 60 * 1000);
+{
+  const real_pair = globalThis.WebSocketPair;
+  const real_now = Date.now;
+  let clock = 1_700_000_000_000;
+  Date.now = () => clock;
+
+  const sockets = [];
+  let alarm_at = null;
+  let alarm_sets = 0;
+  let alarm_deletes = 0;
+  const state = {
+    acceptWebSocket(ws) { sockets.push(ws); },
+    getWebSockets() { return sockets; },
+    storage: {
+      async setAlarm(when) { alarm_at = when; alarm_sets++; },
+      async deleteAlarm() { alarm_at = null; alarm_deletes++; },
+    },
+  };
+  globalThis.WebSocketPair = function () {
+    let attached = null;
+    const server = {
+      readyState: 1,
+      closed: null,
+      send() {},
+      close(code, reason) { this.readyState = 3; this.closed = { code, reason }; },
+      serializeAttachment(v) { attached = JSON.parse(JSON.stringify(v)); },
+      deserializeAttachment() { return attached; },
+    };
+    return { 0: {}, 1: server };
+  };
+
+  try {
+    const origin = new Session(state, {});
+    // Response(..., { status: 101, webSocket }) is Workers-only in Node's
+    // undici Response; catch if Node rejects status 101 after fetch's setup.
+    try {
+      await origin.fetch(new Request("https://session/connect?ip=v4:1.2.3.4"));
+    } catch (e) {}
+    eq("no setTimeout idle_timer pinned on instance", origin.idle_timer, undefined);
+    eq("connect arms storage alarm at now + CONN_IDLE_MS",
+       alarm_at, clock + CONN_IDLE_MS);
+    eq("connect sets alarm once", alarm_sets, 1);
+
+    // Simulate activity 50 s in, followed by hibernation (fresh Session class)
+    // before the original 2-minute alarm fires.
+    clock += 50_000;
+    const stmt = { bind() { return stmt; }, all: async () => ({ results: [] }),
+                   first: async () => null, run: async () => ({}) };
+    const active = new Session(state, {
+      DB: { prepare: () => stmt, batch: async () => [] },
+      LIMITS: { idFromName: (n) => n, get: () => ({
+        fetch: async () => ({ json: async () => ({ allowed: true }) }) }) },
+    });
+    await active.webSocketMessage(sockets[0], JSON.stringify({ t: "seasons" }));
+    eq("message does not spam storage.setAlarm", alarm_sets, 1);
+
+    // Original alarm fires at t0 + 2 min (only 70 s after the last message):
+    // must NOT close, and must reschedule to last_active + CONN_IDLE_MS.
+    clock += CONN_IDLE_MS - 50_000;
+    const woken_early = new Session(state, {});
+    await woken_early.alarm();
+    eq("active socket stays open on early alarm", sockets[0].closed, null);
+    eq("alarm rescheduled to last_active + CONN_IDLE_MS",
+       alarm_at, (1_700_000_000_000 + 50_000) + CONN_IDLE_MS);
+
+    // Rescheduled alarm fires with no further traffic: closes with (1000, "idle").
+    clock = alarm_at;
+    const woken_due = new Session(state, {});
+    await woken_due.alarm();
+    eq("idle socket closed with 1000", sockets[0].closed && sockets[0].closed.code, 1000);
+    eq("idle socket closed with 'idle'", sockets[0].closed && sockets[0].closed.reason, "idle");
+
+    // Closing a socket deletes any pending alarm.
+    await woken_due.webSocketClose();
+    eq("close clears pending alarm", alarm_deletes, 1);
+    eq("alarm cleared to null", alarm_at, null);
+  } finally {
+    globalThis.WebSocketPair = real_pair;
+    Date.now = real_now;
+  }
 }
 
 console.log(failures ? `${failures} FAILURE(S)` : "ALL PASS");
