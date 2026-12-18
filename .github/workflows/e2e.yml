@@ -118,6 +118,7 @@ jobs:
           done
           SIGNAL_TEST_URL=ws://127.0.0.1:8789/ws node test/rejoin_turn_test.mjs
           kill $DEV_PID
+          node test/game_center_workerd_test.mjs
 
       - name: Board unit tests
         working-directory: board

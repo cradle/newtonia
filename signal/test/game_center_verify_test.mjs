@@ -124,7 +124,7 @@ eq("apple.com.evil.com rejected", is_apple_host("apple.com.evil.com"), false);
   deep("valid gpid signature -> account proven + winning combo reported", v,
        { identifier: GPID, idKind: "gamePlayerID", hash: "SHA-256" });
   eq("fetched the apple cert url", urls[0], PK_URL);
-  eq("cert fetch disables redirects (W-01)", opts[0] && opts[0].redirect, "error");
+  eq("cert fetch does not follow redirects (W-01)", opts[0] && opts[0].redirect, "manual");
 }
 
 // ---- account attested, but the caller (worker) uses name:"" — verifier never
@@ -191,9 +191,13 @@ eq("apple.com.evil.com rejected", is_apple_host("apple.com.evil.com"), false);
      await verifyGameCenterCred(ENV, cred({ pk: "https://static.gc.apple.com/other/gc-prod-9.cer" }), fetcher, TS), null);
   eq("traversal out of /public-key/ -> null (W-01)",
      await verifyGameCenterCred(ENV, cred({ pk: "https://static.gc.apple.com/public-key/../other.cer" }), fetcher, TS), null);
+  eq("non-default port -> null (W-01)",
+     await verifyGameCenterCred(ENV, cred({ pk: "https://static.gc.apple.com:8443/public-key/x.cer" }), fetcher, TS), null);
+  eq("url userinfo -> null (W-01)",
+     await verifyGameCenterCred(ENV, cred({ pk: "https://user:pw@static.gc.apple.com/public-key/x.cer" }), fetcher, TS), null);
   eq("http (not https) -> null",
      await verifyGameCenterCred(ENV, cred({ pk: "http://static.gc.apple.com/public-key/x.cer" }), fetcher, TS), null);
-  eq("bad url host/path never fetches", urls.length, 0);
+  eq("bad url host/path/port never fetches", urls.length, 0);
 }
 
 // ---- stale / future timestamp: rejected before fetch ----
@@ -236,9 +240,11 @@ eq("no identifiers -> null",
 eq("missing sig -> null",
    await verifyGameCenterCred(ENV, JSON.stringify({ pk: PK_URL, salt: SALT.toString("base64"), ts: TS, gpid: GPID, bid: BUNDLE_ID }), apple().fetcher, TS), null);
 
-// ---- cert fetch failures -> null ----
+// ---- cert fetch failures & 3xx redirects -> null ----
 eq("cert http error -> null",
    await verifyGameCenterCred(ENV, cred(), async () => ({ ok: false }), TS), null);
+eq("cert 302 redirect (manual mode ok=false) -> null",
+   await verifyGameCenterCred(ENV, cred(), async () => ({ ok: false, status: 302 }), TS), null);
 eq("cert fetch throws -> null",
    await verifyGameCenterCred(ENV, cred(), async () => { throw new Error("net"); }, TS), null);
 

@@ -229,15 +229,19 @@ export async function verifyGameCenterCred(env, cred, fetcher = fetch,
   } catch (e) {
     return null;
   }
-  if (url.protocol !== "https:" || !is_apple_host(url.hostname) ||
-      !url.pathname.startsWith("/public-key/"))
+  if (url.protocol !== "https:" || url.port !== "" ||
+      url.username !== "" || url.password !== "" ||
+      !is_apple_host(url.hostname) || !url.pathname.startsWith("/public-key/"))
     return null;
 
-  // Fetch Apple's public-key certificate (DER) with redirects disabled and a
-  // hard 16 KB streaming body ceiling (W-01).
+  // Fetch Apple's public-key certificate (DER) without following redirects and
+  // with a hard 16 KB streaming body ceiling (W-01). `redirect: "manual"` is
+  // used rather than `"error"` because workerd at compatibility_date 2026-06-01
+  // throws TypeError on `"error"` unless fetch_redirect_error is enabled; under
+  // `"manual"` any 3xx returns status 3xx (resp.ok === false) and is rejected.
   let der;
   try {
-    const resp = await fetcher(url.toString(), { redirect: "error" });
+    const resp = await fetcher(url.toString(), { redirect: "manual" });
     if (!resp || !resp.ok) return null;
     der = await read_cert_bytes(resp);
   } catch (e) {
