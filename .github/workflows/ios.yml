@@ -478,9 +478,14 @@ jobs:
             xcrun simctl launch --console-pty "$UDID" cc.gfm.Newtonia > menu.log 2>&1 &
           MENU_PID=$!
           sleep 20
-          lim 30 xcrun simctl io "$UDID" screenshot menu.png || true
-          echo "still running after 20 s:"
-          { lim 20 xcrun simctl spawn "$UDID" launchctl list || true; } | grep -i newtonia || echo "not running"
+          # Generous limits: with the game drawing (software GL on a runner
+          # without a GPU) the simulator answers slowly, and 30 s was not
+          # enough for the screenshot (first run of this check).
+          SECONDS=0
+          lim 150 xcrun simctl io "$UDID" screenshot menu.png || true
+          echo "screenshot took ${SECONDS} s"
+          echo "still running:"
+          { lim 60 xcrun simctl spawn "$UDID" launchctl list || true; } | grep -i newtonia || echo "no answer, or not running"
           xcrun simctl terminate "$UDID" cc.gfm.Newtonia 2>/dev/null || true
           kill "$MENU_PID" 2>/dev/null || true
           wait "$MENU_PID" 2>/dev/null || true
