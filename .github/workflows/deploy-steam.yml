@@ -122,20 +122,21 @@ jobs:
             -lopengl32 -lglu32 \
             ./steam_api64.dll
 
-      # TEMPORARY (PR #669): the self-test prints PASS and the exe then exits
-      # 127 under UCRT64. Raw exit code, imports and a backtrace.
-      - name: DIAG self-test exit (temporary)
-        continue-on-error: true
+      # TEMPORARY (PR #669): the exe exited 0xC0000409 after PASS before
+      # net_shutdown(); run the self-test 25 times and count bad exits.
+      - name: DIAG self-test exit x25 (temporary)
         run: |
           set +e +o pipefail
-          objdump -p newtonia.exe | grep 'DLL Name' | sort -u
-          NEWTONIA_NET_SELFTEST=1 SDL_AUDIODRIVER=dummy ./newtonia.exe > diag.out 2> diag.err
-          echo "msys exit: $?"
-          cat diag.out; echo "--- stderr"; cat diag.err
-          NEWTONIA_NET_SELFTEST=1 SDL_AUDIODRIVER=dummy cmd //c 'newtonia.exe >NUL 2>&1 & call echo raw exit: %^errorlevel%'
-          pacman -S --noconfirm --needed mingw-w64-ucrt-x86_64-gdb >/dev/null 2>&1
-          NEWTONIA_NET_SELFTEST=1 SDL_AUDIODRIVER=dummy gdb -batch \
-            -ex run -ex 'info threads' -ex bt -ex 'thread apply all bt 25' ./newtonia.exe 2>&1 | tail -150
+          bad=0
+          for i in $(seq 1 25); do
+            NEWTONIA_NET_SELFTEST=1 SDL_AUDIODRIVER=dummy ./newtonia.exe > diag.out 2> diag.err
+            rc=$?
+            grep -q 'NET SELFTEST PASS' diag.out || rc="$rc(no PASS)"
+            [ "$rc" = 0 ] || bad=$((bad+1))
+            echo "run $i: exit $rc  $(grep -o 'net: shutdown.*' diag.err)"
+          done
+          echo "bad exits: $bad of 25"
+          [ "$bad" = 0 ]
 
       - name: Netplay loopback self-test
         run: |
