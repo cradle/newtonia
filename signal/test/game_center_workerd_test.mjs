@@ -11,9 +11,14 @@ import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { spawn, spawnSync } from "node:child_process";
 import { generateKeyPairSync, createSign } from "node:crypto";
 import { BUNDLE_ID, MAX_CERT_BYTES } from "../src/game_center_verify.js";
+
+const testDir = path.dirname(fileURLToPath(import.meta.url));
+const signalDir = path.resolve(testDir, "..");
+const repoDir = path.resolve(signalDir, "..");
 
 let failures = 0;
 function eq(name, a, b) {
@@ -21,6 +26,18 @@ function eq(name, a, b) {
   console.log((ok ? "PASS " : "FAIL ") + name + (ok ? "" : `  (${a} !== ${b})`));
   if (!ok) failures++;
 }
+
+function readCompatDate(tomlPath) {
+  const txt = fs.readFileSync(tomlPath, "utf8");
+  const m = txt.match(/^\s*compatibility_date\s*=\s*"([^"]+)"/m);
+  return m ? m[1] : null;
+}
+
+const testCompat = readCompatDate(path.join(testDir, "gc_workerd.toml"));
+const signalCompat = readCompatDate(path.join(signalDir, "wrangler.toml"));
+const boardCompat = readCompatDate(path.join(repoDir, "board", "wrangler.toml"));
+eq("gc_workerd.toml compat date matches signal/wrangler.toml", testCompat, signalCompat);
+eq("gc_workerd.toml compat date matches board/wrangler.toml", testCompat, boardCompat);
 
 function derLen(n) {
   if (n < 128) return Buffer.from([n]);
@@ -114,18 +131,33 @@ const certPort = server.address().port;
 const workerPort = Number(process.env.GC_WORKERD_PORT) || 8794;
 const persistDir = fs.mkdtempSync(path.join(os.tmpdir(), "nw-gc-workerd-"));
 
-const npxCmd = process.platform === "win32" ? "npx.cmd" : "npx";
-const proc = spawn(
-  npxCmd,
-  [
-    "wrangler@4", "dev", "test/gc_workerd_entry.mjs",
-    "--local", "--port", String(workerPort),
-    "--compatibility-date", "2026-06-01",
-    "--persist-to", persistDir,
-    "--var", `CERT_PORT:${certPort}`,
-  ],
-  { stdio: ["ignore", "pipe", "pipe"] }
-);
+const isWin = process.platform === "win32";
+const nodeBinDir = path.dirname(process.execPath);
+const npxPath = path.join(nodeBinDir, isWin ? "npx.cmd" : "npx");
+const npxCmd = fs.existsSync(npxPath) ? npxPath : (isWin ? "npx.cmd" : "npx");
+const childEnv = {
+  ...process.env,
+  PATH: `${nodeBinDir}${path.delimiter}${process.env.PATH || ""}`,
+};
+const wranglerArgs = [
+  "-y", "wrangler@4", "dev",
+  "--config", "test/gc_workerd.toml",
+  "--local", "--port", String(workerPort),
+  "--persist-to", persistDir,
+  "--var", `CERT_PORT:${certPort}`,
+];
+const proc = isWin
+  ? spawn("cmd.exe", ["/d", "/s", "/c", npxCmd, ...wranglerArgs], {
+      cwd: signalDir,
+      env: childEnv,
+      stdio: ["ignore", "pipe", "pipe"],
+    })
+  : spawn(npxCmd, wranglerArgs, {
+      cwd: signalDir,
+      env: childEnv,
+      detached: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
 let log = "";
 proc.stdout.on("data", (d) => { log += d.toString(); });
 proc.stderr.on("data", (d) => { log += d.toString(); });
@@ -139,6 +171,7 @@ async function waitReady() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ cred: "", now: TS }),
+        signal: AbortSignal.timeout(1500),
       });
       if (r.ok) return;
     } catch (e) {}
@@ -152,6 +185,7 @@ async function callWorker(cred) {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ cred, now: TS }),
+    signal: AbortSignal.timeout(10000),
   });
   return (await r.json()).res;
 }
@@ -171,7 +205,14 @@ try {
   const big = await callWorker(makeCred("/public-key/oversize.cer"));
   eq(`workerd stream reader rejects >${MAX_CERT_BYTES} B response`, big, null);
 } finally {
-  try { proc.kill(); } catch (e) {}
+  if (proc.pid && proc.exitCode === null) {
+    if (isWin) {
+      try { spawnSync("taskkill", ["/T", "/F", "/PID", String(proc.pid)]); } catch (e) {}
+    } else {
+      try { process.kill(-proc.pid, "SIGTERM"); } catch (e) {}
+      try { proc.kill("SIGTERM"); } catch (e) {}
+    }
+  }
   await new Promise((r) => {
     if (proc.exitCode !== null) return r();
     proc.once("exit", r);
