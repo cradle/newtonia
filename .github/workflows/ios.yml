@@ -474,13 +474,17 @@ jobs:
           # nor one flat colour. The screenshot is kept as an artifact.
           touch menu.marker
           : > menu.log
+          # NEWTONIA_TEST_FRAME_SLEEP_MS (ios_main.mm) idles the game after
+          # every frame. Without it the game draws flat out in software on
+          # every core of a runner without a GPU (SDL2's UIKit backend has no
+          # swap interval), and the simulator's own services wait behind it:
+          # the screenshot took over 30 s on the first run of this check and
+          # 173 s on the second.
           env SIMCTL_CHILD_SDL_AUDIODRIVER=dummy \
+              SIMCTL_CHILD_NEWTONIA_TEST_FRAME_SLEEP_MS=200 \
             xcrun simctl launch --console-pty "$UDID" cc.gfm.Newtonia > menu.log 2>&1 &
           MENU_PID=$!
           sleep 20
-          # Generous limits: with the game drawing (software GL on a runner
-          # without a GPU) the simulator answers slowly, and 30 s was not
-          # enough for the screenshot (first run of this check).
           SECONDS=0
           lim 150 xcrun simctl io "$UDID" screenshot menu.png || true
           echo "screenshot took ${SECONDS} s"
@@ -492,6 +496,15 @@ jobs:
           echo "--- menu.log ---"; tail -n 60 menu.log
           if find "$HOME/Library/Logs/DiagnosticReports" -name 'Newtonia*' -newer menu.marker 2>/dev/null | grep -q .; then
             echo "::error::the game crashed within 20 s of an ordinary launch"
+            no_verdict_report
+            exit 1
+          fi
+          # A game that left by itself without crashing (a window or GL
+          # context it could not make) writes no crash report and leaves the
+          # home screen up, whose wallpaper and icons would pass the picture
+          # test below: the menu has to have said it is up.
+          if ! grep -q "Presence: In the Menu" menu.log; then
+            echo "::error::the game did not reach its menu"
             no_verdict_report
             exit 1
           fi

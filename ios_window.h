@@ -16,9 +16,9 @@
 
 @class UIWindow;
 
-// The key window of the app's own scene (SDL's, once the game loop runs);
-// before one is key, any window of that scene, so an early caller still
-// measures something. nil until SDL has created its window.
+// SDL's window, as its app delegate reports it; nil until SDL has created
+// it. Only if the app delegate doesn't answer: the key window of the app's
+// own scene, else any window of that scene.
 UIWindow *ios_game_window();
 
 #endif

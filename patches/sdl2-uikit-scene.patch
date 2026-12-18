@@ -1,8 +1,8 @@
 diff --git a/src/video/uikit/SDL_uikitappdelegate.h b/src/video/uikit/SDL_uikitappdelegate.h
-index df3ff0f..41475a2 100644
+index df3ff0f..200d846 100644
 --- a/src/video/uikit/SDL_uikitappdelegate.h
 +++ b/src/video/uikit/SDL_uikitappdelegate.h
-@@ -44,4 +44,17 @@
+@@ -44,4 +44,21 @@
  
  @end
  
@@ -17,11 +17,15 @@ index df3ff0f..41475a2 100644
 +
 ++ (NSString *)getSceneDelegateClassName;
 +
++/* Called by SDLUIKitDelegate once the app's main function is running:
++ * delivers the links the app was launched with. */
++- (void)deliverLaunchLinks;
++
 +@end
 +
  /* vi: set ts=4 sw=4 expandtab: */
 diff --git a/src/video/uikit/SDL_uikitappdelegate.m b/src/video/uikit/SDL_uikitappdelegate.m
-index 31b114a..894a32c 100644
+index 31b114a..4821509 100644
 --- a/src/video/uikit/SDL_uikitappdelegate.m
 +++ b/src/video/uikit/SDL_uikitappdelegate.m
 @@ -50,6 +50,10 @@ static int forward_argc;
@@ -53,28 +57,52 @@ index 31b114a..894a32c 100644
  
          /* We always want portrait-oriented size, to match UILaunchImageSize. */
          if (screenw > screenh) {
-@@ -349,6 +353,12 @@ static UIImage *SDL_LoadLaunchImageNamed(NSString *name, int screenh)
+@@ -349,8 +353,18 @@ static UIImage *SDL_LoadLaunchImageNamed(NSString *name, int screenh)
  
  @end
  
 +@interface SDLUIKitDelegate ()
 +
-+- (void)startMainWithScene:(id)scene;
++- (void)startMainWithScene:(id)scene sceneDelegate:(id)sceneDelegate;
 +
 +@end
 +
  @implementation SDLUIKitDelegate {
      UIWindow *launchWindow;
++
++    /* The scene delegate that holds the links the app was launched with,
++     * until they have been queued for delivery. */
++    id launchSceneDelegate;
  }
-@@ -410,10 +420,18 @@ static UIImage *SDL_LoadLaunchImageNamed(NSString *name, int screenh)
+ 
+ /* convenience method */
+@@ -394,6 +408,16 @@ static UIImage *SDL_LoadLaunchImageNamed(NSString *name, int screenh)
+      * have a chance to load resources while the launch screen is still up. */
+     [self performSelector:@selector(hideLaunchScreen) withObject:nil afterDelay:0.0];
+ 
++    /* The links the app was launched with are delivered then too. Queued
++     * from here, as SDL3 queues its launch URLs, the delivery cannot run
++     * before the app's main function has been called, and SDL is initialized
++     * by the time that function first pumps events, so SDLUIKitDelegate's
++     * drop events are not lost. */
++    if (launchSceneDelegate) {
++        [launchSceneDelegate performSelector:@selector(deliverLaunchLinks) withObject:nil afterDelay:0.0];
++        launchSceneDelegate = nil;
++    }
++
+     /* run the user's application, passing argc and argv */
+     SDL_iPhoneSetEventPump(SDL_TRUE);
+     exit_status = forward_main(forward_argc, forward_argv);
+@@ -410,10 +434,20 @@ static UIImage *SDL_LoadLaunchImageNamed(NSString *name, int screenh)
      /* exit(exit_status); */
  }
  
 -- (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions
 +/* Show the launch screen until the app pumps events, and run its main
 + * function from the run loop. scene is the UIWindowScene the app's windows
-+ * go on, or nil before iOS 13. */
-+- (void)startMainWithScene:(id)scene
++ * go on and sceneDelegate its SDLUIKitSceneDelegate; both are nil before
++ * iOS 13. */
++- (void)startMainWithScene:(id)scene sceneDelegate:(id)sceneDelegate
  {
      NSBundle *bundle = [NSBundle mainBundle];
  
@@ -82,11 +110,12 @@ index 31b114a..894a32c 100644
 +        return;
 +    }
 +    SDL_main_started = YES;
++    launchSceneDelegate = sceneDelegate;
 +
  #ifdef SDL_IPHONE_LAUNCHSCREEN
      /* The normal launch screen is displayed until didFinishLaunching returns,
       * but SDL_main is called after that happens and there may be a noticeable
-@@ -448,7 +466,14 @@ static UIImage *SDL_LoadLaunchImageNamed(NSString *name, int screenh)
+@@ -448,7 +482,14 @@ static UIImage *SDL_LoadLaunchImageNamed(NSString *name, int screenh)
      }
  
      if (vc.view) {
@@ -102,12 +131,12 @@ index 31b114a..894a32c 100644
  
          /* We don't want the launch window immediately hidden when a real SDL
           * window is shown - we fade it out ourselves when we're ready. */
-@@ -471,10 +496,42 @@ static UIImage *SDL_LoadLaunchImageNamed(NSString *name, int screenh)
+@@ -471,10 +512,42 @@ static UIImage *SDL_LoadLaunchImageNamed(NSString *name, int screenh)
  
      SDL_SetMainReady();
      [self performSelector:@selector(postFinishLaunch) withObject:nil afterDelay:0.0];
 +}
- 
++
 +- (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions
 +{
 +    if (@available(iOS 13.0, tvOS 13.0, *)) {
@@ -116,8 +145,8 @@ index 31b114a..894a32c 100644
 +         * be created on that scene. */
 +        return YES;
 +    }
-+
-+    [self startMainWithScene:nil];
+ 
++    [self startMainWithScene:nil sceneDelegate:nil];
      return YES;
  }
  
@@ -145,7 +174,7 @@ index 31b114a..894a32c 100644
  - (UIWindow *)window
  {
      SDL_VideoDevice *_this = SDL_GetVideoDevice();
-@@ -527,6 +584,143 @@ static UIImage *SDL_LoadLaunchImageNamed(NSString *name, int screenh)
+@@ -527,6 +600,144 @@ static UIImage *SDL_LoadLaunchImageNamed(NSString *name, int screenh)
  
  @end
  
@@ -238,7 +267,10 @@ index 31b114a..894a32c 100644
 +            SDL_Window *window;
 +            for (window = _this->windows; window != NULL; window = window->next) {
 +                SDL_WindowData *data = (__bridge SDL_WindowData *) window->driverdata;
-+                if (data != nil && data.uiwindow.screen == windowScene.screen &&
++                /* The window of the app's own display, whichever UIScreen
++                 * the new scene is on: from iOS 27 a scene can move to
++                 * another UIScreen object (Apple TN3192). */
++                if (data != nil && SDL_GetDisplayForWindow(window) == SDL_GetDisplay(0) &&
 +                    (data.uiwindow.windowScene == nil ||
 +                     data.uiwindow.windowScene.activationState == UISceneActivationStateUnattached)) {
 +                    data.uiwindow.windowScene = windowScene;
@@ -249,16 +281,14 @@ index 31b114a..894a32c 100644
 +        return;
 +    }
 +
-+    if (![appDelegate respondsToSelector:@selector(startMainWithScene:)]) {
++    if (![appDelegate respondsToSelector:@selector(startMainWithScene:sceneDelegate:)]) {
 +        return;
 +    }
-+    [appDelegate startMainWithScene:windowScene];
 +
-+    /* The launch links are delivered the first time the app pumps events:
-+     * this is queued behind the call of its main function, and SDL is
-+     * initialized by then, so SDLUIKitDelegate's drop events are not lost. */
++    /* The app delegate queues deliverLaunchLinks when it calls the app's
++     * main function, for the first time that function pumps events. */
 +    launchLinks = links;
-+    [self performSelector:@selector(deliverLaunchLinks) withObject:nil afterDelay:0.0];
++    [appDelegate startMainWithScene:windowScene sceneDelegate:self];
 +}
 +
 +- (void)scene:(UIScene *)scene openURLContexts:(NSSet<UIOpenURLContext *> *)URLContexts
@@ -356,10 +386,10 @@ index 97c59c2..5eba4f7 100644
              orientation = SDL_ORIENTATION_PORTRAIT;
              break;
 diff --git a/src/video/uikit/SDL_uikitvideo.h b/src/video/uikit/SDL_uikitvideo.h
-index 4d3b81a..991068b 100644
+index 4d3b81a..1f5164c 100644
 --- a/src/video/uikit/SDL_uikitvideo.h
 +++ b/src/video/uikit/SDL_uikitvideo.h
-@@ -35,6 +35,15 @@
+@@ -35,6 +35,18 @@
  
  CGRect UIKit_ComputeViewFrame(SDL_Window *window, UIScreen *screen);
  
@@ -372,14 +402,17 @@ index 4d3b81a..991068b 100644
 +/* The window scene the app's windows belong on (UIScene life cycle). */
 +UIWindowScene *UIKit_GetActiveWindowScene(void) API_AVAILABLE(ios(13.0), tvos(13.0));
 +
++/* The window scene shown on a screen (an external display's), or nil. */
++UIWindowScene *UIKit_GetWindowSceneForScreen(UIScreen *screen) API_AVAILABLE(ios(13.0), tvos(13.0));
++
  #endif /* __OBJC__ */
  
  void UIKit_SuspendScreenSaver(_THIS);
 diff --git a/src/video/uikit/SDL_uikitvideo.m b/src/video/uikit/SDL_uikitvideo.m
-index f7aa3fd..7bd8700 100644
+index f7aa3fd..a2f6e30 100644
 --- a/src/video/uikit/SDL_uikitvideo.m
 +++ b/src/video/uikit/SDL_uikitvideo.m
-@@ -219,24 +219,86 @@ CGRect UIKit_ComputeViewFrame(SDL_Window *window, UIScreen *screen)
+@@ -219,24 +219,113 @@ CGRect UIKit_ComputeViewFrame(SDL_Window *window, UIScreen *screen)
       * This is a workaround until a better solution can be found.
       * https://bugzilla.libsdl.org/show_bug.cgi?id=3505
       * https://bugzilla.libsdl.org/show_bug.cgi?id=3465
@@ -475,14 +508,69 @@ index f7aa3fd..7bd8700 100644
 +    return inactive ? inactive : other;
 +}
 +
++UIWindowScene *UIKit_GetWindowSceneForScreen(UIScreen *screen)
++{
++    NSSet<UIScene *> *connectedScenes = [UIApplication sharedApplication].connectedScenes;
++    UIWindowScene *found = nil;
++
++    for (UIScene *scene in connectedScenes) {
++        UIWindowScene *windowScene;
++
++        if (![scene isKindOfClass:[UIWindowScene class]]) {
++            continue;
++        }
++
++        windowScene = (UIWindowScene *)scene;
++        if (windowScene.screen != screen) {
++            continue;
++        }
++        if (windowScene.activationState == UISceneActivationStateForegroundActive) {
++            return windowScene;
++        }
++        if (windowScene.activationState == UISceneActivationStateForegroundInactive && !found) {
++            found = windowScene;
++        }
++    }
++
++    return found;
++}
++
  void UIKit_ForceUpdateHomeIndicator(void)
  {
  #if !TARGET_OS_TV
 diff --git a/src/video/uikit/SDL_uikitwindow.m b/src/video/uikit/SDL_uikitwindow.m
-index 0e0ea05..4d1a2a5 100644
+index 0e0ea05..9b67f69 100644
 --- a/src/video/uikit/SDL_uikitwindow.m
 +++ b/src/video/uikit/SDL_uikitwindow.m
-@@ -207,11 +207,24 @@ int UIKit_CreateWindow(_THIS, SDL_Window *window)
+@@ -90,9 +90,9 @@ static int SetupWindowData(_THIS, SDL_Window *window, UIWindow *uiwindow, SDL_bo
+     SDL_DisplayData *displaydata = (__bridge SDL_DisplayData *) display->driverdata;
+     SDL_uikitview *view;
+ 
+-    CGRect frame = UIKit_ComputeViewFrame(window, displaydata.uiscreen);
+-    int width  = (int) frame.size.width;
+-    int height = (int) frame.size.height;
++    CGRect frame;
++    int width;
++    int height;
+ 
+     SDL_WindowData *data = [[SDL_WindowData alloc] init];
+     if (!data) {
+@@ -103,6 +103,14 @@ static int SetupWindowData(_THIS, SDL_Window *window, UIWindow *uiwindow, SDL_bo
+ 
+     data.uiwindow = uiwindow;
+ 
++    /* Sized once the window data holds the UIWindow, so that this is the
++     * UIWindow's own size: a window on a scene can be smaller than its
++     * screen (an iPad app in a window), and the OpenGL drawable is sized
++     * from the UIWindow. */
++    frame = UIKit_ComputeViewFrame(window, displaydata.uiscreen);
++    width  = (int) frame.size.width;
++    height = (int) frame.size.height;
++
+     /* only one window on iOS, always shown */
+     window->flags &= ~SDL_WINDOW_HIDDEN;
+ 
+@@ -207,11 +215,31 @@ int UIKit_CreateWindow(_THIS, SDL_Window *window)
  
          /* ignore the size user requested, and make a fullscreen window */
          /* !!! FIXME: can we have a smaller view? */
@@ -490,12 +578,19 @@ index 0e0ea05..4d1a2a5 100644
 +        uiwindow = nil;
 +        if (@available(iOS 13.0, tvOS 13.0, *)) {
 +            /* UIScene life cycle: a window is shown only once it belongs to
-+             * a window scene. */
-+            if (data.uiscreen == [UIScreen mainScreen]) {
-+                UIWindowScene *scene = UIKit_GetActiveWindowScene();
-+                if (scene) {
-+                    uiwindow = [[SDL_uikitwindow alloc] initWithWindowScene:scene];
-+                }
++             * a window scene. The first display's window goes on the app's
++             * own scene, whichever UIScreen that scene is on: from iOS 27 a
++             * scene can move to a UIScreen object that is not the main one
++             * (Apple TN3192). Any other display's window goes on the scene
++             * that display has, if it has one. */
++            UIWindowScene *scene;
++            if (display == SDL_GetDisplay(0)) {
++                scene = UIKit_GetActiveWindowScene();
++            } else {
++                scene = UIKit_GetWindowSceneForScreen(data.uiscreen);
++            }
++            if (scene) {
++                uiwindow = [[SDL_uikitwindow alloc] initWithWindowScene:scene];
 +            }
 +        }
 +        if (!uiwindow) {
