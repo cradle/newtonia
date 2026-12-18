@@ -302,12 +302,39 @@ jobs:
       - name: Run netplay loopback + signal self-tests in the Simulator
         run: |
           unzip -q Newtonia-iOS-Simulator.zip
-          UDID=$(xcrun simctl list devices available -j \
-            | python3 -c "import json,sys; ds=json.load(sys.stdin)['devices']; print(next(d['udid'] for v in ds.values() for d in v if 'iPhone' in d['name']))")
-          echo "simulator: $UDID"
+          # An iPhone on the runtime of the SELECTED Xcode's SDK. The image
+          # installs one runtime per Xcode, and the first iPhone in the list
+          # can sit on another Xcode's; any iPhone is the fallback, and the
+          # line below says which one was taken.
+          SDK_VER=$(xcrun --sdk iphonesimulator --show-sdk-version)
+          xcrun simctl list devices available -j > devices.json
+          PICK=$(python3 -c "
+          import json, sys
+          want = 'iOS-' + sys.argv[1].replace('.', '-')
+          ds = json.load(open('devices.json'))['devices']
+          phones = [(rt, d) for rt, v in ds.items() for d in v if 'iPhone' in d['name']]
+          match = [p for p in phones if p[0].endswith(want)]
+          rt, d = (match or phones)[0]
+          print(d['udid'], rt.rsplit('.', 1)[-1], d['name'])
+          " "$SDK_VER")
+          UDID=${PICK%% *}
+          echo "simulator: $PICK (SDK $SDK_VER)"
           xcrun simctl boot "$UDID"
-          xcrun simctl bootstatus "$UDID" -b
+          # Bounded: the first boot of a simulator migrates its data (about
+          # 2.5 min on the macOS 26 image). A boot that never finishes used
+          # to run into the job's timeout, which CANCELS the job and keeps
+          # no log of this step (2026-12-18, first run on the xcode-27
+          # image), so stop it here with the state on record. 360 s of boot
+          # plus the self-tests' own watchdogs stays inside the 20 minutes.
+          if ! perl -e 'alarm shift; exec @ARGV' 360 xcrun simctl bootstatus "$UDID" -b; then
+            echo "::error::simulator $PICK did not finish booting in 360 s"
+            xcrun simctl list devices
+            xcrun simctl list runtimes
+            exit 1
+          fi
+          date -u '+booted at %H:%M:%S'
           xcrun simctl install "$UDID" Newtonia.app
+          date -u '+installed at %H:%M:%S'
 
           # Poll the log for the verdict instead of holding the launch's
           # pty: even though the app now hard-exits after a selftest
