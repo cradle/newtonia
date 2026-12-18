@@ -10,9 +10,14 @@ on:
 
 # Same runner image and Xcode as deploy-ios.yml (which explains the pin), so
 # what CI compiles and boots is built with the SDK the TestFlight upload
-# uses. DEVELOPER_DIR selects the Xcode for every job without a sudo step.
+# uses. The version is named once, here: each job's first step switches the
+# SYSTEM Xcode to it, as deploy-ios.yml does, and the cache key reads it.
+# A DEVELOPER_DIR in the environment is not enough for the simulator job:
+# simctl only asks CoreSimulatorService to act, and that service is started
+# by launchd outside the job's environment, so it can come from the image's
+# default Xcode (27.1) while simctl is 27.2's.
 env:
-  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+  XCODE_VER: '27.2'
 
 # Three jobs (task #158): `build` compiles the deps (cached) and the app,
 # then `selftest` (simulator) and `xcode-parity` (deploy-ios build-settings
@@ -23,6 +28,9 @@ jobs:
     runs-on: xcode-27
 
     steps:
+      - name: Select Xcode
+        run: sudo xcode-select -switch "/Applications/Xcode_${XCODE_VER}.app"
+
       - name: Print Xcode version
         run: xcodebuild -version && xcrun --sdk iphonesimulator --show-sdk-version
 
@@ -52,7 +60,7 @@ jobs:
             SDL2_mixer
             libdatachannel
             netlibs
-          key: ios-sim-deps-v1-xcode27.2-min15.0-sdl2.32.10-mix2.8.2-mbedtls3.6.6-ldc0.24.9-${{ hashFiles('newtonia/xbox/mbedtls_user_config.h', 'newtonia/patches/*.patch') }}
+          key: ios-sim-deps-v1-xcode${{ env.XCODE_VER }}-min15.0-sdl2.32.10-mix2.8.2-mbedtls3.6.6-ldc0.24.9-${{ hashFiles('newtonia/xbox/mbedtls_user_config.h', 'newtonia/patches/*.patch') }}
 
       # Network fetches retry with backoff, wiping partial state between
       # attempts — one transient GitHub 503 wave took out four workflow
@@ -294,6 +302,14 @@ jobs:
     timeout-minutes: 20
 
     steps:
+      # The second line drops a CoreSimulatorService that the image's default
+      # Xcode may already have started; launchd starts the selected Xcode's
+      # on the first simctl call.
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -switch "/Applications/Xcode_${XCODE_VER}.app"
+          sudo killall -9 com.apple.CoreSimulator.CoreSimulatorService 2>/dev/null || true
+
       - name: Download simulator app
         uses: actions/download-artifact@v4
         with:
@@ -304,8 +320,10 @@ jobs:
           unzip -q Newtonia-iOS-Simulator.zip
           # An iPhone on the runtime of the SELECTED Xcode's SDK. The image
           # installs one runtime per Xcode, and the first iPhone in the list
-          # can sit on another Xcode's; any iPhone is the fallback, and the
-          # line below says which one was taken.
+          # can sit on another Xcode's (iOS 27.1 holds only the folding
+          # iPhone Duo). Within the runtime an ordinary phone comes first;
+          # any iPhone is the fallback, and the line below says which one
+          # was taken.
           SDK_VER=$(xcrun --sdk iphonesimulator --show-sdk-version)
           xcrun simctl list devices available -j > devices.json
           PICK=$(python3 -c "
@@ -313,20 +331,26 @@ jobs:
           want = 'iOS-' + sys.argv[1].replace('.', '-')
           ds = json.load(open('devices.json'))['devices']
           phones = [(rt, d) for rt, v in ds.items() for d in v if 'iPhone' in d['name']]
-          match = [p for p in phones if p[0].endswith(want)]
-          rt, d = (match or phones)[0]
+          phones.sort(key=lambda p: (not p[0].endswith(want), 'Duo' in p[1]['name']))
+          if not phones:
+              sys.exit('no available iPhone simulator')
+          rt, d = phones[0]
           print(d['udid'], rt.rsplit('.', 1)[-1], d['name'])
           " "$SDK_VER")
           UDID=${PICK%% *}
           echo "simulator: $PICK (SDK $SDK_VER)"
-          xcrun simctl boot "$UDID"
+          # Shut the simulator down however the step ends, and keep the
+          # step's stdin away from simctl, so nothing the boot leaves behind
+          # holds the step open after the script is done.
+          trap 'xcrun simctl shutdown "$UDID" </dev/null >/dev/null 2>&1 || true' EXIT
+          xcrun simctl boot "$UDID" </dev/null
           # Bounded: the first boot of a simulator migrates its data (about
           # 2.5 min on the macOS 26 image). A boot that never finishes used
           # to run into the job's timeout, which CANCELS the job and keeps
           # no log of this step (2026-12-18, first run on the xcode-27
           # image), so stop it here with the state on record. 360 s of boot
           # plus the self-tests' own watchdogs stays inside the 20 minutes.
-          if ! perl -e 'alarm shift; exec @ARGV' 360 xcrun simctl bootstatus "$UDID" -b; then
+          if ! perl -e 'alarm shift; exec @ARGV' 360 xcrun simctl bootstatus "$UDID" -b </dev/null; then
             echo "::error::simulator $PICK did not finish booting in 360 s"
             xcrun simctl list devices
             xcrun simctl list runtimes
@@ -394,6 +418,9 @@ jobs:
     runs-on: xcode-27
 
     steps:
+      - name: Select Xcode
+        run: sudo xcode-select -switch "/Applications/Xcode_${XCODE_VER}.app"
+
       - name: Checkout
         uses: actions/checkout@v6
         with:
