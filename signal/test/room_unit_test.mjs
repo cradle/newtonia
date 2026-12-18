@@ -524,6 +524,42 @@ const frame = (o) => JSON.stringify(o);
   check("W-02: prior token stays resilient across dropped upgrade", r_dup.joined && !r_dup.full);
   await room.webSocketClose(r_dup.se); r_dup.se.drop();
 
+  // Mid-handshake relay_retry (mode 5 / #665): a newcomer (p2_cand) joins an
+  // open rejoin door fresh, answers (host reports free:0, jids:"1,<cand>"),
+  // then drops signaling before ICE connects so the host marks the seat free
+  // again while keeping the attempt's jid listed (free:1, jids:"1,<cand>").
+  // Its own retry (?rejoin=1&rt=p2_cand.token) must still arrive flagged
+  // `rejoin: true`, a fresh join by code stays unflagged, and once the host
+  // drops the attempt (jids:"1") p2_cand.token loses its rejoin flag.
+  await room.webSocketMessage(h, frame({ t: "seats", free: 1, jids: "1" }));
+  const p2_cand = await join("&rt=1");
+  const cand_jid = String(room.r.next_jid - 1);
+  await room.webSocketMessage(h, frame({ t: "seats", free: 0, jids: `1,${cand_jid}` }));
+  await room.webSocketClose(p2_cand.se); p2_cand.se.drop();
+  await room.webSocketMessage(h, frame({ t: "seats", free: 1, jids: `1,${cand_jid}` }));
+  const cand_retry = await join(`&rejoin=1&rt=${encodeURIComponent(p2_cand.token)}`);
+  const retry_peer_ev = h.of("peer").filter((f) => f.ev === "join").pop();
+  check("W-02: abandoned mid-handshake attempt retry keeps rejoin:true",
+        cand_retry.joined && !cand_retry.full &&
+        Boolean(retry_peer_ev && retry_peer_ev.rejoin === true),
+        JSON.stringify(retry_peer_ev));
+  await room.webSocketClose(cand_retry.se); cand_retry.se.drop();
+  const fresh_by_code = await join("&rt=1");
+  const fresh_peer_ev = h.of("peer").filter((f) => f.ev === "join").pop();
+  check("W-02: fresh join by code onto abandoned seat is admitted unflagged",
+        fresh_by_code.joined && !fresh_by_code.full &&
+        Boolean(fresh_peer_ev && !fresh_peer_ev.rejoin),
+        JSON.stringify(fresh_peer_ev));
+  await room.webSocketClose(fresh_by_code.se); fresh_by_code.se.drop();
+  await room.webSocketMessage(h, frame({ t: "seats", free: 1, jids: "1" }));
+  const dropped_retry = await join(`&rejoin=1&rt=${encodeURIComponent(p2_cand.token)}`);
+  const dropped_peer_ev = h.of("peer").filter((f) => f.ev === "join").pop();
+  check("W-02: dropped mid-handshake attempt loses rejoin:true once delisted",
+        dropped_retry.joined && Boolean(dropped_peer_ev && !dropped_peer_ev.rejoin),
+        JSON.stringify(dropped_peer_ev));
+  await room.webSocketClose(dropped_retry.se); dropped_retry.se.drop();
+  await room.webSocketMessage(h, frame({ t: "seats", free: 0, jids: "1" }));
+
   // During host reclaim grace, unauthenticated ?rejoin=1 gets rejoin_ok=false
   // (no TURN minted), whereas the seated pilot's token still mints TURN.
   await room.webSocketClose(h); h.drop();

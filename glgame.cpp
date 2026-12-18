@@ -3592,12 +3592,16 @@ void GLGame::net_host_report_seats() {
     // Once the relay lets the join through, the identity resolver
     // (net_host_rejoin_flap_check) decides: the attempt's own pilot takes
     // the door, anyone else waits, and an attempt that goes on to connect
-    // is never touched.
+    // is never touched. Keep the attempt's jid in `jids` even when marked
+    // abandoned so its own client retry (?rejoin=1&rt=<token>) still gets
+    // `rejoin: true` from the relay and re-offers at once (#665 / W-02);
+    // net_host_door_reoffer (and the 12 s unidentified give-up) clears jid
+    // once the attempt is actually dropped.
     const bool abandoned =
         p->session && p->adopt_joiner_left &&
         !(p->session->transport() && p->session->transport()->connected());
     if (!p->session || abandoned) free++;
-    else add_jid(p->jid);
+    add_jid(p->jid);
   }
   std::string jids;
   for (size_t i = 0; i < jid_list.size(); i++) {
@@ -4729,6 +4733,8 @@ void GLGame::net_host_rejoin_flap_check(int delta) {
                 "not connected after %d ms, jid %s is waiting unidentified - "
                 "re-offering\n",
                 (int)hs->seat, hs->adopt_ms, jid.c_str());
+        hs->jid.clear();
+        if (hs == net_peer()) net_peer_jid_.clear();
         hs->attested = NetIdentity();
         hs->adopt_claim = NetIdentity();
         net_drop_session(*hs);
@@ -4815,6 +4821,8 @@ void GLGame::net_host_rejoin_session_update(int delta) {
           // whole seat-keyed state — so drop and re-offer, the
           // Failed-branch treatment.
           NET_LOG("net: rejoin resolved seat %d no longer open - drop\n", rs);
+          dp->jid.clear();
+          if (dp == net_peer()) net_peer_jid_.clear();
           dp->attested = NetIdentity();
           net_drop_session(*dp);
           if (net_signal_) {
