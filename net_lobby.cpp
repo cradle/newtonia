@@ -520,10 +520,12 @@ void NetLobby::tick_policy_block() {
   if (net_online_play_refusal() != policy_reason_) set_policy_fail_text();
 }
 
-NetLobby::NetLobby(const std::string &rejoin_code)
-    : NetLobby(rejoin_code, /*relay_rejoin=*/true) {}
+NetLobby::NetLobby(const std::string &rejoin_code,
+                   const std::string &rejoin_token)
+    : NetLobby(rejoin_code, /*relay_rejoin=*/true, rejoin_token) {}
 
-NetLobby::NetLobby(const std::string &rejoin_code, bool relay_rejoin)
+NetLobby::NetLobby(const std::string &rejoin_code, bool relay_rejoin,
+                   const std::string &rejoin_token)
     : NetLobby() {
   hosting_ = false;
   // An auto-rejoin arrives from gameplay with the fire trigger plausibly
@@ -550,6 +552,7 @@ NetLobby::NetLobby(const std::string &rejoin_code, bool relay_rejoin)
     return;
   }
   code_entry_ = rejoin_code;
+  rejoin_token_ = rejoin_token;
   rejoin_mode_ = true;
   // A backgrounded host that hasn't resumed within a minute usually isn't
   // coming back soon (the room's reclaim grace is 2 min, but waiting it
@@ -557,7 +560,8 @@ NetLobby::NetLobby(const std::string &rejoin_code, bool relay_rejoin)
   rejoin_budget_ms_ = 60000;
   transport_->set_trickle(true);  // room flow: live relay carries candidates
   transport_->set_force_relay(s_join_force_relay);  // keep a TURN test relayed
-  signal_->connect_join(net_signal_url(), code_entry_, relay_rejoin);
+  signal_->connect_join(net_signal_url(), code_entry_, relay_rejoin,
+                        rejoin_token_);
   signal_wait_ms_ = 0;
   screen_ = RoomJoining;
   set_status("RECONNECTING");
@@ -1043,7 +1047,7 @@ void NetLobby::restart_join(NetSignal *fresh) {
   // an unflagged knock was refused "room-full" by a room holding a seat
   // for nobody but us (field, 2026-12-11). The relay's own cap on joiner
   // sockets still applies.
-  signal_->connect_join(net_signal_url(), code_entry_, true);
+  signal_->connect_join(net_signal_url(), code_entry_, true, rejoin_token_);
 }
 
 NetLobby::~NetLobby() {
@@ -1095,6 +1099,9 @@ void NetLobby::reset_to_choose() {
     signal_ = nullptr;
   }
   room_code_.clear();
+  rejoin_token_.clear();
+  seats_reported_ = -1;
+  seated_jids_reported_.clear();
   code_entry_.clear();
   members_.clear();
   // A fresh join gets fresh TURN credentials from the relay; without this a
@@ -1238,6 +1245,7 @@ void NetLobby::confirm() {
       }
       relay_retry_used_ = false;  // each typed join gets its one retry
       connect_retry_used_ = false;
+      rejoin_token_.clear();
       NET_LOG("[lobby] joining room %s\n", code_entry_.c_str());
       signal_->connect_join(net_signal_url(), code_entry_, false);
       signal_wait_ms_ = 0;
@@ -1872,10 +1880,31 @@ void NetLobby::host_report_seats() {
       if (it->second.session && it->second.seat == s) used = true;
     if (!used) free++;
   }
-  if (free == seats_reported_) return;
+  std::vector<std::string> jid_list;
+  auto add_jid = [&](const std::string &j) {
+    if (j.empty()) return;
+    for (size_t i = 0; i < jid_list.size(); i++)
+      if (jid_list[i] == j) return;
+    jid_list.push_back(j);
+  };
+  for (const SeatedPeer &sp : seated_) add_jid(sp.jid);
+  for (std::map<std::string, PendingJoiner>::const_iterator it =
+           pending_.begin();
+       it != pending_.end(); ++it)
+    if (!it->second.lan && it->second.session && it->second.seat > 0)
+      add_jid(it->first);
+  std::string jids;
+  for (size_t i = 0; i < jid_list.size(); i++) {
+    if (i) jids += ",";
+    jids += jid_list[i];
+  }
+  if (free == seats_reported_ && jids == seated_jids_reported_ &&
+      seats_reported_ >= 0)
+    return;
   seats_reported_ = free;
-  NET_LOG("[lobby] seats free %d reported\n", free);
-  signal_->send_seats(free);
+  seated_jids_reported_ = jids;
+  NET_LOG("[lobby] seats free %d (jids '%s') reported\n", free, jids.c_str());
+  signal_->send_seats(free, jids);
 }
 
 // The platform's Join (a console profile, Steam's Join Game) must not offer
@@ -2617,6 +2646,7 @@ void NetLobby::pump_signal(int delta) {
           host_reclaim_ms_ = 0;
           if (!ev.text2.empty()) room_token_ = ev.text2;
           seats_reported_ = -1;
+          seated_jids_reported_.clear();
           send_local_identity();
           if (!waiting_room() && transport_ && !session_) offer_sent_ = false;
           status_ms_ = 0;  // drop any RECONNECTING line
@@ -2633,6 +2663,7 @@ void NetLobby::pump_signal(int delta) {
         }
         room_code_ = ev.text;
         seats_reported_ = -1;    // a (re)claimed room has no seat count yet
+        seated_jids_reported_.clear();
         room_token_ = ev.text2;  // reclaim proof, handed to the game
         used_worker_ = true;     // a worker is in the session (ONLINE-strict)
         send_local_identity();   // announce ourselves for the worker to attest
@@ -2673,6 +2704,7 @@ void NetLobby::pump_signal(int delta) {
         break;
       case NetSignal::Event::Joined:
         room_code_ = code_entry_;  // acked — also disarms the timeout below
+        if (!ev.text2.empty()) rejoin_token_ = ev.text2;
         used_worker_ = true;       // a worker is in the session (ONLINE-strict)
         members_.clear();          // the worker re-describes this room's joiners
         send_local_identity();     // announce ourselves for the worker to attest
@@ -3023,11 +3055,12 @@ void NetLobby::pump_signal(int delta) {
           }
           if (ev.text == "rate-limited") {
             schedule_rejoin_retry("rate-limited", 15000);
-          } else if (ev.text == "room-full" && seat_reconnect_) {
-            // The relay counts joiner sockets, and after a network
-            // break ours (or another joiner's) old one can still look
-            // open to it when this knock arrives. The room is not gone:
-            // knock again, inside the same 60 s.
+          } else if (ev.text == "room-full") {
+            // After a network break our old socket (or another joiner's, or a
+            // stalled door handshake) can temporarily fill the room when this
+            // knock arrives. Both waiting-room reconnects and mid-game
+            // auto-rejoins retry inside their 60 s budget instead of marking
+            // the room permanently dead (W-02; cold_invite_ already exited).
             room_code_.clear();
             schedule_rejoin_retry("room-full", 3000);
           } else if (ev.text == "host-closed") {
@@ -3068,6 +3101,7 @@ void NetLobby::pump_signal(int delta) {
           // the clipboard auto-join from walking back into it.
           if (ev.text != "rate-limited") mark_room_dead(code_entry_);
           room_code_.clear();
+          rejoin_token_.clear();
           code_entry_.clear();
           answer_sent_ = false;
           screen_ = CodeEntry;
@@ -3396,7 +3430,7 @@ void NetLobby::tick(int delta) {
         NET_LOG("[lobby] rejoin retry: joining room %s\n", code_entry_.c_str());
         // The retry loop is the mid-game reconnect (a cold invite never
         // gets here) — flag it so the host's seat count can't refuse it.
-        signal_->connect_join(net_signal_url(), code_entry_, true);
+        signal_->connect_join(net_signal_url(), code_entry_, true, rejoin_token_);
       }
     }
   }
@@ -3978,6 +4012,7 @@ void NetLobby::tick(int delta) {
             session_ = nullptr;
             GLGame *game = new GLGame(s, session, PAD_NONE);
             game->net_room_code_ = room_code_;  // enables client auto-rejoin
+            game->net_rejoin_token_ = rejoin_token_;
             game->net_set_worker_session(used_worker_);
             game->net_apply_peer_attestation(attested_peer_);
             // A LAN-door join remembers the host's NAME the way a relay join

@@ -611,6 +611,10 @@ private:
     // the single-peer era: every existing adoption site is seat 2.
     uint8_t seat = 2;
     std::string jid;
+    // The worker jid of the last pilot actually seated on this slot (kept
+    // across transient loss so its rejoin token stays authorized while the
+    // seat awaits its pilot; cleared on kick/ban/BYE or replacement — W-02).
+    std::string seated_jid;
     // The peer's badge identity (name + platform, net_identity.h), copied
     // from the session at adoption and REFRESHED on every rejoin handshake
     // — kept here rather than read through the session so the badge
@@ -693,6 +697,7 @@ private:
     // (all-ones at each level transition, like the local respawn reset).
     uint16_t held_suppress = 0;
     int last_input_time = 0;   // host: dead-man switch (1 s)
+    int last_rx_time = -1;     // host: last wire packet (INPUT or paused PING/PONG)
     bool input_zeroed = false;
     // Input-gap telemetry (log-only): distinguish freeze vs loss vs
     // backlog replay from the seq pattern inside a 300 ms window.
@@ -977,7 +982,10 @@ private:
   void net_host_rejoin_flap_check(int delta);
   void net_set_peer_jid(const std::string &jid) {
     net_peer_jid_ = jid;
-    if (!net_peers_.empty()) net_peers_.front()->jid = jid;
+    if (!net_peers_.empty()) {
+      net_peers_.front()->jid = jid;
+      net_peers_.front()->seated_jid = jid;
+    }
   }
   void net_apply_peer_attestation(const NetIdentity &attested) {
     NetPeer &p = net_peer_make();
@@ -1279,6 +1287,7 @@ private:
   // nothing ends. Edge-triggered per tick; re-sent after every Room frame.
   void net_host_report_seats();
   int net_seats_reported_ = -1;
+  std::string net_seated_jids_reported_;
   uint32_t net_seat_order_ = 0;  // see NetPeer::seated_order
   enum NetSignalEventResult {
     NetSigUnhandled,  // not a common event — the caller's loop handles it
@@ -1289,6 +1298,7 @@ private:
   NetSignal *net_signal_ = nullptr;     // owned; null in the manual flow
   std::string net_room_code_;
   std::string net_room_token_;        // proves room ownership on reclaim
+  std::string net_rejoin_token_;      // client: proves seat on auto-rejoin (W-02)
   bool net_invite_advertised_ = false; // host: "connect" key live for rejoin
   // Host process-death resume (NETPLAY.md): checkpoint the session ticket
   // (NetResume) + the online world save so a killed process can offer

@@ -340,7 +340,8 @@ export async function turn_budget_ok(env, fetcher = fetch,
 // still mints nothing.
 export function join_should_mint(st, rejoin) {
   if (!st || st.full) return false;
-  return !!st.host || (!!rejoin && !!st.grace);
+  const rj = !!rejoin && st.rejoin_ok !== false;
+  return !!st.host || (rj && !!st.grace);
 }
 
 // Short-lived Cloudflare Calls TURN credentials, minted per connection.
@@ -517,22 +518,29 @@ export default {
       // noticed is free (Room.room_full).
       const is_rejoin = url.searchParams.get("rejoin") === "1";
       const rejoin = is_rejoin ? "&rejoin=1" : "";
+      const raw_rt = url.searchParams.get("rt");
+      const rt_q = typeof raw_rt === "string" && raw_rt.length > 0 &&
+                   raw_rt.length <= 64
+          ? `&rt=${encodeURIComponent(raw_rt)}` : "";
       // Lightweight pre-check so credentials are minted only when there is
       // actually an open room to join (join_should_mint). A miss falls
       // through to the real /join, which emits the proper error.
       let ice = [];
       try {
-        // The rejoin flag rides the probe too, so `full` exempts it exactly
-        // as /join does: a live host still reporting 0 free seats hasn't
-        // noticed the loss yet, and admitting the rejoin while minting it
-        // nothing left a relay-only peer STUN-only (review on #617).
+        // The rejoin flag + token ride the probe too, so `full` and `rejoin_ok`
+        // evaluate identically to /join: a live host still reporting 0 free
+        // seats hasn't noticed the loss yet, while an unauthenticated ?rejoin=1
+        // against a token-aware host is refused without minting TURN (W-02).
+        const pre_qs = is_rejoin
+            ? `?rejoin=1${rt_q}`
+            : (rt_q ? `?${rt_q.slice(1)}` : "");
         const pre = await room.fetch(new Request(
-            "https://room/exists" + (is_rejoin ? "?rejoin=1" : "")));
+            "https://room/exists" + pre_qs));
         const st = await pre.json();
         if (join_should_mint(st, is_rejoin)) ice = await turn_ice_servers(env);
       } catch (e) {}
       return room.fetch(new Request(
-          `https://room/join?code=${code}&ice=${encodeURIComponent(JSON.stringify(ice))}${rejoin}${ro}`, request));
+          `https://room/join?code=${code}&ice=${encodeURIComponent(JSON.stringify(ice))}${rejoin}${rt_q}${ro}`, request));
     }
 
     if (role === "look") {
@@ -661,6 +669,14 @@ export function strip_direct_sdp(sdp) {
 // object, so it dies with the socket.
 const frame_budget = new WeakMap();
 
+function tok_eq(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length)
+    return false;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}
+
 // One Durable Object per room code. Uses the WebSocket HIBERNATION API:
 // after the handshake burst the signaling socket sits idle for the whole
 // game session (traffic is peer-to-peer over WebRTC), so the DO evicts
@@ -680,6 +696,7 @@ export class Room {
                // The host's last attested identity, kept for replay to a
                // joiner that arrives after attestation.
                host_identity: null,
+               seats_free: null, seated_jids: null,
                // PB-D5 per-joiner state. next_jid is the monotonic id mint
                // (never reused — see the module header); jids[jid] holds
                // {identity, verify_at, claim_at, epoch} and outlives its
@@ -701,7 +718,8 @@ export class Room {
       const stored = await state.storage.get("room");
       // Spread over the defaults: a room stored by the pre-multi-join
       // worker lacks the per-jid fields and must not resurrect undefined.
-      if (stored) this.r = { next_jid: 1, jids: {}, looks: {}, ...stored };
+      if (stored) this.r = { seats_free: null, seated_jids: null,
+                             next_jid: 1, jids: {}, looks: {}, ...stored };
     });
   }
 
@@ -783,12 +801,40 @@ export class Room {
   //    socket is OPEN — in grace the host can't refresh the count, and the
   //    stale one must not shut the door on a rejoiner.
   //  A REJOIN (?rejoin=1, the client's auto-reconnect) is exempt from the
-  //  host's count: the host frees a seat only once its own watchdog notices
-  //  the loss, and the rejoiner routinely gets here first (the host reads
-  //  that early join AS the loss signal — net_host_signal_maintain).
-  room_full(rejoin) {
+  //  host's count when authorized (W-02): against a token-aware host
+  //  (seated_jids !== null) the joiner must present the worker-minted token
+  //  (`rt`) of a jid the host confirmed as seated (with a fallback when a
+  //  seated jid joined from an older token-unaware client build). Legacy
+  //  hosts that omit `jids` from {t:"seats"} keep the pre-token exemption.
+  token_holder_jid(rt) {
+    if (typeof rt !== "string" || rt.length < 16 || rt.length > 64) return null;
+    for (const k of Object.keys(this.r.jids)) {
+      const e = this.r.jids[k];
+      if (e && typeof e.token === "string" && tok_eq(e.token, rt)) return k;
+    }
+    return null;
+  }
+
+  rejoin_exempt(rejoin, rt = null) {
+    if (!rejoin) return false;
+    if (!Array.isArray(this.r.seated_jids)) return true;
+    const allowed = new Set(this.r.seated_jids.map(String));
+    const holder = this.token_holder_jid(rt);
+    if (holder !== null) {
+      const e = this.r.jids[holder];
+      const root = e && e.root_jid ? String(e.root_jid) : String(holder);
+      if (allowed.has(String(holder)) || allowed.has(root)) return true;
+    }
+    for (const sj of allowed) {
+      const e = this.r.jids[sj];
+      if (e && !e.rt_cap) return true;
+    }
+    return false;
+  }
+
+  room_full(rejoin, rt = null) {
     if (this.joinerWss().length >= MAX_JOINERS) return true;
-    if (rejoin) return false;
+    if (this.rejoin_exempt(rejoin, rt)) return false;
     return this.r.seats_free === 0 && !!this.hostWs();
   }
 
@@ -811,14 +857,17 @@ export class Room {
       // Worker's pre-mint probe: is there an open slot worth minting for?
       // `joiner` (any-connected) kept for shape compatibility; the worker
       // reads `full` since multi-join.
+      const is_rejoin = url.searchParams.get("rejoin") === "1";
+      const rt = url.searchParams.get("rt");
       const n = this.joinerWss().length;
-      return new Response(
-          JSON.stringify({ host: !!this.r.host_token && !!this.hostWs(),
-                           grace: !!this.in_grace(now),
-                           joiner: n > 0,
-                           joiners: n,
-                           full: this.room_full(url.searchParams.get("rejoin") === "1") }),
-          { headers: { "Content-Type": "application/json" } });
+      const body = { host: !!this.r.host_token && !!this.hostWs(),
+                     grace: !!this.in_grace(now),
+                     joiner: n > 0,
+                     joiners: n,
+                     full: this.room_full(is_rejoin, rt) };
+      if (is_rejoin) body.rejoin_ok = this.rejoin_exempt(true, rt);
+      return new Response(JSON.stringify(body),
+                          { headers: { "Content-Type": "application/json" } });
     }
 
     if (url.pathname === "/host") {
@@ -880,11 +929,12 @@ export class Room {
       // CI runners (2026-08-14) while passing everywhere locally.
       if (this.r.closed || !this.alive(now))
         return this.reject_ws(this.r.closed ? "host-closed" : "no-such-room");
-      if (this.room_full(url.searchParams.get("rejoin") === "1"))
+      const is_rejoin = url.searchParams.get("rejoin") === "1";
+      const rt = url.searchParams.get("rt");
+      if (this.room_full(is_rejoin, rt))
         return this.reject_ws("room-full");
       const pair = new WebSocketPair();
-      await this.accept_joiner(pair[1], ice, ro,
-                               url.searchParams.get("rejoin") === "1");
+      await this.accept_joiner(pair[1], ice, ro, is_rejoin, rt);
       return new Response(null, { status: 101, webSocket: pair[0] });
     }
 
@@ -1285,7 +1335,7 @@ export class Room {
                // the salt).
                ban_salt: crypto.randomUUID(),
                host_lost_at: 0, created: now, closed: false,
-               host_identity: null, seats_free: null,
+               host_identity: null, seats_free: null, seated_jids: null,
                next_jid: 1, jids: {}, looks: {} };
     await this.save();
     await this.state.storage.setAlarm(now + ROOM_TTL_MS);
@@ -1317,6 +1367,7 @@ export class Room {
     // The seat count belonged to the dead socket's host too: it re-sends
     // on the fresh Room frame, and until then the socket count decides.
     this.r.seats_free = null;
+    this.r.seated_jids = null;
     await this.save();
     this.send_ice(ws, ice);
     this.safeSend(ws, { t: "room", code, token: this.r.host_token });
@@ -1340,7 +1391,9 @@ export class Room {
     }
   }
 
-  async accept_joiner(ws, ice, ro = false, rejoin = false) {
+  async accept_joiner(ws, ice, ro = false, rejoin = false, rt = null) {
+    const auth_rejoin = this.rejoin_exempt(rejoin, rt);
+    const prev_holder = rejoin ? this.token_holder_jid(rt) : null;
     // Mint the jid and carry it in the socket's tags — the only per-socket
     // state that survives hibernation. Never reused (see the header), which
     // is what keeps the late-verify race one-sided: a fresh player can
@@ -1349,32 +1402,54 @@ export class Room {
     this.r.next_jid = jid + 1;
     this.state.acceptWebSocket(ws, ro ? ["joiner", "j:" + jid, "ro"]
                                       : ["joiner", "j:" + jid]);
-    this.jid_entry(jid);
+    const ent = this.jid_entry(jid);
+    const rejoin_token = crypto.randomUUID();
+    ent.token = rejoin_token;
+    ent.rt_cap = typeof rt === "string" && rt.length > 0;
+    const prev_ent = prev_holder !== null ? this.r.jids[prev_holder] : null;
+    ent.root_jid = prev_ent ? String(prev_ent.root_jid || prev_holder)
+                            : String(jid);
     // Prune entries whose socket is gone and whose identity isn't a
     // VERIFIED attestation: keeps the room record bounded under churn — an
     // unverified claim costs nothing to mint, so claim-then-leave loops
     // must not accrete storage toward the DO's per-value cap. Verified
-    // entries stay for the reclaim replay, and a recent verify_at means a
-    // platform round-trip may still be in flight for the departed jid (the
-    // late-attest path) — give it well past the verify window first.
+    // entries stay for the reclaim replay, a recent verify_at stays for an
+    // in-flight platform round-trip, and bounded token-bearing entries for
+    // seated jids stay so unverified (desktop/web) seated pilots can
+    // authenticate a rejoin after closing their signaling socket (W-02).
     const prune_now = Date.now();
+    const keep_tokens = new Set();
+    if (Array.isArray(this.r.seated_jids)) {
+      const seated = new Set(this.r.seated_jids.map(String));
+      const by_root = {};
+      for (const k of Object.keys(this.r.jids).sort((a, b) => Number(b) - Number(a))) {
+        const e = this.r.jids[k];
+        const root = String((e && e.root_jid) || k);
+        if (!seated.has(String(k)) && !seated.has(root)) continue;
+        by_root[root] = (by_root[root] || 0) + 1;
+        if (by_root[root] <= 4) keep_tokens.add(k);
+      }
+    } else {
+      for (const k of Object.keys(this.r.jids).sort((a, b) => Number(b) - Number(a)).slice(0, 8))
+        keep_tokens.add(k);
+    }
     for (const k of Object.keys(this.r.jids)) {
       const e = this.r.jids[k];
       if ((!e.identity || !e.identity.verified) && Number(k) !== jid &&
-          !this.joinerWsById(k) &&
+          !keep_tokens.has(k) && !this.joinerWsById(k) &&
           (!e.verify_at || prune_now - e.verify_at > 15000))
         delete this.r.jids[k];
     }
     await this.save();
     this.send_ice(ws, ice);
-    this.safeSend(ws, { t: "joined" });
+    this.safeSend(ws, { t: "joined", token: rejoin_token });
     const h = this.hostWs();
-    // `rejoin` tells the host this knock flagged itself a rejoin (the
-    // client's auto-reconnect or its retry of a failed attempt) and so was
-    // let past the host's free-seat count; a join without it is a fresh
+    // `rejoin` tells the host this knock flagged itself an authorized rejoin
+    // (the client's auto-reconnect or its retry of a failed attempt) and so
+    // was let past the host's free-seat count; a join without it is a fresh
     // one, which a host holding a rejoin attempt must not mistake for that
     // attempt's own pilot. Old builds ignore the field.
-    if (h) this.safeSend(h, rejoin
+    if (h) this.safeSend(h, auth_rejoin
         ? { t: "peer", ev: "join", from: String(jid), rejoin: true }
         : { t: "peer", ev: "join", from: String(jid) });
     // Replay the legacy unaddressed offer slot — CONSUMED on delivery: the
@@ -1550,11 +1625,23 @@ export class Room {
     if (msg.t === "identity") { await this.attest_identity("host", msg); return; }
     if (msg.t === "seats") {
       // Host-authoritative capacity (room_full): a non-negative integer
-      // count of seats the host would still offer, anything else ignored.
+      // count of seats the host would still offer, plus optional comma-listed
+      // seated jids (`jids`) so ?rejoin=1 only exempts confirmed pilots (W-02).
       if (Number.isInteger(msg.free) && msg.free >= 0) {
         const free = Math.min(msg.free, MAX_JOINERS);
-        if (this.r.seats_free !== free) {
+        let next_jids = this.r.seated_jids === undefined ? null : this.r.seated_jids;
+        if (typeof msg.jids === "string" && msg.jids.length <= 128) {
+          next_jids = msg.jids === ""
+              ? []
+              : msg.jids.split(",").filter((s) => /^\d{1,9}$/.test(s)).slice(0, 16);
+        }
+        const same_jids = next_jids === this.r.seated_jids ||
+            (Array.isArray(next_jids) && Array.isArray(this.r.seated_jids) &&
+             next_jids.length === this.r.seated_jids.length &&
+             next_jids.every((v, i) => v === this.r.seated_jids[i]));
+        if (this.r.seats_free !== free || !same_jids) {
           this.r.seats_free = free;
+          this.r.seated_jids = next_jids;
           await this.save();
         }
       }

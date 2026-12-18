@@ -455,6 +455,110 @@ const frame = (o) => JSON.stringify(o);
         ex.grace === false && !join_should_mint(ex, true), JSON.stringify(ex));
 }
 
+// ---- Seat-bound rejoin token authentication (W-02) -------------------------
+{
+  const { room } = await make_room();
+  const h = await host(room);
+  const join = async (qs = "") => {
+    const r = await room.fetch(new Request("https://room/join?code=ABCDE&ice=%5B%5D" + qs));
+    const se = last_pair && last_pair[1];
+    const jf = se && se.of("joined")[0];
+    return { r, se,
+             joined: !!jf,
+             token: jf && jf.token,
+             full: !!(se && se.of("err").some((f) => f.reason === "room-full")) };
+  };
+
+  // Pilot 1 (j:1) joins with rt=1 capability; unseated visitor (j:2) joins and leaves.
+  const p1 = await join("&rt=1");
+  check("W-02: joined frame carries a seat-bound token",
+        p1.joined && typeof p1.token === "string" && p1.token.length >= 16,
+        JSON.stringify(p1.se && p1.se.sent));
+  await room.webSocketClose(p1.se); p1.se.drop(); // WebRTC up, signal closed
+
+  const visitor = await join("&rt=1");
+  check("W-02: visitor also received its own token", visitor.joined && visitor.token !== p1.token);
+  await room.webSocketClose(visitor.se); visitor.se.drop();
+
+  // Host confirms ONLY j:1 is seated and 0 seats are free.
+  await room.webSocketMessage(h, frame({ t: "seats", free: 0, jids: "1" }));
+  const host_joins_before = h.of("peer").filter((f) => f.ev === "join").length;
+
+  // Bare ?rejoin=1, capability marker rt=1, bogus token, and unseated visitor's
+  // token must ALL be refused at the worker (no TURN, no joiner socket, no PeerJoin).
+  for (const [label, qs] of [
+    ["bare ?rejoin=1", "&rejoin=1"],
+    ["marker rt=1", "&rejoin=1&rt=1"],
+    ["forged token", "&rejoin=1&rt=00000000-0000-0000-0000-000000000000"],
+    ["unseated visitor token", `&rejoin=1&rt=${encodeURIComponent(visitor.token)}`],
+  ]) {
+    const ex = await (await room.fetch(new Request("https://room/exists?" + qs.slice(1)))).json();
+    check(`W-02: /exists refuses ${label} without TURN`,
+          ex.full === true && ex.rejoin_ok === false && !join_should_mint(ex, true),
+          JSON.stringify(ex));
+    const bad = await join(qs);
+    check(`W-02: /join refuses ${label} with room-full`, bad.full && !bad.joined);
+  }
+  check("W-02: refused rejoins never emit PeerJoin to the host",
+        h.of("peer").filter((f) => f.ev === "join").length === host_joins_before);
+
+  // Authorized pilot presenting p1.token passes /exists (TURN minted) and /join,
+  // receiving a chained token that also traces back to root jid 1.
+  const ok_ex = await (await room.fetch(new Request(
+      `https://room/exists?rejoin=1&rt=${encodeURIComponent(p1.token)}`))).json();
+  check("W-02: authorized rejoin token passes /exists and mints TURN",
+        ok_ex.full === false && ok_ex.rejoin_ok === true && join_should_mint(ok_ex, true),
+        JSON.stringify(ok_ex));
+  const r1 = await join(`&rejoin=1&rt=${encodeURIComponent(p1.token)}`);
+  check("W-02: authorized pilot admitted with fresh token",
+        r1.joined && !r1.full && typeof r1.token === "string" && r1.token !== p1.token);
+  await room.webSocketClose(r1.se); r1.se.drop();
+
+  // Chained retry token works across multi-hop reconnect flaps, and the prior
+  // token remains usable if the 101 upgrade was lost over flaky mobile data.
+  const r2 = await join(`&rejoin=1&rt=${encodeURIComponent(r1.token)}`);
+  check("W-02: chained retry token admitted", r2.joined && !r2.full);
+  await room.webSocketClose(r2.se); r2.se.drop();
+
+  const r_dup = await join(`&rejoin=1&rt=${encodeURIComponent(p1.token)}`);
+  check("W-02: prior token stays resilient across dropped upgrade", r_dup.joined && !r_dup.full);
+  await room.webSocketClose(r_dup.se); r_dup.se.drop();
+
+  // During host reclaim grace, unauthenticated ?rejoin=1 gets rejoin_ok=false
+  // (no TURN minted), whereas the seated pilot's token still mints TURN.
+  await room.webSocketClose(h); h.drop();
+  const grace_bad = await (await room.fetch(new Request("https://room/exists?rejoin=1"))).json();
+  check("W-02: unauthenticated ?rejoin=1 during grace mints no TURN",
+        grace_bad.grace === true && grace_bad.rejoin_ok === false &&
+        !join_should_mint(grace_bad, true), JSON.stringify(grace_bad));
+  const grace_ok = await (await room.fetch(new Request(
+      `https://room/exists?rejoin=1&rt=${encodeURIComponent(r2.token)}`))).json();
+  check("W-02: authorized token during grace still mints TURN",
+        grace_ok.grace === true && grace_ok.rejoin_ok === true &&
+        join_should_mint(grace_ok, true), JSON.stringify(grace_ok));
+
+  // Reclaim + kick/removal (jids:""): revoked pilot's tokens are immediately refused.
+  const h2 = new FakeWs();
+  await room.reclaim_host(h2, "ABCDE", []);
+  await room.webSocketMessage(h2, frame({ t: "seats", free: 0, jids: "" }));
+  const kicked1 = await join(`&rejoin=1&rt=${encodeURIComponent(p1.token)}`);
+  const kicked2 = await join(`&rejoin=1&rt=${encodeURIComponent(r2.token)}`);
+  check("W-02: kicked pilot's original and chained tokens are revoked",
+        kicked1.full && !kicked1.joined && kicked2.full && !kicked2.joined);
+
+  // Mixed-version compatibility: if a seated jid joined from an older build
+  // without `rt=...`, bare ?rejoin=1 stays allowed for that room.
+  await room.webSocketMessage(h2, frame({ t: "seats", free: 1, jids: "" }));
+  const legacy = await join("");  // no &rt=1
+  const legacy_jid = String(room.r.next_jid - 1);
+  await room.webSocketClose(legacy.se); legacy.se.drop();
+  await room.webSocketMessage(h2, frame({ t: "seats", free: 0, jids: legacy_jid }));
+  const legacy_rj = await join("&rejoin=1");
+  check("W-02: mixed room with legacy non-rt joiner degrades gracefully",
+        legacy_rj.joined && !legacy_rj.full);
+  await room.webSocketClose(legacy_rj.se); legacy_rj.se.drop();
+}
+
 Date.now = real_now;
 console.log(failures ? `${failures} FAILURE(S)` : "ALL PASS");
 process.exit(failures ? 1 : 0);

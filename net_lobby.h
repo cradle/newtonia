@@ -322,6 +322,7 @@ private:
   // change and again after every Room frame (NetSignal::send_seats).
   void host_report_seats();
   int seats_reported_ = -1;
+  std::string seated_jids_reported_;
   // Whether the room is advertised to the platform invite system right
   // now (Invites::set_joinable). The waiting room withdraws it while no
   // seat is free and puts it back when one opens (host_sync_joinable).
@@ -336,7 +337,8 @@ private:
   void teardown_waiting_room();       // delete everything not handed off
 public:
   // M3-1 auto-rejoin: skip Choose and join the known room immediately.
-  explicit NetLobby(const std::string &rejoin_code);
+  explicit NetLobby(const std::string &rejoin_code,
+                    const std::string &rejoin_token = "");
   // LAN rejoin (round 4): the session came through the LAN door, so the
   // way back is rediscovery, not a room code — browse for the remembered
   // host NAME and auto-run the blob exchange when its beacon reappears
@@ -362,7 +364,8 @@ private:
   // is what the join tells the worker (NetSignal::connect_join) — true
   // for the mid-game reconnect, false for a cold invite, which is a
   // fresh join and must be refused when the host says the room is full.
-  NetLobby(const std::string &code, bool relay_rejoin);
+  NetLobby(const std::string &code, bool relay_rejoin,
+           const std::string &rejoin_token = "");
 public:
   // A room known to be dead (host said BYE, or the relay reported it
   // closed/gone): the clipboard auto-join refuses it for the rest of this
@@ -451,6 +454,7 @@ private:
   NetSignal *signal_;        // owned; null in manual fallback
   std::string room_code_;    // host: assigned code
   std::string room_token_;   // host: reclaim proof (M3-1)
+  std::string rejoin_token_; // joiner: seat-bound rejoin proof (W-02)
   std::vector<std::string> ice_servers_;  // TURN triples from the relay
   std::string code_entry_;   // joiner: code being typed
   bool offer_sent_;          // host: offer pushed to the room
