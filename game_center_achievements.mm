@@ -42,6 +42,7 @@
 #import <UIKit/UIKit.h>
 
 #include "achievement_journal.h"
+#include "ios_window.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -116,14 +117,7 @@ const time_t SEND_STALE_SECONDS = 180;
 // window (init() runs after SDL_CreateWindow in ios_main.mm, so in practice
 // a root view controller already exists), so retry until one does.
 void present_auth(UIViewController *vc) {
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-  UIViewController *root = nil;
-  for (UIWindow *w in UIApplication.sharedApplication.windows)
-    if (w.isKeyWindow) { root = w.rootViewController; break; }
-  if (!root)
-    root = UIApplication.sharedApplication.windows.firstObject.rootViewController;
-#pragma clang diagnostic pop
+  UIViewController *root = ios_game_window().rootViewController;
   if (!root) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(NSEC_PER_SEC / 2)),
                    dispatch_get_main_queue(), ^{ present_auth(vc); });

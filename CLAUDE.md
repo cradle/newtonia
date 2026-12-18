@@ -99,6 +99,39 @@ no system trust store anywhere and OpenSSL reaches none on Windows;
 `NEWTONIA_NET_TLS_INSECURE=1` turns verification off for field debugging and
 is set by no shipped build.
 
+**SDL2 is PATCHED on iOS** — `patches/sdl2-uikit-scene.patch` gives SDL2
+2.32.10's UIKit backend the UIScene life cycle, which SDL2 will never get
+upstream (SDL3 has it; the patch is modelled on SDL3's). An app built with
+the iOS 27 SDK that has not adopted scenes is stopped at launch, before
+`SDL_main` (Apple TN3187), and App Store Connect takes only iOS 27 SDK
+builds from April 2027 (ITMS-90725). The three paths that build SDL2 for
+iOS apply it: `ios.yml` (in its dependency cache key with the other
+patches), `deploy-ios.yml` and `build_sdl_deps_ios.sh` (re-run that script
+after the patch changes; a stale `sdl-libs-ios/` still links and then stops
+at launch under Xcode 27, so `make ios`'s `ios-deps-check` refuses an
+archive without `SDLUIKitSceneDelegate`). What it changes: SDL's app delegate answers
+`application:configurationForConnectingSceneSession:options:` (that is the
+adoption, on iOS 13 and later whatever the SDK; there is no Info.plist scene
+manifest), a new `SDLUIKitSceneDelegate` starts `SDL_main` when the app's
+window scene connects, SDL's windows are created on that scene (the first
+display's window on the app's own scene whichever `UIScreen` it is on: with
+the iOS 27 SDK `UIRequiresFullScreen` means discrete resizing, and the scene
+can move to a `UIScreen` that is not the main one, Apple TN3192) and sized
+from the `UIWindow`, not the screen, and the
+interface orientation is read from the scene from iOS 27 on, where
+`-[UIApplication statusBarOrientation]` answers nothing. Links reach the
+scene delegate now, and it forwards them to the app delegate's
+`application:openURL:options:` / `application:continueUserActivity:restorationHandler:`,
+so `ios_universal_link.mm` is unchanged. Background and foreground events
+still come from the application notifications SDL already listened to. The
+game's own UIKit code asks `ios_game_window()` (`ios_window.h`) for the
+window, never `-[UIApplication windows]`. `ios.yml`'s selftest job starts
+the game on the simulator after the two self-tests and checks that the menu
+came up and a screenshot shows it (`NEWTONIA_TEST_FRAME_SLEEP_MS` idles the
+game after each frame there: drawing flat out in software starved the
+simulator, and a screenshot took minutes). **Re-check every hunk on any SDL2
+bump**, and drop the patch if iOS ever moves to SDL3.
+
 #### Steam build
 See the `platform-builds` skill (`.claude/skills/platform-builds/SKILL.md`) for local Steam testing — SDK setup, per-OS runtime libs, `NEWTONIA_RESET_STEAM_STATS`, and running the local build through the Steam library entry on Linux (`build_steam_sniper.sh` + `steam_run_local.sh`).
 

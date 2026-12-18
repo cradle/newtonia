@@ -15,6 +15,14 @@
 // adds the two link callbacks. This is the documented SDL pattern for custom
 // iOS URL handling (the same hook games use for push/URL schemes).
 //
+// The app runs on the UIScene life cycle (the iOS 27 SDK requires it), where
+// UIKit hands links to the SCENE delegate and no longer calls these two
+// app-delegate methods itself. The scene delegate our SDL2 patch adds
+// (patches/sdl2-uikit-scene.patch, SDLUIKitSceneDelegate) forwards every
+// link to them, at launch and while running, so this file needs no scene
+// code. A link the app is launched with arrives once the game loop pumps
+// events, which is before the menu's first tick reads it.
+//
 // Requires (Glenn / release config, not code):
 //   * the App ID's "Associated Domains" capability enabled in the portal, and
 //     the `applinks:newtonia.metonymous.com` entitlement (ios/Entitlements*.plist),
@@ -54,7 +62,7 @@ static void accept_join_url(NSURL *url) {
 
 // Universal Link: an https://newtonia.metonymous.com/join?code= tapped while
 // the app is installed and the domain is verified. Delivered here on both cold
-// launch (after SDL's didFinishLaunching) and while already running.
+// launch and while already running (by SDLUIKitSceneDelegate, see above).
 - (BOOL)application:(UIApplication *)application
 continueUserActivity:(NSUserActivity *)userActivity
  restorationHandler:(void (^)(NSArray<id<UIUserActivityRestoring>> *))restorationHandler {
