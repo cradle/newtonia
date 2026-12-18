@@ -18,6 +18,7 @@
 #include "net_protocol.h"  // NET_LOG
 
 #include <rtc/rtc.h>
+#include <SDL.h>  // SDL_Log / SDL_GetTicks for net_shutdown
 
 #include <chrono>
 #include <atomic>
@@ -843,6 +844,17 @@ bool rtc_port_no_relay(unsigned short port) {
 
 NetTransport *create_rtc_transport() {
   return new RtcTransport();
+}
+
+// rtcCleanup destroys whatever handles are still open, then joins the worker
+// pool, the WebSocket poll service and the SCTP/DTLS globals; it gives up by
+// itself after 10 s and is a no-op when the library never started. It must
+// not run on one of the library's callback threads.
+void net_shutdown() {
+  const Uint32 t0 = SDL_GetTicks();
+  rtcCleanup();
+  SDL_Log("net: shutdown, transport threads stopped (%u ms)",
+          (unsigned)(SDL_GetTicks() - t0));
 }
 
 #endif /* NEWTONIA_NET_RTC */

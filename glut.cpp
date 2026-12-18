@@ -1857,6 +1857,13 @@ int main(int argc, char* argv[]) {
       std::cout << "NEWTONIA_NET_SELFTEST: running loopback self-test..." << std::endl;
       bool ok = net_selftest();
       std::cout << (ok ? "NET SELFTEST PASS" : "NET SELFTEST FAIL") << std::endl;
+      // Stop the library's threads before main returns. Returning under
+      // them let a worker run on into the C runtime's shutdown, where
+      // winpthreads aborts (pthread_once, from the pool's task wrapper), and
+      // UCRT's abort is a fast-fail that replaces the exit code: the Steam
+      // deploy's Windows self-test printed PASS and then exited 0xC0000409
+      // (2026-12-18, the first build under UCRT64; NETPLAY.md).
+      net_shutdown();
       return ok ? 0 : 1;
     }
     // Same idea for the M2 room-code relay (needs a live signal server:
@@ -1868,6 +1875,7 @@ int main(int argc, char* argv[]) {
       std::cout << "NEWTONIA_SIGNAL_SELFTEST: running relay self-test..." << std::endl;
       bool ok = net_signal_selftest();
       std::cout << (ok ? "SIGNAL SELFTEST PASS" : "SIGNAL SELFTEST FAIL") << std::endl;
+      net_shutdown();  // as above: no library thread may outlive main
       return ok ? 0 : 1;
     }
   }
@@ -1958,7 +1966,17 @@ int main(int argc, char* argv[]) {
 #ifdef _WIN32
     restore_display();
 #endif
-    save_preferences(); if (game) game->focus_lost(); Presence::clear(); Invites::clear_joinable(); steam_input_shutdown(); steam_shutdown(); });
+    save_preferences(); if (game) game->focus_lost(); Presence::clear(); Invites::clear_joinable(); steam_input_shutdown(); steam_shutdown();
+#ifdef _WIN32
+    // Last, so nothing above waits on it: once any socket has opened (the
+    // leaderboard's is enough) libdatachannel's threads are running, and on
+    // Windows one of them aborts the process if it is still going when the
+    // C runtime shuts down (the self-test note at the top of main). Windows
+    // only: Linux and macOS quit cleanly under those threads, and this can
+    // hold a quit for up to 10 s if the library does not stop.
+    net_shutdown();
+#endif
+    });
   game = new StateManager();
   for(int i = 0; i < MAX_PLAYERS; i++) {
     if(controllers[i]) game->controller_added(controller_ids[i]);

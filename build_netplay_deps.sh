@@ -62,15 +62,15 @@ echo "== patching libdatachannel (WS CA certificate)"
 git -C "$SRC" apply "$ROOT/patches/libdatachannel-ws-ca-cert.patch"
 git -C "$SRC" apply "$ROOT/patches/libjuice-turn-release.patch"
 
-# Windows (MSYS2 MINGW64 shell) — mirrors .github/workflows/windows.yml:
+# Windows (MSYS2 UCRT64 shell) — mirrors .github/workflows/windows.yml:
 # static libdatachannel (+ vendored libjuice/usrsctp) against msys2's
 # OpenSSL. No `cmake --install` (it wants the shared target); instead the
 # headers and every built archive are copied into the prefix, and the
 # Makefile's Windows NETPLAY branch links all lib/*.a in one --start-group.
-# Needs: pacman -S git mingw-w64-x86_64-{gcc,cmake,ninja,openssl}
+# Needs: pacman -S git mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,openssl}
 # (setup_windows_build.ps1 installs these).
 case "$(uname)" in
-MINGW*|MSYS*)
+MINGW*|MSYS*|UCRT*|CLANG*)
   [ "$UNIVERSAL" = "0" ] || { echo "--universal is macOS-only"; exit 1; }
   echo "== building (Windows static)"
   cmake -S "$SRC" -B "$SRC/build" -G Ninja \
@@ -80,8 +80,15 @@ MINGW*|MSYS*)
   cmake --build "$SRC/build" --target datachannel-static
   echo "== installing into $PREFIX"
   mkdir -p "$PREFIX/include" "$PREFIX/lib"
+  # The Makefile links every lib/*.a, so an archive left by an earlier
+  # build (another libdatachannel pin, another MSYS2 environment) must go.
+  rm -f "$PREFIX"/lib/*.a
   cp -r "$SRC/include/." "$PREFIX/include/"
   find "$SRC/build" -name '*.a' -exec cp {} "$PREFIX/lib/" \;
+  # Which MSYS2 environment, and so which C runtime, these archives link:
+  # the Makefile and setup_windows_build.ps1 refuse a prefix whose record
+  # differs from the shell they run in (MINGW64 is MSVCRT, UCRT64 is UCRT).
+  echo "${MSYSTEM:-unknown}" > "$PREFIX/.msystem"
   echo ""
   echo "Done. Build the game with:"
   echo "  make NETPLAY=1"

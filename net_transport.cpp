@@ -86,6 +86,7 @@ bool net_clipboard_read_poll(std::string& out) {
 // in-process — the single-threaded browser can't block on its own event
 // loop; the nwtest_* hooks in net_transport_web.cpp are its equivalent.)
 bool net_selftest() { return false; }
+void net_shutdown() {}
 
 #else
 

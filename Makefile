@@ -11,8 +11,8 @@ ifeq ($(UNAME), Darwin)
   CFLAGS += -DGL_SILENCE_DEPRECATION -Wno-char-subscripts
   ALL_SRCS := $(filter-out $(ANDROID_SRCS),$(wildcard *.cpp) $(wildcard */*.cpp))
 else ifneq (,$(findstring _NT,$(UNAME)))
-  # Windows (MSYS2 MINGW64 shell) — mirrors .github/workflows/windows.yml:
-  # static link so newtonia.exe runs without mingw64 DLLs on PATH.
+  # Windows (MSYS2 UCRT64 shell) — mirrors .github/workflows/windows.yml:
+  # static link so newtonia.exe runs without MSYS2 DLLs on PATH.
   CFLAGS += -D_USE_MATH_DEFINES -DFREEGLUT_STATIC
   LIBS = -static $(shell pkg-config --libs --static sdl2 SDL2_mixer freeglut) \
          -lopengl32 -lglu32
@@ -57,7 +57,21 @@ make NETPLAY=0)
   endif
   CFLAGS += -DNEWTONIA_NET_RTC -I$(NETPLAY_PREFIX)/include
   ifneq (,$(findstring _NT,$(UNAME)))
-    # Windows (MSYS2 MINGW64) — mirrors .github/workflows/windows.yml: static
+    # A prefix built in another MSYS2 environment links a different C
+    # runtime: MINGW64 archives are MSVCRT, UCRT64's are UCRT, and the two
+    # in one static exe fail at the link (undefined __imp___iob_func) or,
+    # worse, link and disagree about stdio at run time. Every checkout that
+    # predates the 2026-12 move to UCRT64 holds MSVCRT archives, and nothing
+    # else notices: the prefix is "present" and make only compares dates.
+    # build_netplay_deps.sh records the environment it ran in; a prefix with
+    # no record was built before it did, which means under MINGW64.
+    ifeq ($(filter clean steam-clean,$(MAKECMDGOALS)),)
+      NETPLAY_MSYSTEM := $(shell cat $(NETPLAY_PREFIX)/.msystem 2>/dev/null)
+      ifneq ($(NETPLAY_MSYSTEM),$(MSYSTEM))
+        $(error $(NETPLAY_PREFIX) was built in the MSYS2 $(if $(NETPLAY_MSYSTEM),$(NETPLAY_MSYSTEM),MINGW64 (unrecorded)) environment and this shell is $(if $(MSYSTEM),$(MSYSTEM),not an MSYS2 environment shell): the two link different C runtimes. Rebuild it here: rm -rf $(NETPLAY_PREFIX) && ./build_netplay_deps.sh)
+      endif
+    endif
+    # Windows (MSYS2 UCRT64) — mirrors .github/workflows/windows.yml: static
     # libdatachannel + vendored libjuice/usrsctp archives ("--start-group"
     # resolves their circular references), msys2's static OpenSSL, and the
     # Winsock/crypto system libs. RTC_STATIC stops rtc.h declaring dllimport
@@ -132,6 +146,13 @@ all: newtonia
 # must rebuild everything — otherwise stale objects from the other flavor
 # link against the wrong library set ("undefined symbols: _rtcCreate...").
 FLAVOR := netplay-$(if $(filter 1,$(NETPLAY)),on,off)
+# On Windows the MSYS2 environment is part of the flavor too: objects built
+# in a MINGW64 shell (MSVCRT) must not link into a UCRT64 build. A stamp
+# from before this line reads plain "netplay-on", so the first build after
+# the move to UCRT64 recompiles everything once.
+ifneq (,$(findstring _NT,$(UNAME)))
+  FLAVOR := $(FLAVOR)-$(if $(MSYSTEM),$(MSYSTEM),unknown)
+endif
 .PHONY: FORCE
 FORCE: ;
 flavor.stamp: FORCE
@@ -515,7 +536,7 @@ ifeq ($(UNAME), Darwin)
   STEAM_SDK_LIB = $(STEAM_SDK)/redistributable_bin/osx/libsteam_api.dylib
   STEAM_LINK = -L. -lsteam_api
 else ifneq (,$(findstring _NT,$(UNAME)))
-  # Windows (MSYS2 MINGW64): the SDK ships steam_api64.dll. MinGW's linker
+  # Windows (MSYS2 UCRT64): the SDK ships steam_api64.dll. MinGW's linker
   # links directly against the DLL — no gendef/dlltool import library needed
   # — and the DLL rides beside newtonia-steam.exe at runtime (copied by the
   # $(STEAM_RUNTIME) rule below). The Windows _NT netplay branch above already
@@ -530,6 +551,12 @@ else
   STEAM_LINK = -L. -lsteam_api -Wl,-rpath,'$$ORIGIN'
 endif
 STEAM_DEPFILES := $(STEAM_OBJFILES:.o=.d)
+# Windows only: the Steam objects carry the MSYS2 environment in their
+# flavor too (see FLAVOR above), so a MINGW64-built set is recompiled, not
+# linked, the first time `make steam` runs in a UCRT64 shell.
+ifneq (,$(findstring _NT,$(UNAME)))
+$(STEAM_OBJFILES): flavor.stamp
+endif
 
 .PHONY: steam steam-clean
 

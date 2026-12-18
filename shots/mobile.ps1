@@ -1,4 +1,4 @@
-# Render the store screenshots at mobile sizes with the touch OSD —
+﻿# Render the store screenshots at mobile sizes with the touch OSD —
 # PowerShell twin of mobile.sh. Output: shots\out\mobile\.
 #
 # CAVEAT: these sizes (up to 2868x1320 / 2752x2064) need a display at
@@ -10,7 +10,7 @@ param([string[]]$Scenes)
 
 Set-Location (Join-Path $PSScriptRoot "..")
 if (-not (Test-Path .\newtonia.exe)) {
-  Write-Error "mobile.ps1: build newtonia.exe first (MINGW64 shell: make -j8)"
+  Write-Error "mobile.ps1: build newtonia.exe first (UCRT64 shell: make -j8)"
   exit 1
 }
 $Out = "shots\out\mobile"

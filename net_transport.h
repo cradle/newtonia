@@ -139,6 +139,15 @@ bool net_share_available();
 // run by CI — blocks for up to ~90 s, never call it during gameplay.
 bool net_selftest();
 
+// Stops the transport library's own threads (libdatachannel's worker pool,
+// poll service and usrsctp timers) and waits for them, at most ~10 s. Call
+// it once, on the main thread, as the last thing before the process exits;
+// every transport, signalling and leaderboard socket is dead afterwards.
+// Leaving those threads running while the C runtime shuts down aborts the
+// process on Windows (glut.cpp's callers say how). No-op without a native
+// backend, and safe when nothing ever connected.
+void net_shutdown();
+
 // The local UDP port the platform would like peer-to-peer game traffic to
 // use, or 0 for "any port" (every build but a platform backend's). A
 // platform that keeps a dedicated multiplayer port open through the

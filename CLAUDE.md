@@ -115,15 +115,15 @@ brew install cmake openssl@3                    # only for ./build_netplay_deps.
 ```
 GLUT ships with Xcode Command Line Tools (`xcode-select --install`).
 
-#### Windows (MSYS2/MinGW64)
+#### Windows (MSYS2/UCRT64)
 One-time setup (installs MSYS2 via winget, all packages, netplay deps, and
 builds + selftests; idempotent, safe to re-run):
 ```powershell
 ./setup_windows_build.ps1                # add -SkipNetplay for a plain build
 ```
-Day-to-day, from the **MSYS2 MINGW64** shell (not "MSYS2 MSYS" — only
-MINGW64 has g++/SDL on PATH), or from PowerShell via
-`$env:MSYSTEM='MINGW64'; C:\msys64\usr\bin\bash.exe -lc 'cd "$PWD" && make -j8'`:
+Day-to-day, from the **MSYS2 UCRT64** shell (not "MSYS2 MSYS" — only
+UCRT64 has g++/SDL on PATH; MSYS2 deprecated `MINGW64` and dropped `mingw-w64-x86_64-freeglut`), or from PowerShell via
+`$env:MSYSTEM='UCRT64'; C:\msys64\usr\bin\bash.exe -lc 'cd "$PWD" && make -j8'`:
 ```sh
 make -j8              # netplay build, the default (needs ./netplay-libs — see below)
 make NETPLAY=0 -j8    # plain netless build
@@ -133,7 +133,15 @@ static `newtonia.exe` (no MinGW DLLs needed), GUI subsystem so stdout only
 shows when piped from a shell (e.g. the `NEWTONIA_NET_SELFTEST=1` gate).
 SDL2 and SDL2_mixer are static builds from pinned source (`./build_sdl_deps_mingw.sh`, run by the setup script and both Windows workflows), not pacman packages: MSYS2's SDL2_mixer started pulling in sdl2-compat on 2026-11-09, which displaces SDL2 and ships no `libSDL2.a`, so the static link failed with `cannot find -lSDL2`. `./build_netplay_deps.sh` has a matching Windows branch: static
 libdatachannel + vendored archives copied into `netplay-libs/lib/*.a`, all
-linked in one `--start-group` with msys2's static OpenSSL. `%zu` in
+linked in one `--start-group` with msys2's static OpenSSL. **Objects and
+archives from another MSYS2 environment must never link in**: MINGW64 built
+against MSVCRT and UCRT64 builds against UCRT, so a checkout that predates
+the 2026-12 move holds a `netplay-libs/` and `*.o` of the wrong runtime.
+`build_netplay_deps.sh` records its environment in `netplay-libs/.msystem`;
+`make` stops with the rebuild command when that differs from `$MSYSTEM`
+(no record means MINGW64), the setup script rebuilds the prefix by itself,
+and the environment is part of `flavor.stamp`, so the game's objects (and
+`make steam`'s) recompile once. `%zu` in
 `SDL_Log` formats warns (and misprints) under MinGW — cast to `unsigned`
 and use `%u`. **Do not name a local `near` or `far`**: the Windows headers
 still define those 16-bit segment qualifiers as macros, so the code
