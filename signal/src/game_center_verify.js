@@ -18,11 +18,11 @@
 //
 // Trust root: no shared secret (Apple's cert is public — verifiable by anyone),
 // unlike Steam/Play Games which need a publisher key/OAuth secret. The trust
-// comes from (a) fetching the cert over TLS from an apple.com host (the
-// publicKeyURL host is pinned to *.apple.com — a documented SSRF/spoof guard,
-// the same one every server-side GC verifier applies) and (b) a tight timestamp
-// freshness window (the signed blob carries no recipient binding or single-use
-// tracking, so freshness is the only replay defence — NETPLAY.md V3).
+// comes from (a) fetching the cert over TLS from Apple's Game Center key CDN
+// (pinned to https://*.gc.apple.com/public-key/* with redirects disabled and a
+// 16 KB response ceiling — W-01) and (b) a tight timestamp freshness window
+// (the signed blob carries no recipient binding or single-use tracking, so
+// freshness is the only replay defence — NETPLAY.md V3).
 //
 // CONFIRMED ON-DEVICE (2026-07-22, NETPLAY.md M3-4): Apple signs the
 // teamPlayerID with SHA-256. So:
@@ -50,6 +50,11 @@ export const MAX_TIMESTAMP_SKEW_MS = 10 * 60 * 1000;
 // Cap the accepted credential JSON so a peer can't flood the verifier; well
 // under the worker's MAX_IDENTITY_CRED frame bound.
 export const MAX_CRED_LEN = 8192;
+
+// Hard ceiling on the fetched DER certificate body (real Apple Game Center
+// certs are ~1–2 KB). Stream-enforced before buffering so a large response
+// cannot exhaust the Worker's 128 MB isolate memory limit (W-01).
+export const MAX_CERT_BYTES = 16384;
 
 // ---- minimal ASN.1 DER walk: extract the SubjectPublicKeyInfo from an X.509
 // certificate so WebCrypto importKey('spki', ...) can consume it. Cloudflare
@@ -130,10 +135,44 @@ function concatBytes(parts) {
   return out;
 }
 
-// Is `host` an Apple domain we'll fetch a cert from? (static.gc.apple.com,
-// sandbox.gc.apple.com, ...). Exact-match apple.com or any *.apple.com subdomain.
+// Is `host` an Apple Game Center cert domain? (static.gc.apple.com,
+// sandbox.gc.apple.com, ...). Pin strictly to *.gc.apple.com rather than all
+// of *.apple.com so non-Game-Center Apple CDNs cannot be targeted via `pk`.
 export function is_apple_host(host) {
-  return host === "apple.com" || host.endsWith(".apple.com");
+  if (typeof host !== "string") return false;
+  const h = host.toLowerCase();
+  return h.length > ".gc.apple.com".length && h.endsWith(".gc.apple.com");
+}
+
+async function read_cert_bytes(resp) {
+  if (resp.headers && typeof resp.headers.get === "function") {
+    const cl = Number(resp.headers.get("content-length"));
+    if (Number.isFinite(cl) && cl > MAX_CERT_BYTES) {
+      if (resp.body && typeof resp.body.cancel === "function")
+        try { await resp.body.cancel(); } catch (e) {}
+      return null;
+    }
+  }
+  if (resp.body && typeof resp.body.getReader === "function") {
+    const reader = resp.body.getReader();
+    const chunks = [];
+    let total = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const chunk = value instanceof Uint8Array ? value : new Uint8Array(value);
+      total += chunk.byteLength;
+      if (total > MAX_CERT_BYTES) {
+        try { await reader.cancel(); } catch (e) {}
+        return null;
+      }
+      chunks.push(chunk);
+    }
+    return concatBytes(chunks);
+  }
+  const ab = await resp.arrayBuffer();
+  if (ab.byteLength > MAX_CERT_BYTES) return null;
+  return new Uint8Array(ab);
 }
 
 // Verify a Game Center identity bundle. `cred` is the JSON string the client
@@ -190,17 +229,25 @@ export async function verifyGameCenterCred(env, cred, fetcher = fetch,
   } catch (e) {
     return null;
   }
-  if (url.protocol !== "https:" || !is_apple_host(url.hostname)) return null;
+  if (url.protocol !== "https:" || url.port !== "" ||
+      url.username !== "" || url.password !== "" ||
+      !is_apple_host(url.hostname) || !url.pathname.startsWith("/public-key/"))
+    return null;
 
-  // Fetch Apple's public-key certificate (DER).
+  // Fetch Apple's public-key certificate (DER) without following redirects and
+  // with a hard 16 KB streaming body ceiling (W-01). `redirect: "manual"` is
+  // used rather than `"error"` because workerd at compatibility_date 2026-06-01
+  // throws TypeError on `"error"` unless fetch_redirect_error is enabled; under
+  // `"manual"` any 3xx returns status 3xx (resp.ok === false) and is rejected.
   let der;
   try {
-    const resp = await fetcher(url.toString());
-    if (!resp.ok) return null;
-    der = new Uint8Array(await resp.arrayBuffer());
+    const resp = await fetcher(url.toString(), { redirect: "manual" });
+    if (!resp || !resp.ok) return null;
+    der = await read_cert_bytes(resp);
   } catch (e) {
     return null;
   }
+  if (!der) return null;
   const spki = extractSPKI(der);
   if (!spki) return null;
 

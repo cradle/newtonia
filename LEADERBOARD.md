@@ -927,17 +927,20 @@ interleaved handlers race-free: a message delivered while another awaits a
 verify shares one set of counters rather than racing a read-modify-write.
 Worth recording WHY this needed doing at all, since the old code was not
 actually broken: a pending `setTimeout` keeps a DO resident, so the idle
-timer means hibernation never happens today. The budgets were correct **by
+timer meant hibernation never happened then. The budgets were correct **by
 accident of an unrelated timer**, and would have gone quietly wrong the day
 someone converted that timer to the storage alarm the hibernation docs
-recommend. That conversion is now a safe change to make on its own merits,
-and the `CONN_IDLE_MS` comment says so instead of asserting the old
-"nothing to hibernate for".
+recommend. *(Converted in the 2026-12-18 Workers security review pass below:
+`Session` now uses a Durable Object storage alarm for `CONN_IDLE_MS` = 10 min
+and pins a short `UPLOAD_HOLD_MS` = 60 s timer only while an upload is
+actively streaming chunks.)*
 
 The in-flight upload deliberately does not ride along — 32 MB of chunks is
-far past what an attachment may hold — and does not need to: a chunk
-arriving with no `upload` already answers `bad-frame` and closes, a clean
-refusal rather than a silently truncated replay.
+far past what an attachment may hold — so `arm_upload_hold()` holds the DO
+resident for up to 60 s between chunks while an upload is active; if a
+client stalls longer than that and an eviction lands after the hold expires,
+the next chunk meets a null `upload`, answers `bad-frame` and closes rather
+than storing a silently truncated replay.
 
 Verified: new `budget_test.mjs` (wired into `deploy-board.yml`) pins the
 fail-closed/fail-open split across both breakage shapes (a throwing limiter
@@ -1139,6 +1142,13 @@ site snapshot republishes with the revision advanced — F5's ordering and F7's 
 engine. The hand tool `board/test/manual_resubmit.mjs` (TESTING.md §3)
 watches the resubmission rules step by step. The review's three signal
 findings are in NETPLAY.md under the same heading.
+
+#### Workers security review (2026-12-18)
+Two worker-only hardenings from `SECURITY_REVIEW.md` (#668):
+
+**W-03 — `Session` idle close now uses a Durable Object storage alarm (`setAlarm`), enabling hibernation.** The S5 socket-attachment persistence made `Session` hibernation-safe, and converting `arm_idle`'s `setTimeout` to `state.storage.setAlarm` removes the timer that kept every idle `Session` DO pinned in memory for 10 minutes (accruing wall-clock GB-s duration on held idle sockets). To avoid ~2,200 SQLite alarm writes per 32 MB upload, `/connect` arms the alarm once (`now + CONN_IDLE_MS`), `webSocketMessage` records the last-active timestamp (`la`) on the socket attachment (on JSON frames and at most every 15 s during binary chunks), `alarm()` reschedules to `last_active_ + CONN_IDLE_MS` when activity intervened or closes with `(1000, "idle")`, and `webSocketClose`/`webSocketError` calls `deleteAlarm()`. `CONN_IDLE_MS` stays unexported (workerd rejects non-handler exports on the entry module; tests read `Session.IDLE_MS`) and stays at 10 minutes so already-shipped clients sitting on `BoardPrompt` or reading the `LEADERBOARD` screen keep their expected window (once hibernated, an idle socket accrues zero duration anyway). While a chunked upload is actively in flight (`submit-ok` through `submit-end`), `arm_upload_hold()` holds the DO resident with a 60 s `setTimeout` refreshed per chunk and cleared on completion/failure/close so a brief mobile handover stall (>10 s) cannot hibernate mid-upload and burn a single-use credential or submit budget.
+
+**W-01 — Game Center certificate fetch pinned to `https://*.gc.apple.com/public-key/*` (default port, no userinfo), `redirect: "manual"`, and a 16 KB stream cap** (`signal/src/game_center_verify.js`, shared by `signal` and `board`). `is_apple_host` narrows from `*.apple.com` to `*.gc.apple.com`, `verifyGameCenterCred` requires `url.pathname.startsWith("/public-key/")` with empty `port`/`username`/`password`, passes `{ redirect: "manual" }` (supported at `compatibility_date = "2026-06-01"` without extra compat flags; any 3xx returns `resp.ok === false` and is rejected), and reads `resp.body` via `getReader()` with a 16 KB (`MAX_CERT_BYTES = 16384`) ceiling before buffering so a large asset cannot exhaust the 128 MB isolate limit. Verified: `board/test/budget_test.mjs` (alarm arm/reschedule/close/delete + upload residency hold), `signal/test/game_center_verify_test.mjs`, and `signal/test/game_center_workerd_test.mjs` (real `workerd` `fetch` + `ReadableStream` over `wrangler dev --local`).
 
 ### L5 — deferred: verification
 R5's input-log re-simulation, arriving through the reserved `verify`

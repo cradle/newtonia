@@ -206,5 +206,112 @@ for (const broken of ["throw", "garbage"])
   eq("non-boolean qualify flag is false", junk.qualify_verified_, false);
 }
 
+// ---- 4. idle close rides a DO storage alarm, not an in-memory setTimeout ----
+//CONN_IDLE_MS stays unexported (workerd entry-module rule) and at 10 minutes
+//so shipped clients browsing or sitting on BoardPrompt keep their window,
+//while an active upload holds residency briefly via upload_timer.
+eq("idle window is 10 minutes", Session.IDLE_MS, 10 * 60 * 1000);
+eq("in-flight upload hold is 1 minute", Session.UPLOAD_HOLD_MS, 60 * 1000);
+{
+  const real_pair = globalThis.WebSocketPair;
+  const real_now = Date.now;
+  let clock = 1_700_000_000_000;
+  Date.now = () => clock;
+
+  const sockets = [];
+  let alarm_at = null;
+  let alarm_sets = 0;
+  let alarm_deletes = 0;
+  const state = {
+    acceptWebSocket(ws) { sockets.push(ws); },
+    getWebSockets() { return sockets; },
+    storage: {
+      async setAlarm(when) { alarm_at = when; alarm_sets++; },
+      async deleteAlarm() { alarm_at = null; alarm_deletes++; },
+    },
+  };
+  globalThis.WebSocketPair = function () {
+    let attached = null;
+    const server = {
+      readyState: 1,
+      closed: null,
+      send() {},
+      close(code, reason) { this.readyState = 3; this.closed = { code, reason }; },
+      serializeAttachment(v) { attached = JSON.parse(JSON.stringify(v)); },
+      deserializeAttachment() { return attached; },
+    };
+    return { 0: {}, 1: server };
+  };
+
+  try {
+    const origin = new Session(state, {});
+    // Response(..., { status: 101, webSocket }) is Workers-only in Node's
+    // undici Response; catch if Node rejects status 101 after fetch's setup.
+    try {
+      await origin.fetch(new Request("https://session/connect?ip=v4:1.2.3.4"));
+    } catch (e) {}
+    eq("no setTimeout idle_timer pinned on instance", origin.idle_timer, undefined);
+    eq("idle socket holds no upload_timer", origin.upload_timer, null);
+    eq("connect arms storage alarm at now + Session.IDLE_MS",
+       alarm_at, clock + Session.IDLE_MS);
+    eq("connect sets alarm once", alarm_sets, 1);
+
+    // Simulate activity 2 min in, followed by hibernation (fresh Session class)
+    // before the original 10-minute alarm fires.
+    clock += 120_000;
+    const stmt = { bind() { return stmt; }, all: async () => ({ results: [] }),
+                   first: async () => null, run: async () => ({}) };
+    const env = {
+      FAKE_VERIFY: "1",
+      DB: { prepare: () => stmt, batch: async () => [] },
+      LIMITS: { idFromName: (n) => n, get: () => ({
+        fetch: async () => ({ json: async () => ({ allowed: true }) }) }) },
+    };
+    const active = new Session(state, env);
+    await active.webSocketMessage(sockets[0], JSON.stringify({ t: "seasons" }));
+    eq("message does not spam storage.setAlarm", alarm_sets, 1);
+    eq("read query holds no upload_timer", active.upload_timer, null);
+
+    // In-flight upload holds the DO resident via upload_timer until finished.
+    active.dev = true;
+    await active.webSocketMessage(sockets[0], JSON.stringify({
+      t: "submit", size: 5000, platform: 2, name: "P", cred: "tick",
+    }));
+    eq("submit-ok arms upload residency hold", active.upload_timer !== null, true);
+    const first_hold = active.upload_timer;
+    await active.webSocketMessage(sockets[0], new Uint8Array(1000).buffer);
+    eq("chunk refreshes upload residency hold",
+       active.upload_timer !== null && active.upload_timer !== first_hold, true);
+    await active.webSocketMessage(sockets[0], JSON.stringify({ t: "submit-end" }));
+    eq("submit-end clears upload residency hold", active.upload_timer, null);
+
+    // Original alarm fires at t0 + 10 min (only 8 min after the last message):
+    // must NOT close, and must reschedule to last_active + Session.IDLE_MS.
+    clock = 1_700_000_000_000 + Session.IDLE_MS;
+    const woken_early = new Session(state, {});
+    await woken_early.alarm();
+    eq("active socket stays open on early alarm", sockets[0].closed, null);
+    eq("alarm rescheduled to last_active + Session.IDLE_MS",
+       alarm_at, (1_700_000_000_000 + 120_000) + Session.IDLE_MS);
+
+    // Rescheduled alarm fires with no further traffic: closes with (1000, "idle").
+    clock = alarm_at;
+    const woken_due = new Session(state, {});
+    await woken_due.alarm();
+    eq("idle socket closed with 1000", sockets[0].closed && sockets[0].closed.code, 1000);
+    eq("idle socket closed with 'idle'", sockets[0].closed && sockets[0].closed.reason, "idle");
+
+    // Closing a socket deletes any pending alarm and upload hold.
+    woken_due.arm_upload_hold();
+    await woken_due.webSocketClose();
+    eq("close clears upload hold", woken_due.upload_timer, null);
+    eq("close clears pending alarm", alarm_deletes, 1);
+    eq("alarm cleared to null", alarm_at, null);
+  } finally {
+    globalThis.WebSocketPair = real_pair;
+    Date.now = real_now;
+  }
+}
+
 console.log(failures ? `${failures} FAILURE(S)` : "ALL PASS");
 process.exit(failures ? 1 : 0);

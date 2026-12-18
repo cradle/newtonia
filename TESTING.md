@@ -712,6 +712,10 @@ node test/steam_verify_test.mjs          # V1 Steam verifier, mocked Valve (unit
 node test/play_games_verify_test.mjs     # V2 Play Games verifier, mocked Google (unit)
 node test/game_center_verify_test.mjs    # V3 Game Center verifier, real RSA + synthetic
                                          #   Apple cert, mocked fetch (unit)
+node test/game_center_workerd_test.mjs   # V3 Game Center verifier inside real workerd
+                                         #   (wrangler dev --local at 2026-06-01 compat):
+                                         #   real globalThis.fetch(redirect:"manual") +
+                                         #   16 KB ReadableStream cap against local HTTP
 node test/xbox_verify_test.mjs           # V4 Xbox verifier via PlayFab LoginWithXbox, mocked (unit)
 node test/room_unit_test.mjs             # Room DO: alarm deadlines, frame bounds/budget,
                                          #   verify bound to the room generation, host-reported

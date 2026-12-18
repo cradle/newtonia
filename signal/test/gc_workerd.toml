@@ -1,0 +1,7 @@
+# Dedicated wrangler config for test/game_center_workerd_test.mjs so wrangler dev
+# does not load signal/wrangler.toml's Room/Limiter Durable Object bindings.
+# Keep compatibility_date identical to signal/wrangler.toml and board/wrangler.toml
+# (asserted at startup by game_center_workerd_test.mjs).
+name = "newtonia-gc-workerd-test"
+main = "gc_workerd_entry.mjs"
+compatibility_date = "2026-06-01"

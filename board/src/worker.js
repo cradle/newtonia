@@ -105,13 +105,21 @@ const CONN_MAX_FETCHES = 5;
 // views (pointer array + per-object overhead) far past the 32 MB size cap.
 // Legit clients use 15 KB chunks (~2200 for a 32 MB max); 4096 is generous.
 const MAX_UPLOAD_CHUNKS = 4096;
-// Idle sockets are closed after this long. NOTE the side effect: a pending
-// setTimeout keeps the DO resident, so this timer is also the reason
-// hibernation never actually happens today. The budgets no longer DEPEND on
-// that (Session.hydrate carries them on the socket — S5), so converting this
-// to the storage alarm the hibernation docs recommend is now a safe change
-// to make for its own reasons.
+// Idle sockets are closed after this long via the Durable Object storage
+// alarm. Kept unexported (workerd treats every named export of the entry
+// module as a handler or DO class; tests read Session.IDLE_MS) and kept at
+// 10 minutes so already-shipped clients browsing LEADERBOARD or sitting on
+// the game-over upload prompt are not disconnected after 2 minutes — once the
+// DO hibernates via setAlarm, idle held sockets accrue zero duration anyway
+// (Session.hydrate carries per-socket budgets and the last-active timestamp on
+// the WebSocket attachment — S5, W-03).
 const CONN_IDLE_MS = 10 * 60 * 1000;
+// While a chunked replay upload is actively in flight (submit-ok .. submit-end),
+// hold the DO resident across brief uplink stalls (mobile handover, tunnel) so
+// an eviction after ~10 s of silence cannot wipe in-memory chunks and burn a
+// spent submit budget / single-use credential. Cleared the instant the upload
+// finishes, fails, or stalls past this bound, returning the DO to hibernation.
+const UPLOAD_HOLD_MS = 60 * 1000;
 
 // Per-IP fixed windows (Limiter DO). Connects gate new sockets; reads and
 // fetches are limited in aggregate so connection churn can't multiply
@@ -982,6 +990,9 @@ export class Limiter {
 // ---- per-connection session DO ------------------------------------------
 
 export class Session {
+  static IDLE_MS = CONN_IDLE_MS;
+  static UPLOAD_HOLD_MS = UPLOAD_HOLD_MS;
+
   constructor(state, env) {
     this.state = state;
     this.env = env;
@@ -994,7 +1005,9 @@ export class Session {
     this.fetches = 0;
     // In-flight upload: null, or {size, identity, chunks:[], received}.
     this.upload = null;
-    this.idle_timer = null;
+    this.upload_timer = null;
+    this.last_active_ = 0;
+    this.last_persisted_active_ = 0;
     // Have we restored this connection's counters from the socket yet? See
     // hydrate() — false on a freshly constructed instance, which is exactly
     // what a post-hibernation delivery gets.
@@ -1006,25 +1019,25 @@ export class Session {
     this.qualify_identity_ = null;
   }
 
-  // Per-connection state lives in memory, and `acceptWebSocket` opts this DO
-  // into hibernation — so an eviction between messages would reconstruct the
-  // class with every budget back at zero, and `ip`/`dev` back at their
-  // defaults (S5). Today the idle setTimeout keeps the object resident, so
-  // it does not happen; that is an accident of an unrelated timer, not a
-  // guarantee, and it would quietly stop being true the day the timer
-  // becomes the storage alarm the hibernation docs recommend.
+  // Per-connection state lives in memory, and `acceptWebSocket` + the storage
+  // idle alarm let this DO hibernate between frames — an eviction between
+  // messages reconstructs the class with every budget back at zero, and
+  // `ip`/`dev` back at their defaults (S5, W-03).
   //
   // So carry the state on the SOCKET, which is what survives hibernation by
-  // design: restore once per instance, persist whenever a budget moves. The
-  // in-memory object stays authoritative after the first hydrate, so
-  // interleaved handlers (a message delivered while another awaits a verify)
-  // still share one set of counters — no read-modify-write race.
+  // design: restore once per instance, persist whenever a budget moves (and
+  // periodically for the idle deadline). The in-memory object stays
+  // authoritative after the first hydrate, so interleaved handlers (a message
+  // delivered while another awaits a verify) still share one set of counters —
+  // no read-modify-write race.
   //
   // The in-flight upload deliberately does NOT ride along: it is up to 32 MB
-  // of chunks, far past what an attachment may hold. If a hibernation ever
-  // did land mid-upload the chunks would be gone and the next chunk would
-  // meet a null `upload` — which already answers "bad-frame" and closes,
-  // a clean refusal rather than a silently truncated replay.
+  // of chunks, far past what an attachment may hold. Instead, arm_upload_hold
+  // pins a short (UPLOAD_HOLD_MS = 60 s) timer only while an upload is active
+  // so a brief mobile uplink stall cannot trigger hibernation mid-upload; if a
+  // client stalls past UPLOAD_HOLD_MS (or an eviction ever lands after the hold
+  // expires), `upload` is null and the next chunk meets "bad-frame" and closes
+  // rather than storing a silently truncated replay.
   hydrate(ws) {
     if (this.hydrated) return;
     this.hydrated = true;
@@ -1045,17 +1058,52 @@ export class Session {
     this.qualify_verified_ = a.qv === true;
     this.qualify_identity_ = a.qid && typeof a.qid.account === "string"
         ? a.qid : null;
+    this.last_active_ = Number(a.la) || 0;
+    this.last_persisted_active_ = this.last_active_;
   }
 
   persist(ws) {
+    this.last_persisted_active_ = this.last_active_;
     try {
       ws.serializeAttachment({
         ip: this.ip, dev: this.dev, queries: this.queries,
         submits: this.submits, fetches: this.fetches,
         forced: !!this.forced_reject_once_,
         qv: !!this.qualify_verified_, qid: this.qualify_identity_ || null,
+        la: this.last_active_,
       });
     } catch (e) {}
+  }
+
+  async arm_alarm(when) {
+    try {
+      if (this.state && this.state.storage &&
+          typeof this.state.storage.setAlarm === "function")
+        await this.state.storage.setAlarm(when);
+    } catch (e) {}
+  }
+
+  async clear_alarm() {
+    try {
+      if (this.state && this.state.storage &&
+          typeof this.state.storage.deleteAlarm === "function")
+        await this.state.storage.deleteAlarm();
+    } catch (e) {}
+  }
+
+  arm_upload_hold() {
+    this.clear_upload_hold();
+    this.upload_timer = setTimeout(() => {
+      this.upload_timer = null;
+      this.upload = null;
+    }, UPLOAD_HOLD_MS);
+  }
+
+  clear_upload_hold() {
+    if (this.upload_timer) {
+      clearTimeout(this.upload_timer);
+      this.upload_timer = null;
+    }
   }
 
   async fetch(request) {
@@ -1064,28 +1112,51 @@ export class Session {
       return new Response("not found", { status: 404 });
     this.ip = url.searchParams.get("ip") || "local";
     this.dev = url.searchParams.get("dev") === "1";
+    const now = Date.now();
+    this.last_active_ = now;
     const pair = new WebSocketPair();
     this.state.acceptWebSocket(pair[1]);
     this.hydrated = true;  // this instance IS the connection's origin
     this.persist(pair[1]);
-    this.arm_idle(pair[1]);
+    await this.arm_alarm(now + CONN_IDLE_MS);
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
 
-  arm_idle(ws) {
-    if (this.idle_timer) clearTimeout(this.idle_timer);
-    this.idle_timer = setTimeout(() => {
+  async alarm() {
+    const sockets = this.state && typeof this.state.getWebSockets === "function"
+        ? this.state.getWebSockets().filter((ws) => {
+            const rs = ws && ws.readyState;
+            return rs === undefined || rs === null || rs === 1;
+          })
+        : [];
+    if (!sockets.length) return;
+    this.hydrate(sockets[0]);
+    const now = Date.now();
+    const deadline = (this.last_active_ || 0) + CONN_IDLE_MS;
+    if (this.last_active_ > 0 && now < deadline) {
+      await this.arm_alarm(deadline);
+      return;
+    }
+    this.upload = null;
+    this.clear_upload_hold();
+    for (const ws of sockets) {
       try { ws.close(1000, "idle"); } catch (e) {}
-    }, CONN_IDLE_MS);
+    }
   }
 
   send(ws, obj) { try { ws.send(JSON.stringify(obj)); } catch (e) {} }
   err(ws, reason) { this.send(ws, { t: "err", reason }); }
-  fail(ws, reason) { this.err(ws, reason); try { ws.close(1000); } catch (e) {} }
+  fail(ws, reason) {
+    this.upload = null;
+    this.clear_upload_hold();
+    this.err(ws, reason);
+    try { ws.close(1000); } catch (e) {}
+  }
 
   async webSocketMessage(ws, message) {
     this.hydrate(ws);
-    this.arm_idle(ws);
+    const now = Date.now();
+    this.last_active_ = now;
     try {
       if (typeof message === "string") await this.on_json(ws, message);
       else await this.on_chunk(ws, message);
@@ -1095,10 +1166,24 @@ export class Session {
       console.log(`session error: ${e && e.message}`);
       this.fail(ws, "internal");
     }
+    // Keep the idle deadline fresh on the socket attachment without calling
+    // serializeAttachment (or storage.setAlarm) on every 15 KB upload chunk.
+    if (typeof message === "string"
+        ? this.last_persisted_active_ !== this.last_active_
+        : now - this.last_persisted_active_ >= 15000)
+      this.persist(ws);
   }
 
-  async webSocketClose() { if (this.idle_timer) clearTimeout(this.idle_timer); }
-  async webSocketError() { if (this.idle_timer) clearTimeout(this.idle_timer); }
+  async webSocketClose() {
+    this.upload = null;
+    this.clear_upload_hold();
+    await this.clear_alarm();
+  }
+  async webSocketError() {
+    this.upload = null;
+    this.clear_upload_hold();
+    await this.clear_alarm();
+  }
 
   async on_json(ws, text) {
     if (text.length > 32 * 1024) return this.fail(ws, "bad-frame");
@@ -1292,6 +1377,7 @@ export class Session {
         return this.err(ws, "unverified");
       }
       this.upload = { size, identity, chunks: [], received: 0 };
+      this.arm_upload_hold();
       this.send(ws, { t: "submit-ok" });
       return;
     }
@@ -1299,6 +1385,7 @@ export class Session {
     if (msg.t === "submit-end") {
       const up = this.upload;
       this.upload = null;
+      this.clear_upload_hold();
       if (!up) return this.fail(ws, "bad-frame");
       if (up.received !== up.size) return this.err(ws, "size-mismatch");
       const blob = new Uint8Array(up.size);
@@ -1348,16 +1435,19 @@ export class Session {
     const chunk = new Uint8Array(message);
     if (up.received + chunk.length > up.size) {
       this.upload = null;
+      this.clear_upload_hold();
       return this.fail(ws, "size-mismatch");
     }
     // Cap chunk COUNT as well as bytes: a tiny-frame flood otherwise pins
     // memory (millions of typed-array views) far beyond the byte cap.
     if (up.chunks.length >= MAX_UPLOAD_CHUNKS) {
       this.upload = null;
+      this.clear_upload_hold();
       return this.fail(ws, "too-many-chunks");
     }
     up.chunks.push(chunk);
     up.received += chunk.length;
+    this.arm_upload_hold();
   }
 
   async finish_submit(ws, blob, identity) {

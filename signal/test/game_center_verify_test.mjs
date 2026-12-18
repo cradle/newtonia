@@ -12,6 +12,7 @@ import {
   is_apple_host,
   BUNDLE_ID,
   MAX_CRED_LEN,
+  MAX_CERT_BYTES,
   MAX_TIMESTAMP_SKEW_MS,
 } from "../src/game_center_verify.js";
 
@@ -86,20 +87,26 @@ function cred(over = {}) {
   return JSON.stringify(o);
 }
 
-// A cert-serving mock; records the URLs it was asked for.
+// A cert-serving mock; records the URLs and fetch options it was asked for.
 function apple(certBuf = CERT) {
   const urls = [];
-  const fetcher = async (url) => {
+  const opts = [];
+  const fetcher = async (url, init) => {
     urls.push(url);
+    opts.push(init);
     return { ok: true, arrayBuffer: async () => Uint8Array.from(certBuf).buffer };
   };
-  return { fetcher, urls };
+  return { fetcher, urls, opts };
 }
 const ENV = {};
 
 // ---- is_apple_host ----
-eq("apple.com accepted", is_apple_host("apple.com"), true);
 eq("static.gc.apple.com accepted", is_apple_host("static.gc.apple.com"), true);
+eq("sandbox.gc.apple.com accepted", is_apple_host("sandbox.gc.apple.com"), true);
+eq("apple.com bare rejected (W-01)", is_apple_host("apple.com"), false);
+eq("swcdn.apple.com rejected (W-01)", is_apple_host("swcdn.apple.com"), false);
+eq("gc.apple.com bare rejected", is_apple_host("gc.apple.com"), false);
+eq(".gc.apple.com bare suffix rejected", is_apple_host(".gc.apple.com"), false);
 eq("evil.com rejected", is_apple_host("evil.com"), false);
 eq("notapple.com rejected", is_apple_host("notapple.com"), false);
 eq("apple.com.evil.com rejected", is_apple_host("apple.com.evil.com"), false);
@@ -112,11 +119,12 @@ eq("apple.com.evil.com rejected", is_apple_host("apple.com.evil.com"), false);
 
 // ---- happy path: gpid-signed, SHA-256 ----
 {
-  const { fetcher, urls } = apple();
+  const { fetcher, urls, opts } = apple();
   const v = await verifyGameCenterCred(ENV, cred(), fetcher, TS);
   deep("valid gpid signature -> account proven + winning combo reported", v,
        { identifier: GPID, idKind: "gamePlayerID", hash: "SHA-256" });
   eq("fetched the apple cert url", urls[0], PK_URL);
+  eq("cert fetch does not follow redirects (W-01)", opts[0] && opts[0].redirect, "manual");
 }
 
 // ---- account attested, but the caller (worker) uses name:"" — verifier never
@@ -172,14 +180,24 @@ eq("apple.com.evil.com rejected", is_apple_host("apple.com.evil.com"), false);
        { identifier: GPID, idKind: "gamePlayerID", hash: "SHA-256" });
 }
 
-// ---- non-apple / non-https publicKeyURL: rejected before fetch ----
+// ---- non-gc-apple / non-public-key / non-https publicKeyURL: rejected before fetch ----
 {
   const { fetcher, urls } = apple();
   eq("non-apple host -> null",
-     await verifyGameCenterCred(ENV, cred({ pk: "https://evil.com/x.cer" }), fetcher, TS), null);
+     await verifyGameCenterCred(ENV, cred({ pk: "https://evil.com/public-key/x.cer" }), fetcher, TS), null);
+  eq("non-gc apple host -> null (W-01)",
+     await verifyGameCenterCred(ENV, cred({ pk: "https://swcdn.apple.com/public-key/x.cer" }), fetcher, TS), null);
+  eq("non-public-key path -> null (W-01)",
+     await verifyGameCenterCred(ENV, cred({ pk: "https://static.gc.apple.com/other/gc-prod-9.cer" }), fetcher, TS), null);
+  eq("traversal out of /public-key/ -> null (W-01)",
+     await verifyGameCenterCred(ENV, cred({ pk: "https://static.gc.apple.com/public-key/../other.cer" }), fetcher, TS), null);
+  eq("non-default port -> null (W-01)",
+     await verifyGameCenterCred(ENV, cred({ pk: "https://static.gc.apple.com:8443/public-key/x.cer" }), fetcher, TS), null);
+  eq("url userinfo -> null (W-01)",
+     await verifyGameCenterCred(ENV, cred({ pk: "https://user:pw@static.gc.apple.com/public-key/x.cer" }), fetcher, TS), null);
   eq("http (not https) -> null",
-     await verifyGameCenterCred(ENV, cred({ pk: "http://static.gc.apple.com/x.cer" }), fetcher, TS), null);
-  eq("bad url host never fetches", urls.length, 0);
+     await verifyGameCenterCred(ENV, cred({ pk: "http://static.gc.apple.com/public-key/x.cer" }), fetcher, TS), null);
+  eq("bad url host/path/port never fetches", urls.length, 0);
 }
 
 // ---- stale / future timestamp: rejected before fetch ----
@@ -222,9 +240,11 @@ eq("no identifiers -> null",
 eq("missing sig -> null",
    await verifyGameCenterCred(ENV, JSON.stringify({ pk: PK_URL, salt: SALT.toString("base64"), ts: TS, gpid: GPID, bid: BUNDLE_ID }), apple().fetcher, TS), null);
 
-// ---- cert fetch failures -> null ----
+// ---- cert fetch failures & 3xx redirects -> null ----
 eq("cert http error -> null",
    await verifyGameCenterCred(ENV, cred(), async () => ({ ok: false }), TS), null);
+eq("cert 302 redirect (manual mode ok=false) -> null",
+   await verifyGameCenterCred(ENV, cred(), async () => ({ ok: false, status: 302 }), TS), null);
 eq("cert fetch throws -> null",
    await verifyGameCenterCred(ENV, cred(), async () => { throw new Error("net"); }, TS), null);
 
@@ -232,5 +252,55 @@ eq("cert fetch throws -> null",
 eq("garbage cert -> null",
    await verifyGameCenterCred(ENV, cred(),
      async () => ({ ok: true, arrayBuffer: async () => Uint8Array.from([0x30, 0x01, 0x00]).buffer }), TS), null);
+
+// ---- streaming body ceiling (W-01: 16 KB MAX_CERT_BYTES) ----
+eq("cert byte cap is 16 KB", MAX_CERT_BYTES, 16384);
+{
+  // Normal streamed cert verifies via ReadableStream reader.
+  const stream_ok = new ReadableStream({
+    start(ctrl) {
+      ctrl.enqueue(Uint8Array.from(CERT.subarray(0, 200)));
+      ctrl.enqueue(Uint8Array.from(CERT.subarray(200)));
+      ctrl.close();
+    },
+  });
+  const v = await verifyGameCenterCred(
+      ENV, cred(), async () => ({ ok: true, body: stream_ok }), TS);
+  deep("streamed cert within 16 KB verifies", v,
+       { identifier: GPID, idKind: "gamePlayerID", hash: "SHA-256" });
+
+  // Oversized Content-Length aborts immediately without pulling chunks.
+  let pulled = 0;
+  let cancelled = false;
+  const cl_stream = new ReadableStream({
+    pull(ctrl) { pulled++; ctrl.enqueue(new Uint8Array(1024)); },
+    cancel() { cancelled = true; },
+  });
+  const headers = new Headers({ "content-length": String(MAX_CERT_BYTES + 1) });
+  eq("oversize content-length -> null",
+     await verifyGameCenterCred(
+         ENV, cred(), async () => ({ ok: true, headers, body: cl_stream }), TS),
+     null);
+  eq("oversize content-length cancels body", cancelled, true);
+  eq("oversize content-length never pulls past header check", pulled <= 1, true);
+
+  // Chunked stream with no Content-Length cancels as soon as cumulative bytes
+  // cross MAX_CERT_BYTES, never buffering the remaining megabytes.
+  let chunks_read = 0;
+  let stream_cancelled = false;
+  const endless = new ReadableStream({
+    pull(ctrl) {
+      chunks_read++;
+      ctrl.enqueue(new Uint8Array(8192));
+    },
+    cancel() { stream_cancelled = true; },
+  });
+  eq("oversize chunked stream -> null",
+     await verifyGameCenterCred(
+         ENV, cred(), async () => ({ ok: true, body: endless }), TS),
+     null);
+  eq("oversize chunked stream cancels reader", stream_cancelled, true);
+  eq("oversize chunked stream stops at 3rd 8 KB chunk", chunks_read <= 4, true);
+}
 
 process.exit(failures ? 1 : 0);

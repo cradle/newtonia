@@ -124,6 +124,7 @@ jobs:
           done
           SIGNAL_TEST_URL=ws://127.0.0.1:8789/ws node test/rejoin_turn_test.mjs
           kill $DEV_PID
+          node test/game_center_workerd_test.mjs
 
       # The worker's own console output (budget trips, relay errors) is the
       # other half of any protocol-test failure — without it a FAIL line
