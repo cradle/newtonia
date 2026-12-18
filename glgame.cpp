@@ -578,6 +578,7 @@ GLGame::GLGame(const std::vector<NetSeated> &seated,
     p.seat = (uint8_t)s.session->peer_seat();
     p.identity = s.session->peer_identity();
     p.jid = s.jid;
+    p.seated_jid = s.jid;
     p.attested = s.attested;
     // A jid-less entry in a MULTI-seat roster came through the LAN door
     // (waiting-room `lan#N` adoptions carry no worker jid) — the offline
@@ -2964,6 +2965,7 @@ void GLGame::net_host_poll_peer(NetPeer &peer) {
     Net::Reader r(msg.empty() ? nullptr : &msg[0], msg.size());
     Net::Header h;
     if (!Net::read_header(r, h)) continue;
+    peer.last_rx_time = current_time;
     if (h.msg_type != Net::MSG_INPUT && h.msg_type != Net::MSG_EVENT &&
         ++net_actions > NET_MAX_ACTIONS_PER_POLL) {
       if (!net_action_cap_logged) {
@@ -3569,8 +3571,19 @@ void GLGame::net_send_local_identity() {
 void GLGame::net_host_report_seats() {
   if (net_mode_ != NetHost || !net_signal_) return;
   int free = 0;
+  std::vector<std::string> jid_list;
+  auto add_jid = [&](const std::string &j) {
+    if (j.empty()) return;
+    for (size_t i = 0; i < jid_list.size(); i++)
+      if (jid_list[i] == j) return;
+    jid_list.push_back(j);
+  };
   for (const NetPeer *p : net_peers_) {
-    if (!p->lost) continue;
+    add_jid(p->seated_jid);
+    if (!p->lost) {
+      add_jid(p->jid);
+      continue;
+    }
     // A rejoin attempt whose joiner has left signalling and never
     // connected (adopt_joiner_left) no longer holds its seat against the
     // relay: its pilot backing out to the menu and joining again by code
@@ -3579,16 +3592,29 @@ void GLGame::net_host_report_seats() {
     // Once the relay lets the join through, the identity resolver
     // (net_host_rejoin_flap_check) decides: the attempt's own pilot takes
     // the door, anyone else waits, and an attempt that goes on to connect
-    // is never touched.
+    // is never touched. Keep the attempt's jid in `jids` even when marked
+    // abandoned so its own client retry (?rejoin=1&rt=<token>) still gets
+    // `rejoin: true` from the relay and re-offers at once (#665 / W-02);
+    // net_host_door_reoffer (and the 12 s unidentified give-up) clears jid
+    // once the attempt is actually dropped.
     const bool abandoned =
         p->session && p->adopt_joiner_left &&
         !(p->session->transport() && p->session->transport()->connected());
     if (!p->session || abandoned) free++;
+    add_jid(p->jid);
   }
-  if (free == net_seats_reported_) return;
+  std::string jids;
+  for (size_t i = 0; i < jid_list.size(); i++) {
+    if (i) jids += ",";
+    jids += jid_list[i];
+  }
+  if (free == net_seats_reported_ && jids == net_seated_jids_reported_ &&
+      net_seats_reported_ >= 0)
+    return;
   net_seats_reported_ = free;
-  NET_LOG("net: seats free %d reported\n", free);
-  net_signal_->send_seats(free);
+  net_seated_jids_reported_ = jids;
+  NET_LOG("net: seats free %d reported (jids '%s')\n", free, jids.c_str());
+  net_signal_->send_seats(free, jids);
 }
 
 // Recompose the initial JOINED / "JOINED X SERVER" greeting. The net
@@ -3890,8 +3916,9 @@ void GLGame::net_host_signal_maintain(int delta) {
         if (net_invite_advertised_) Invites::set_joinable(net_room_code_);
         net_send_local_identity();  // re-attest for the (re)joiner
         net_seats_reported_ = -1;   // the reclaimed room forgot the count
+        net_seated_jids_reported_.clear();
         break;
-      case NetSignal::Event::PeerJoin:
+      case NetSignal::Event::PeerJoin: {
         // The client re-entered the room: its transport is dead even if
         // ours has not noticed yet. Enter the rejoin flow immediately.
         // B5: only unambiguous with ONE peer — a rejoiner arrives on a
@@ -3902,10 +3929,31 @@ void GLGame::net_host_signal_maintain(int delta) {
           NET_LOG("net: peer joined the room (N>1, awaiting loss detect)\n");
           break;
         }
+        // W-02: if the seated peer's WebRTC DataChannel is actively
+        // delivering frames right now (125 Hz INPUT while running, 1 Hz
+        // PING/PONG while paused), a PeerJoin on the signaling relay cannot
+        // reflect a dead transport — dropping a live session let anyone with
+        // the 5-char room code kick Player 2. While paused, 1400 ms sits
+        // between the 1 Hz ping cadence (> 1000 ms) and the client's knock
+        // delay (NET_CLIENT_REJOIN_DELAY_MS = 1500 ms) so a genuine paused
+        // rejoin is still fast-detected instead of waiting out the watchdog.
+        const NetPeer &sole = net_peer_make();
+        const int fresh_ms = running ? 1000 : 1400;
+        if (sole.session && sole.session->transport() &&
+            sole.session->transport()->connected() &&
+            !sole.session->transport()->failed() &&
+            sole.last_rx_time >= 0 &&
+            current_time - sole.last_rx_time < fresh_ms) {
+          NET_LOG("net: ignoring PeerJoin while peer transport is live "
+                  "(last rx %d ms ago)\n",
+                  current_time - sole.last_rx_time);
+          break;
+        }
         NET_LOG("net: peer rejoined the room - fast loss detect\n");
         net_drop_session();
         net_peer_make().lost = true;
         return;  // net_host_rejoin_poll owns the signal from here
+      }
       default:
         break;
     }
@@ -3987,7 +4035,11 @@ void GLGame::net_remove_peer(NetPeer &p, bool ban, uint8_t event,
   }
   // Park frees the hull and opens the rejoin door (the seat becomes
   // available). The session dies on the timer above — parking alone
-  // would leave a kicked peer connected and frozen.
+  // would leave a kicked peer connected and frozen. Clear the removed
+  // pilot's jids so its rejoin token is revoked immediately (W-02).
+  p.jid.clear();
+  p.seated_jid.clear();
+  if (&p == net_peer()) net_peer_jid_.clear();
   p.lost = true;
   // keep_session: park's own net_drop_session would destroy the channel
   // with the goodbye still queued in it — the exact thing the timer above
@@ -4255,6 +4307,7 @@ void GLGame::net_host_rejoin_poll(int delta) {
       net_rehost_offer_sent_ = false;
       net_send_local_identity();  // re-attest for the (re)joiner
       net_seats_reported_ = -1;   // the reclaimed room forgot the count
+      net_seated_jids_reported_.clear();
     } else if (ev.kind == NetSignal::Event::PeerJoin && net_peers_.size() == 1 &&
                net_session() &&
                !(!ev.rejoin && net_handshaking_lost_peer() &&
@@ -4680,6 +4733,8 @@ void GLGame::net_host_rejoin_flap_check(int delta) {
                 "not connected after %d ms, jid %s is waiting unidentified - "
                 "re-offering\n",
                 (int)hs->seat, hs->adopt_ms, jid.c_str());
+        hs->jid.clear();
+        if (hs == net_peer()) net_peer_jid_.clear();
         hs->attested = NetIdentity();
         hs->adopt_claim = NetIdentity();
         net_drop_session(*hs);
@@ -4766,6 +4821,8 @@ void GLGame::net_host_rejoin_session_update(int delta) {
           // whole seat-keyed state — so drop and re-offer, the
           // Failed-branch treatment.
           NET_LOG("net: rejoin resolved seat %d no longer open - drop\n", rs);
+          dp->jid.clear();
+          if (dp == net_peer()) net_peer_jid_.clear();
           dp->attested = NetIdentity();
           net_drop_session(*dp);
           if (net_signal_) {
@@ -4795,6 +4852,8 @@ void GLGame::net_host_rejoin_session_update(int delta) {
       Ship *remote = gs ? gs->ship : NULL;
       pr.lost = false;
       pr.parked = false;
+      pr.seated_jid = pr.jid;
+      pr.last_rx_time = current_time;
       // This seat's NEW pairing decides its offline display carve-out:
       // LAN door grants it, a relay re-pair clears it (that pairing
       // re-attests through the worker). Same 2P exclusion as the
@@ -4936,6 +4995,8 @@ void GLGame::net_host_door_turn_away(NetPeer &dp, uint8_t event) {
 }
 
 void GLGame::net_host_door_reoffer(NetPeer &dp) {
+  dp.jid.clear();
+  if (&dp == net_peer()) net_peer_jid_.clear();
   dp.attested = NetIdentity();
   dp.adopt_claim = NetIdentity();  // same rule, same reason
   net_drop_session(dp);
@@ -6775,6 +6836,7 @@ void GLGame::net_leave_for_policy(const char *why) {
   net_peer_bye_ = true;
   net_peer_make().lost = true;
   net_room_code_.clear();
+  net_rejoin_token_.clear();
   net_lan_host_name_.clear();
   net_lookup_.stop();
 }
@@ -6800,10 +6862,16 @@ void GLGame::net_handle_event(uint8_t code, uint32_t arg, NetPeer *from) {
       // client. The client notes its level from net_apply_state, where
       // generation and the cheat flag arrive in the same record.
       break;
-    case Net::EV_BYE:
+    case Net::EV_BYE: {
       // B5: the goodbye marks the SENDING peer lost — on the host that is
       // the peer whose transport delivered it, not the front slot.
-      (from ? *from : net_peer_make()).lost = true;
+      NetPeer &leaving = from ? *from : net_peer_make();
+      leaving.lost = true;
+      if (net_mode_ == NetHost) {
+        leaving.jid.clear();
+        leaving.seated_jid.clear();
+        if (&leaving == net_peer()) net_peer_jid_.clear();
+      }
       // A BYE is a DELIBERATE goodbye, not a dropped link. The client must
       // not auto-rejoin a room whose host said it isn't coming back (the
       // relay may still hold it in reclaim grace if the host's signal
@@ -6815,6 +6883,7 @@ void GLGame::net_handle_event(uint8_t code, uint32_t arg, NetPeer *from) {
         net_peer_bye_ = true;
         NetLobby::mark_room_dead(net_room_code_);
         net_room_code_.clear();
+        net_rejoin_token_.clear();
         NET_LOG("net: host bye - no rejoin\n");
       }
       // Same for a LAN-door session: a deliberate goodbye must not send
@@ -6825,6 +6894,7 @@ void GLGame::net_handle_event(uint8_t code, uint32_t arg, NetPeer *from) {
         NET_LOG("net: host bye - no lan rejoin\n");
       }
       break;
+    }
     case Net::EV_KICKED:
       // The host removed us. Terminal by exactly the BYE machinery — the
       // room code is dead to us, the rejoin path must not fire (a client
@@ -6838,6 +6908,7 @@ void GLGame::net_handle_event(uint8_t code, uint32_t arg, NetPeer *from) {
           NetLobby::mark_room_dead(net_room_code_);
           net_room_code_.clear();
         }
+        net_rejoin_token_.clear();
         net_lan_host_name_.clear();
         NET_LOG("net: kicked by the host - no rejoin\n");
       }
@@ -6854,6 +6925,7 @@ void GLGame::net_handle_event(uint8_t code, uint32_t arg, NetPeer *from) {
           NetLobby::mark_room_dead(net_room_code_);
           net_room_code_.clear();
         }
+        net_rejoin_token_.clear();
         net_lan_host_name_.clear();
         net_lookup_.stop();
         NET_LOG("net: turned away by the host: someone in the room can't"
@@ -7615,13 +7687,15 @@ void GLGame::tick_net_client(int delta) {
     // out, not a loss to recover from — stay on the GAME OVER card.
     if ((!net_room_code_.empty() || !net_lan_host_name_.empty()) &&
         !game_over) {
-      if (net_client_rejoin_ms_ <= 0) net_client_rejoin_ms_ = 1500;
+      if (net_client_rejoin_ms_ <= 0)
+        net_client_rejoin_ms_ = NET_CLIENT_REJOIN_DELAY_MS;
       net_client_rejoin_ms_ -= delta;
       if (net_client_rejoin_ms_ <= 0) {
         if (!net_room_code_.empty()) {
           NET_LOG("net: auto-rejoining room %s\n", net_room_code_.c_str());
           net_handed_to_lobby_ = true;  // its warmed ticket outlives us
-          request_state_change(new NetLobby(net_room_code_));
+          request_state_change(
+              new NetLobby(net_room_code_, net_rejoin_token_));
         } else {
           // LAN-door session: rediscover the host by name — its GLGame
           // re-beacons on loss (net_host_lan_rejoin_poll), or, if the
@@ -7634,6 +7708,7 @@ void GLGame::tick_net_client(int delta) {
               new NetLobby(net_lan_host_name_, NetLobby::LanRejoinTag()));
         }
         net_room_code_.clear();  // fire once
+        net_rejoin_token_.clear();
         net_lan_host_name_.clear();
       }
     }

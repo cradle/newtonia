@@ -29,7 +29,7 @@ public:
   struct Event {
     enum Kind {
       Room,       // text = room code, text2 = reclaim token (host)
-      Joined,     // join accepted (joiner)
+      Joined,     // join accepted; text2 = rejoin token (joiner)
       Offer,      // text = offer SDP (joiner)
       Answer,     // text = answer SDP (host)
       PeerJoin,   // a joiner entered the room (host)
@@ -86,7 +86,8 @@ public:
   // clipboard, invite/deep link) passes false and is refused "room-full"
   // when the host says every seat is taken.
   virtual void connect_join(const std::string &url,
-                            const std::string &code, bool rejoin) = 0;
+                            const std::string &code, bool rejoin,
+                            const std::string &rejoin_token = "") = 0;
 
   // Host side, `to` (PB-D5) addresses a specific joiner id (an Event.peer
   // value); "" keeps the legacy unaddressed single-pair semantics — the
@@ -116,7 +117,7 @@ public:
   // empty room at the relay and admitted a fifth player into a wait that
   // nothing could end (field, 2026-09-15). Sent whenever the count changes
   // and again on every Room frame (a reclaim forgets it).
-  virtual void send_seats(int free) = 0;
+  virtual void send_seats(int free, const std::string &jids = "") = 0;
   // A short-lived LOOKUP socket (3-4 player rooms; NetRoomLookup): asks
   // the room's worker who some of its joiners are, by the ids the host
   // named. It pairs with nobody and the room never sees it. Answers
@@ -177,8 +178,11 @@ std::string cand_frame(const std::string &mid, const std::string &cand,
 // hex; omitted when empty). The worker stamps the role and verifies.
 std::string identity_frame(uint8_t platform, const std::string &name,
                            const std::string &cred);
+// Query string for a joiner WebSocket URL (`?role=join&code=...`).
+std::string join_query(const std::string &code, bool rejoin,
+                       const std::string &rejoin_token = "");
 // The host->worker seat report (NetSignal::send_seats).
-std::string seats_frame(int free);
+std::string seats_frame(int free, const std::string &jids = "");
 // The lookup socket's request (NetSignal::send_lookup).
 std::string lookup_frame(const std::string &jids);
 // Extracts "key":"value" from a one-level object; false if absent.

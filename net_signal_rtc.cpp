@@ -46,14 +46,9 @@ public:
   }
 
   void connect_join(const std::string &url, const std::string &code,
-                    bool rejoin) override {
-    std::string upper;
-    for (size_t i = 0; i < code.size(); i++) {
-      char c = code[i];
-      if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
-      upper += c;
-    }
-    open(url + "?role=join&code=" + upper + (rejoin ? "&rejoin=1" : "") +
+                    bool rejoin,
+                    const std::string &rejoin_token = "") override {
+    open(url + NetSig::join_query(code, rejoin, rejoin_token) +
          kRelayOnlyParam);
   }
 
@@ -77,7 +72,9 @@ public:
     send_frame(NetSig::identity_frame(platform, name, cred));
   }
 
-  void send_seats(int free) override { send_frame(NetSig::seats_frame(free)); }
+  void send_seats(int free, const std::string &jids = "") override {
+    send_frame(NetSig::seats_frame(free, jids));
+  }
   void connect_lookup(const std::string &url,
                       const std::string &code) override {
     std::string upper;

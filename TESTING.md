@@ -719,9 +719,10 @@ node test/game_center_workerd_test.mjs   # V3 Game Center verifier inside real w
 node test/xbox_verify_test.mjs           # V4 Xbox verifier via PlayFab LoginWithXbox, mocked (unit)
 node test/room_unit_test.mjs             # Room DO: alarm deadlines, frame bounds/budget,
                                          #   verify bound to the room generation, host-reported
-                                         #   seats (room_full: free=0 refuses a fresh join,
-                                         #   ?rejoin=1 exempt, not enforced in grace, reclaim
-                                         #   forgets it) (unit, no wrangler)
+                                         #   seats + W-02 seat-bound rejoin tokens (free=0
+                                         #   refuses fresh + unauthenticated ?rejoin=1, valid
+                                         #   token + chained retry exempt, grace TURN gate,
+                                         #   kick revocation, legacy/mixed degrade) (unit)
 node test/relay_privacy_test.mjs         # ro=1 pairings: only relay candidates and stripped
                                          #   SDPs cross, both ways (unit, no wrangler)
 node test/frame_bounds_test.mjs          # the same bounds on workerd's sockets: allowlisted
@@ -883,6 +884,14 @@ test/e2e/byecard.sh  # terminal disconnect card answers like a menu, no relay:
                      # must survive movement keys (it used to take ANY key
                      # as "exit") and leave only on confirm.
 test/e2e/rejoin.sh   # SIGKILL joiner mid-game -> auto-pause -> rejoin -> resume
+test/e2e/rejoin_auth.sh # W-02 rejoin token + host live-RX PeerJoin guard:
+                     # (1) token-aware 2P room refuses bare/forged ?rejoin=1
+                     #     with room-full while SIGSTOP/SIGCONT auto-rejoin
+                     #     succeeds via its seat-bound token;
+                     # (2) mixed room (NEWTONIA_NET_TEST_NO_REJOIN_TOKEN=1)
+                     #     exercises the host's live-RX PeerJoin guard both
+                     #     running and paused, then SIGKILLs the paused peer
+                     #     and verifies fast-loss fires past 1400 ms.
 test/e2e/rejoinexit.sh # the auto-rejoin wait screen answers like a menu:
                      # SIGKILL the HOST -> joiner's rejoin lobby -> its
                      # cursored BACK TO MENU row leaves on Enter (round 1)
