@@ -8,15 +8,32 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Same runner image and Xcode as deploy-ios.yml (which explains the pin), so
+# what CI compiles and boots is built with the SDK the TestFlight upload
+# uses. The version is named once, here: each job's first step switches the
+# SYSTEM Xcode to it, as deploy-ios.yml does, and the cache key reads it.
+# A DEVELOPER_DIR in the environment is not enough for the simulator job:
+# simctl only asks CoreSimulatorService to act, and that service is started
+# by launchd outside the job's environment, so it can come from the image's
+# default Xcode (27.1) while simctl is 27.2's.
+env:
+  XCODE_VER: '27.2'
+
 # Three jobs (task #158): `build` compiles the deps (cached) and the app,
 # then `selftest` (simulator) and `xcode-parity` (deploy-ios build-settings
 # gate) run IN PARALLEL off its artifacts — wall time is build + the slower
 # of the two instead of the old single-job sum.
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: xcode-27
 
     steps:
+      - name: Select Xcode
+        run: sudo xcode-select -switch "/Applications/Xcode_${XCODE_VER}.app"
+
+      - name: Print Xcode version
+        run: xcodebuild -version && xcrun --sdk iphonesimulator --show-sdk-version
+
       - name: Checkout
         uses: actions/checkout@v6
         with:
@@ -32,6 +49,8 @@ jobs:
       # pre-patch prefix and skips the clone+patch+build step that would have
       # fixed it — the game then fails on the unknown caCertificatePemFile,
       # pointing at our source rather than at the stale cache (2026-08-03).
+      # The Xcode is in the key as well: the archives are compiled against
+      # its SDK, so a new pin rebuilds them.
       - name: Cache simulator dependencies
         id: deps
         uses: actions/cache@v4
@@ -41,7 +60,7 @@ jobs:
             SDL2_mixer
             libdatachannel
             netlibs
-          key: ios-sim-deps-v1-min15.0-sdl2.32.10-mix2.8.2-mbedtls3.6.6-ldc0.24.9-${{ hashFiles('newtonia/xbox/mbedtls_user_config.h', 'newtonia/patches/*.patch') }}
+          key: ios-sim-deps-v1-xcode${{ env.XCODE_VER }}-min15.0-sdl2.32.10-mix2.8.2-mbedtls3.6.6-ldc0.24.9-${{ hashFiles('newtonia/xbox/mbedtls_user_config.h', 'newtonia/patches/*.patch') }}
 
       # Network fetches retry with backoff, wiping partial state between
       # attempts — one transient GitHub 503 wave took out four workflow
@@ -55,6 +74,10 @@ jobs:
                     echo "attempt $i failed; retrying in $((i*20))s"; sleep $((i*20))
                     if [ -n "${CLEAN:-}" ]; then rm -rf $CLEAN; fi; done; }
           CLEAN=SDL2 try git clone --depth 1 --branch release-2.32.10 https://github.com/libsdl-org/SDL.git SDL2
+          # UIScene life cycle (patches/sdl2-uikit-scene.patch): SDL2 has
+          # none, and an app built with the iOS 27 SDK without it is stopped
+          # at launch (Apple TN3187). Part of the cache key above.
+          git -C SDL2 apply "$GITHUB_WORKSPACE/newtonia/patches/sdl2-uikit-scene.patch"
 
       - name: Clone SDL2_mixer
         if: steps.deps.outputs.cache-hit != 'true'
@@ -279,10 +302,18 @@ jobs:
 
   selftest:
     needs: build
-    runs-on: macos-latest
+    runs-on: xcode-27
     timeout-minutes: 20
 
     steps:
+      # The second line drops a CoreSimulatorService that the image's default
+      # Xcode may already have started; launchd starts the selected Xcode's
+      # on the first simctl call.
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -switch "/Applications/Xcode_${XCODE_VER}.app"
+          sudo killall -9 com.apple.CoreSimulator.CoreSimulatorService 2>/dev/null || true
+
       - name: Download simulator app
         uses: actions/download-artifact@v4
         with:
@@ -291,12 +322,55 @@ jobs:
       - name: Run netplay loopback + signal self-tests in the Simulator
         run: |
           unzip -q Newtonia-iOS-Simulator.zip
-          UDID=$(xcrun simctl list devices available -j \
-            | python3 -c "import json,sys; ds=json.load(sys.stdin)['devices']; print(next(d['udid'] for v in ds.values() for d in v if 'iPhone' in d['name']))")
-          echo "simulator: $UDID"
-          xcrun simctl boot "$UDID"
-          xcrun simctl bootstatus "$UDID" -b
+          # An iPhone on the runtime of the SELECTED Xcode's SDK. The image
+          # installs one runtime per Xcode, and the first iPhone in the list
+          # can sit on another Xcode's (iOS 27.1 holds only the folding
+          # iPhone Duo). Within the runtime an ordinary phone comes first;
+          # any iPhone is the fallback, and the line below says which one
+          # was taken.
+          SDK_VER=$(xcrun --sdk iphonesimulator --show-sdk-version)
+          xcrun simctl list devices available -j > devices.json
+          PICK=$(python3 -c "
+          import json, sys
+          want = 'iOS-' + sys.argv[1].replace('.', '-')
+          ds = json.load(open('devices.json'))['devices']
+          phones = [(rt, d) for rt, v in ds.items() for d in v if 'iPhone' in d['name']]
+          phones.sort(key=lambda p: (not p[0].endswith(want), 'Duo' in p[1]['name']))
+          if not phones:
+              sys.exit('no available iPhone simulator')
+          rt, d = phones[0]
+          print(d['udid'], rt.rsplit('.', 1)[-1], d['name'])
+          " "$SDK_VER")
+          UDID=${PICK%% *}
+          echo "simulator: $PICK (SDK $SDK_VER)"
+          # Shut the simulator down however the step ends, and keep the
+          # step's stdin away from simctl, so nothing the boot leaves behind
+          # holds the step open after the script is done.
+          trap 'xcrun simctl shutdown "$UDID" </dev/null >/dev/null 2>&1 || true' EXIT
+          # Bounded: the first boot of a simulator migrates its data (about
+          # 2.5 min on the macOS 26 image, 3 min 20 s on xcode-27). Either
+          # call can be the one that waits for it: `simctl boot` held for
+          # the whole migration in two runs and returned in seconds in a
+          # third, which left the wait to bootstatus. So the two share one
+          # 360 s budget. A boot that never finishes used to run into the
+          # job's timeout, which CANCELS the job and keeps no log of this
+          # step (2026-12-18, first run on the xcode-27 image), so stop it
+          # here with the state on record. 360 s of boot plus the
+          # self-tests' own watchdogs stays inside the 20 minutes.
+          lim() { perl -e 'alarm shift; exec @ARGV' "$@" </dev/null; }
+          BOOT_LIMIT=360
+          SECONDS=0
+          if ! lim "$BOOT_LIMIT" xcrun simctl boot "$UDID" ||
+             ! lim "$(( BOOT_LIMIT > SECONDS + 10 ? BOOT_LIMIT - SECONDS : 10 ))" \
+                 xcrun simctl bootstatus "$UDID" -b; then
+            echo "::error::simulator $PICK did not finish booting in ${BOOT_LIMIT} s (stopped after ${SECONDS} s)"
+            xcrun simctl list devices
+            xcrun simctl list runtimes
+            exit 1
+          fi
+          date -u '+booted at %H:%M:%S'
           xcrun simctl install "$UDID" Newtonia.app
+          date -u '+installed at %H:%M:%S'
 
           # Poll the log for the verdict instead of holding the launch's
           # pty: even though the app now hard-exits after a selftest
@@ -305,6 +379,49 @@ jobs:
           # full watchdog window on every PASSING test. The launch runs in
           # the background; the loop moves on the moment the verdict line
           # appears, and the timeout only bites on a genuine hang.
+          # No verdict means the app said nothing, and the launch's pty then
+          # holds no reason (2026-12-18, first runs on the iOS 27 simulator:
+          # a pid and not one line of output). Before the app is terminated,
+          # put on record whether it is still running, what the simulator's
+          # own log holds for it, and any crash report. Once per job, each
+          # command bounded, so the job's timeout is not at risk.
+          REPORTED=0
+          no_verdict_report() {
+            [ "$REPORTED" = 0 ] || return 0
+            REPORTED=1
+            echo "::group::no verdict: is the app still running?"
+            { lim 20 xcrun simctl spawn "$UDID" launchctl list || true; } | grep -i newtonia || echo "not running"
+            echo "::endgroup::"
+            # The crash report first: it named the cause when the log could
+            # not (2026-12-18: the app's own log lines came back as
+            # "<compose failure>", while the report's crashed thread read
+            # UIApplicationEvaluateRuntimeIssueForNoSceneLifecycleAdoption).
+            echo "::group::no verdict: crash reports"
+            find "$HOME/Library/Logs/DiagnosticReports" -name 'Newtonia*' -newer devices.json 2>/dev/null \
+              | head -n 2 | while IFS= read -r rep; do
+                echo "== $rep"
+                python3 -c "
+          import json, sys
+          body = open(sys.argv[1]).read().split('\n', 1)[1]
+          r = json.loads(body)
+          print('exception:', json.dumps(r.get('exception')))
+          print('termination:', json.dumps(r.get('termination')))
+          imgs = r.get('usedImages', [])
+          t = r['threads'][r.get('faultingThread', 0)]
+          for n, f in enumerate(t.get('frames', [])[:40]):
+              i = f.get('imageIndex', -1)
+              img = imgs[i].get('name', '?') if 0 <= i < len(imgs) else '?'
+              print('%2d %-24s %s' % (n, img, f.get('symbol', hex(f.get('imageOffset', 0)))))
+          " "$rep" 2>/dev/null || head -n 60 "$rep"
+              done
+            echo "(end of crash reports)"
+            echo "::endgroup::"
+            echo "::group::no verdict: simulator log, the app's own lines (last 5 min)"
+            { lim 60 xcrun simctl spawn "$UDID" log show --last 5m --style compact \
+              --predicate 'process == "Newtonia"' || true; } | tail -n 60
+            echo "::endgroup::"
+          }
+
           run_selftest() {  # $1=env var  $2=verdict prefix  $3=log  $4=timeout(s)
             : > "$3"
             env "SIMCTL_CHILD_$1=1" SIMCTL_CHILD_SDL_AUDIODRIVER=dummy \
@@ -314,6 +431,7 @@ jobs:
               [ "$waited" -ge "$4" ] && break
               sleep 2; waited=$((waited + 2))
             done
+            grep -Eq "$2 (PASS|FAIL)" "$3" || no_verdict_report
             xcrun simctl terminate "$UDID" cc.gfm.Newtonia 2>/dev/null || true
             kill "$pid" 2>/dev/null || true
             wait "$pid" 2>/dev/null || true
@@ -346,6 +464,82 @@ jobs:
           done
           grep -q "SIGNAL SELFTEST PASS" sigtest.log
 
+          # Both self-tests leave before the game makes its window, so they
+          # prove that the app launches and nothing after that. The window
+          # is what the UIScene life cycle changed (patches/
+          # sdl2-uikit-scene.patch: SDL's window has to be made on the
+          # app's window scene, or the screen stays empty with the game
+          # running behind it), so start the game itself and look at the
+          # screen: no crash report, and a picture that is neither empty
+          # nor one flat colour. The screenshot is kept as an artifact.
+          touch menu.marker
+          : > menu.log
+          # NEWTONIA_TEST_FRAME_SLEEP_MS (ios_main.mm) idles the game after
+          # every frame. Without it the game draws flat out in software on
+          # every core of a runner without a GPU (SDL2's UIKit backend has no
+          # swap interval), and the simulator's own services wait behind it:
+          # the screenshot took over 30 s on the first run of this check and
+          # 173 s on the second.
+          env SIMCTL_CHILD_SDL_AUDIODRIVER=dummy \
+              SIMCTL_CHILD_NEWTONIA_TEST_FRAME_SLEEP_MS=200 \
+            xcrun simctl launch --console-pty "$UDID" cc.gfm.Newtonia > menu.log 2>&1 &
+          MENU_PID=$!
+          sleep 20
+          SECONDS=0
+          lim 150 xcrun simctl io "$UDID" screenshot menu.png || true
+          echo "screenshot took ${SECONDS} s"
+          echo "still running:"
+          { lim 60 xcrun simctl spawn "$UDID" launchctl list || true; } | grep -i newtonia || echo "no answer, or not running"
+          xcrun simctl terminate "$UDID" cc.gfm.Newtonia 2>/dev/null || true
+          kill "$MENU_PID" 2>/dev/null || true
+          wait "$MENU_PID" 2>/dev/null || true
+          echo "--- menu.log ---"; tail -n 60 menu.log
+          if find "$HOME/Library/Logs/DiagnosticReports" -name 'Newtonia*' -newer menu.marker 2>/dev/null | grep -q .; then
+            echo "::error::the game crashed within 20 s of an ordinary launch"
+            no_verdict_report
+            exit 1
+          fi
+          # A game that left by itself without crashing (a window or GL
+          # context it could not make) writes no crash report and leaves the
+          # home screen up, whose wallpaper and icons would pass the picture
+          # test below: the menu has to have said it is up.
+          if ! grep -q "Presence: In the Menu" menu.log; then
+            echo "::error::the game did not reach its menu"
+            no_verdict_report
+            exit 1
+          fi
+          [ -s menu.png ] || { echo "::error::no screenshot of the simulator"; exit 1; }
+          sips -s format bmp menu.png --out menu.bmp > /dev/null
+          python3 -c "
+          import struct, sys
+          d = open(sys.argv[1], 'rb').read()
+          off, = struct.unpack_from('<I', d, 10)
+          w, h = struct.unpack_from('<ii', d, 18)
+          bpp = struct.unpack_from('<H', d, 28)[0] // 8
+          row = (bpp * w + 3) // 4 * 4
+          lit = seen = 0
+          for y in range(0, abs(h), 4):
+              line = d[off + y * row: off + y * row + bpp * w]
+              for x in range(0, len(line) - 2, bpp * 4):
+                  seen += 1
+                  lit += max(line[x], line[x + 1], line[x + 2]) > 64
+          share = 100.0 * lit / max(seen, 1)
+          print('menu screenshot %dx%d: %.2f%% of the sampled pixels are lit' % (w, abs(h), share))
+          # The menu is line art on black: a few per cent. Nothing lit is an
+          # empty screen, nearly everything lit is a blank launch screen or
+          # the home screen.
+          sys.exit(0 if 0.05 < share < 90.0 else 'the menu was not drawn')
+          " menu.bmp
+
+      - name: Upload the menu screenshot
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-simulator-menu-screenshot
+          path: menu.png
+          if-no-files-found: ignore
+          retention-days: 3
+
   # Deploy-parity gate: deploy-ios.yml builds through the Xcode PROJECT
   # (not the hand-rolled compile above), passing the netplay define,
   # header path and static archives as build settings. Build the same
@@ -353,9 +547,12 @@ jobs:
   # regression is caught on push instead of at TestFlight deploy time.
   xcode-parity:
     needs: build
-    runs-on: macos-latest
+    runs-on: xcode-27
 
     steps:
+      - name: Select Xcode
+        run: sudo xcode-select -switch "/Applications/Xcode_${XCODE_VER}.app"
+
       - name: Checkout
         uses: actions/checkout@v6
         with:

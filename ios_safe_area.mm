@@ -18,6 +18,8 @@
 
 #import <UIKit/UIKit.h>
 
+#include "ios_window.h"
+
 extern "C" void ios_safe_area_insets(float *top, float *bottom,
                                      float *left, float *right) {
     *top = *bottom = *left = *right = 0.0f;
@@ -26,11 +28,7 @@ extern "C" void ios_safe_area_insets(float *top, float *bottom,
     // game loop starts); fall back to the first window so a call made
     // before it becomes key still measures something rather than lying
     // with zeros. safeAreaInsets already reflects the current orientation.
-    UIWindow *win = nil;
-    for (UIWindow *w in [UIApplication sharedApplication].windows) {
-        if (w.isKeyWindow) { win = w; break; }
-        if (!win) win = w;
-    }
+    UIWindow *win = ios_game_window();
     if (!win) return;
 
     UIEdgeInsets in = win.safeAreaInsets;

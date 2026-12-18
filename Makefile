@@ -443,6 +443,10 @@ ios-deps-check:
 	  echo "error: $(IOS_SDL_PREFIX)/ missing or incomplete —" ; \
 	  echo "       build it ONCE with: ./build_sdl_deps_ios.sh device" ; \
 	  exit 1 ; }
+	@nm $(IOS_SDL_PREFIX)/lib/libSDL2.a 2>/dev/null | grep -q SDLUIKitSceneDelegate || { \
+	  echo "error: $(IOS_SDL_PREFIX) predates patches/sdl2-uikit-scene.patch —" ; \
+	  echo "       rebuild it with: ./build_sdl_deps_ios.sh device" ; \
+	  exit 1 ; }
 	@test -n "$(wildcard $(IOS_NET_PREFIX)/lib/*.a)" || { \
 	  echo "error: $(IOS_NET_PREFIX)/ missing or incomplete —" ; \
 	  echo "       build it ONCE with: ./build_netplay_deps_ios.sh device" ; \

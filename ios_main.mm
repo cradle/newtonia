@@ -460,6 +460,19 @@ extern "C" int SDL_main(int argc, char *argv[]) {
 
     Uint32 last_tick = SDL_GetTicks();
 
+    // Test hook (ios.yml's menu check): idle this many ms after every frame.
+    // The simulator on a runner without a GPU draws in software on every
+    // core, and SDL2's UIKit backend has no swap interval to hold the loop
+    // back, so the simulator's own services (a screenshot took 173 s) are
+    // starved while the game draws flat out. Unset on a device, where
+    // presenting a frame waits for the display.
+    int test_frame_sleep_ms = 0;
+    if (const char *fs = SDL_getenv("NEWTONIA_TEST_FRAME_SLEEP_MS")) {
+        test_frame_sleep_ms = atoi(fs);
+        if (test_frame_sleep_ms < 0) test_frame_sleep_ms = 0;
+        if (test_frame_sleep_ms > 1000) test_frame_sleep_ms = 1000;
+    }
+
     while (s_running) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
@@ -581,6 +594,8 @@ extern "C" int SDL_main(int argc, char *argv[]) {
         s_game->draw();
 
         SDL_GL_SwapWindow(s_window);
+
+        if (test_frame_sleep_ms > 0) SDL_Delay((Uint32)test_frame_sleep_ms);
     }
 
     // Cleanup
