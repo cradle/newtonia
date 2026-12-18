@@ -6,7 +6,8 @@
 #   ./build_sdl_deps_ios.sh simulator   # arm64+x86_64 sim  -> ./sdl-libs-ios-sim
 #
 # Mirrors the deploy-ios.yml / ios.yml recipes exactly (same pins, same
-# cmake flags): SDL release-2.32.10, SDL_mixer release-2.8.2, WAV-only
+# cmake flags): SDL release-2.32.10 with patches/sdl2-uikit-scene.patch
+# (re-run this script when that patch changes), SDL_mixer release-2.8.2, WAV-only
 # codec set. Layout: $PREFIX/lib/*.a + $PREFIX/include/SDL2/*.h (the
 # dispatch SDL_config.h from the source tree, proven by CI — no
 # build-generated config needed).
@@ -33,6 +34,9 @@ IOSFLAGS=(-DCMAKE_SYSTEM_NAME=iOS
 echo "== SDL2 release-2.32.10 ($KIND)"
 git clone --depth 1 --branch release-2.32.10 \
   https://github.com/libsdl-org/SDL.git "$SRC/SDL2"
+# UIScene life cycle: SDL2 has none, and an app built with the iOS 27 SDK
+# without it is stopped at launch (Apple TN3187).
+git -C "$SRC/SDL2" apply "$PWD/patches/sdl2-uikit-scene.patch"
 cmake -S "$SRC/SDL2" -B "$SRC/SDL2/build" "${IOSFLAGS[@]}" \
   -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_HIDAPI=OFF
 cmake --build "$SRC/SDL2/build" --config Release -j"$(sysctl -n hw.logicalcpu)"

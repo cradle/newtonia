@@ -7,6 +7,7 @@
 
 #import <UIKit/UIKit.h>
 
+#include "ios_window.h"
 #include "net_transport.h"
 
 bool net_share_available() { return true; }
@@ -16,10 +17,7 @@ void net_share_text(const std::string &text) {
     UIActivityViewController *avc =
         [[UIActivityViewController alloc] initWithActivityItems:@[ ns ]
                                           applicationActivities:nil];
-    UIViewController *root = nil;
-    for (UIWindow *w in [UIApplication sharedApplication].windows) {
-        if (w.isKeyWindow) { root = w.rootViewController; break; }
-    }
+    UIViewController *root = ios_game_window().rootViewController;
     if (!root) return;
     // iPad requires a popover anchor.
     avc.popoverPresentationController.sourceView = root.view;

@@ -67,6 +67,10 @@ jobs:
                     echo "attempt $i failed; retrying in $((i*20))s"; sleep $((i*20))
                     if [ -n "${CLEAN:-}" ]; then rm -rf $CLEAN; fi; done; }
           CLEAN=SDL2 try git clone --depth 1 --branch release-2.32.10 https://github.com/libsdl-org/SDL.git SDL2
+          # UIScene life cycle (patches/sdl2-uikit-scene.patch): SDL2 has
+          # none, and an app built with the iOS 27 SDK without it is stopped
+          # at launch (Apple TN3187).
+          git -C SDL2 apply "$GITHUB_WORKSPACE/newtonia/patches/sdl2-uikit-scene.patch"
 
       - name: Clone SDL2_mixer
         run: |

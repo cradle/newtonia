@@ -74,6 +74,10 @@ jobs:
                     echo "attempt $i failed; retrying in $((i*20))s"; sleep $((i*20))
                     if [ -n "${CLEAN:-}" ]; then rm -rf $CLEAN; fi; done; }
           CLEAN=SDL2 try git clone --depth 1 --branch release-2.32.10 https://github.com/libsdl-org/SDL.git SDL2
+          # UIScene life cycle (patches/sdl2-uikit-scene.patch): SDL2 has
+          # none, and an app built with the iOS 27 SDK without it is stopped
+          # at launch (Apple TN3187). Part of the cache key above.
+          git -C SDL2 apply "$GITHUB_WORKSPACE/newtonia/patches/sdl2-uikit-scene.patch"
 
       - name: Clone SDL2_mixer
         if: steps.deps.outputs.cache-hit != 'true'
@@ -454,6 +458,64 @@ jobs:
             [ "$attempt" -lt 3 ] && sleep 20
           done
           grep -q "SIGNAL SELFTEST PASS" sigtest.log
+
+          # Both self-tests leave before the game makes its window, so they
+          # prove that the app launches and nothing after that. The window
+          # is what the UIScene life cycle changed (patches/
+          # sdl2-uikit-scene.patch: SDL's window has to be made on the
+          # app's window scene, or the screen stays empty with the game
+          # running behind it), so start the game itself and look at the
+          # screen: no crash report, and a picture that is neither empty
+          # nor one flat colour. The screenshot is kept as an artifact.
+          touch menu.marker
+          : > menu.log
+          env SIMCTL_CHILD_SDL_AUDIODRIVER=dummy \
+            xcrun simctl launch --console-pty "$UDID" cc.gfm.Newtonia > menu.log 2>&1 &
+          MENU_PID=$!
+          sleep 20
+          lim 30 xcrun simctl io "$UDID" screenshot menu.png || true
+          echo "still running after 20 s:"
+          { lim 20 xcrun simctl spawn "$UDID" launchctl list || true; } | grep -i newtonia || echo "not running"
+          xcrun simctl terminate "$UDID" cc.gfm.Newtonia 2>/dev/null || true
+          kill "$MENU_PID" 2>/dev/null || true
+          wait "$MENU_PID" 2>/dev/null || true
+          echo "--- menu.log ---"; tail -n 60 menu.log
+          if find "$HOME/Library/Logs/DiagnosticReports" -name 'Newtonia*' -newer menu.marker 2>/dev/null | grep -q .; then
+            echo "::error::the game crashed within 20 s of an ordinary launch"
+            no_verdict_report
+            exit 1
+          fi
+          [ -s menu.png ] || { echo "::error::no screenshot of the simulator"; exit 1; }
+          sips -s format bmp menu.png --out menu.bmp > /dev/null
+          python3 -c "
+          import struct, sys
+          d = open(sys.argv[1], 'rb').read()
+          off, = struct.unpack_from('<I', d, 10)
+          w, h = struct.unpack_from('<ii', d, 18)
+          bpp = struct.unpack_from('<H', d, 28)[0] // 8
+          row = (bpp * w + 3) // 4 * 4
+          lit = seen = 0
+          for y in range(0, abs(h), 4):
+              line = d[off + y * row: off + y * row + bpp * w]
+              for x in range(0, len(line) - 2, bpp * 4):
+                  seen += 1
+                  lit += max(line[x], line[x + 1], line[x + 2]) > 64
+          share = 100.0 * lit / max(seen, 1)
+          print('menu screenshot %dx%d: %.2f%% of the sampled pixels are lit' % (w, abs(h), share))
+          # The menu is line art on black: a few per cent. Nothing lit is an
+          # empty screen, nearly everything lit is a blank launch screen or
+          # the home screen.
+          sys.exit(0 if 0.05 < share < 90.0 else 'the menu was not drawn')
+          " menu.bmp
+
+      - name: Upload the menu screenshot
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-simulator-menu-screenshot
+          path: menu.png
+          if-no-files-found: ignore
+          retention-days: 3
 
   # Deploy-parity gate: deploy-ios.yml builds through the Xcode PROJECT
   # (not the hand-rolled compile above), passing the netplay define,
