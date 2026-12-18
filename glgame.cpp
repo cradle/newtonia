@@ -3609,7 +3609,7 @@ void GLGame::net_host_report_seats() {
     return;
   net_seats_reported_ = free;
   net_seated_jids_reported_ = jids;
-  NET_LOG("net: seats free %d (jids '%s') reported\n", free, jids.c_str());
+  NET_LOG("net: seats free %d reported (jids '%s')\n", free, jids.c_str());
   net_signal_->send_seats(free, jids);
 }
 
