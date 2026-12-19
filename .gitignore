@@ -44,6 +44,7 @@ android/debug.keystore
 srcs.txt
 ## iOS Xcode project — generated from ios/project.yml by XcodeGen
 ios/Newtonia-iOS.xcodeproj/
+ios/ci/ipad_window_uitest/IPadWindowCheck.xcodeproj/
 ## Web build output
 web/dist/
 .claude/*

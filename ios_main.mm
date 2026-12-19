@@ -102,6 +102,7 @@ static void apply_window_size() {
     s_h = h;
     s_game->resize(s_w, s_h);
     Typer::resize(s_w, s_h);
+    SDL_Log("Window resized: %dx%d px", s_w, s_h);
     // Insets before the touch layout — the pause button clears the
     // inset-shifted HUD row, and the insets rotate with the display (a
     // portrait top notch becomes a landscape side one).
@@ -388,6 +389,18 @@ extern "C" int SDL_main(int argc, char *argv[]) {
         s_h = dm.h;
     }
 
+    // An iPad's window can be resized (iOS 27 SDK, Apple TN3192), and the
+    // system puts the handle for that on the window's corner only while
+    // the app lets its edge gestures through. SDL holds them back for a
+    // full screen window unless this hint says otherwise: without "0" a
+    // drag of the corner went to the game and the window kept its size
+    // (iPad simulator, 2026-12-19). A phone keeps SDL's default, where the
+    // first swipe from an edge only shows the home bar: its window has no
+    // other size to take. SDL_IOS_HIDE_HOME_INDICATOR in the environment
+    // wins over this (2 is the old behaviour).
+    if (SDL_IsTablet())
+        SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, "0");
+
     s_window = SDL_CreateWindow("Newtonia",
                                 SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
                                 s_w, s_h,
@@ -409,6 +422,10 @@ extern "C" int SDL_main(int argc, char *argv[]) {
 
     // Retina: get actual drawable pixel dimensions (differ from logical points on HiDPI)
     SDL_GL_GetDrawableSize(s_window, &s_w, &s_h);
+    // Read by ios.yml's iPad check, with "Window resized" below: the size
+    // the game draws at has to be its window's, which on an iPad is not
+    // always the screen's.
+    SDL_Log("Window: %dx%d px", s_w, s_h);
 
     SDL_GL_SetSwapInterval(1);   // vsync
 
