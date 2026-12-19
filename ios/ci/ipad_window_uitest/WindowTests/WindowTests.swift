@@ -49,9 +49,10 @@ final class WindowTests: XCTestCase {
         }
         let s = springboard.frame
         let c = card.frame
+        let scale = XCUIScreen.main.screenshot().image.scale
         write("\(tag)-frames.txt", String(
             format: "screen %.0f %.0f scale %.0f window %.0f %.0f %.0f %.0f\n",
-            s.width, s.height, XCUIScreen.main.scale, c.minX, c.minY, c.width, c.height))
+            s.width, s.height, scale, c.minX, c.minY, c.width, c.height))
     }
 
     func testFrames() {
