@@ -59,13 +59,57 @@ final class WindowTests: XCTestCase {
         writeFrames()
     }
 
+    // Settings (started by the script) > Multitasking & Gestures >
+    // Windowed Apps.
+    func testWindowedApps() {
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        func find(_ formats: [String], _ arg: String) -> XCUIElement? {
+            for f in formats {
+                let e = settings.descendants(matching: .any)
+                    .matching(NSPredicate(format: f, arg)).firstMatch
+                if e.exists { return e }
+            }
+            return nil
+        }
+        _ = settings.wait(for: .runningForeground, timeout: 30)
+        var found: XCUIElement?
+        for _ in 0..<8 {
+            found = find(["label BEGINSWITH[c] %@"], "Multitasking")
+            if found != nil { break }
+            // The sidebar is a lazy list: scroll it.
+            let a = settings.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.7))
+            let b = settings.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.35))
+            a.press(forDuration: 0.05, thenDragTo: b)
+            sleep(1)
+        }
+        guard let row = found else {
+            write("\(tag)-settings.txt", settings.debugDescription)
+            XCTFail("Settings has no Multitasking row")
+            return
+        }
+        row.tap()
+        sleep(3)
+        write("\(tag)-settings-before.txt", settings.debugDescription)
+        guard let mode = find(["elementType == 9 AND label BEGINSWITH[c] %@",
+                               "elementType == 75 AND label BEGINSWITH[c] %@",
+                               "label ==[c] %@", "label BEGINSWITH[c] %@",
+                               "label CONTAINS[c] %@"], "Windowed Apps") else {
+            XCTFail("Settings offers no Windowed Apps mode")
+            return
+        }
+        mode.tap()
+        sleep(3)
+        write("\(tag)-settings.txt", settings.debugDescription)
+    }
+
     // Drag the window's resize handle by DRAG = "dx,dy" points.
     func testResize() {
         let v = env("DRAG", "150,-400").split(separator: ",").compactMap { Double($0) }
         XCTAssertEqual(v.count, 2)
         let grabber = any("identifier == %@", "resize-grabber")
-        guard grabber.waitForExistence(timeout: 20) else {
-            write("\(tag)-springboard.txt", springboard.debugDescription)
+        let found = grabber.waitForExistence(timeout: 20)
+        write("\(tag)-springboard.txt", springboard.debugDescription)
+        guard found else {
             XCTFail("the window has no resize handle")
             return
         }

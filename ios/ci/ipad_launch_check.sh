@@ -129,6 +129,21 @@ check() {  # $1 = stage  $2 = game log  $3 = window|screen|""
   sips -Z 1400 "$OUT/$1.png" > /dev/null 2>&1 || true
 }
 
+# An iPad simulator starts in "Full Screen Apps", where no app has a window
+# to resize. Settings > Multitasking & Gestures > Windowed Apps is the mode
+# TN3192 is about.
+echo "::group::windowed apps mode"
+xcrun simctl spawn "$UDID" defaults read > "$DD/defaults-before.txt" 2>/dev/null
+xcrun simctl launch "$UDID" com.apple.Preferences || true
+sleep 8
+uitest testWindowedApps 0-windowed-apps
+lim 150 xcrun simctl io "$UDID" screenshot "$OUT/0-settings.png" || true
+sips -Z 1400 "$OUT/0-settings.png" > /dev/null 2>&1 || true
+xcrun simctl spawn "$UDID" defaults read > "$DD/defaults-after.txt" 2>/dev/null
+diff "$DD/defaults-before.txt" "$DD/defaults-after.txt" | cut -c1-200 | head -n 80
+xcrun simctl terminate "$UDID" com.apple.Preferences || true
+echo "::endgroup::"
+
 echo "::group::A: first launch"
 launch_game "$OUT/A-game.log"
 uitest testFrames A-first-launch
@@ -162,35 +177,6 @@ uitest testFrames E-full-screen-launch
 check E-full-screen-launch "$OUT/E-game.log" screen
 stop_game
 echo "::endgroup::"
-
-# Not part of the check, for comparison: how does the simulator open other
-# apps, and the game without UIRequiresFullScreen?
-KEEP=$FAIL
-echo "::group::for comparison: the game without UIRequiresFullScreen"
-GAME_ID=cc.gfm.Newtonia.nofs
-rm -rf "$OUT/../Newtonia-nofs.app"
-cp -R "$APP" "$OUT/../Newtonia-nofs.app"
-/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $GAME_ID" -c "Delete :UIRequiresFullScreen" "$OUT/../Newtonia-nofs.app/Info.plist"
-xcrun simctl install "$UDID" "$OUT/../Newtonia-nofs.app"
-launch_game "$OUT/Y-game.log"
-uitest testFrames Y-no-requires-full-screen
-check Y-no-requires-full-screen "$OUT/Y-game.log"
-stop_game
-GAME_ID=cc.gfm.Newtonia
-echo "::endgroup::"
-echo "::group::for comparison: an empty SwiftUI app, and Settings"
-xcrun simctl install "$UDID" "$DD/Build/Products/Debug-iphonesimulator/Host.app" || true
-xcrun simctl launch "$UDID" cc.gfm.ci.Host || true
-sleep 6
-APP_ID=cc.gfm.ci.Host uitest testFrames Z-empty-app
-cat "$OUT/Z-empty-app-frames.txt" 2>/dev/null
-xcrun simctl terminate "$UDID" cc.gfm.ci.Host || true
-xcrun simctl launch "$UDID" com.apple.Preferences || true
-sleep 6
-APP_ID=com.apple.Preferences uitest testFrames Z-settings
-cat "$OUT/Z-settings-frames.txt" 2>/dev/null
-echo "::endgroup::"
-FAIL=$KEEP
 
 for log in "$OUT"/?-game.log; do
   echo "--- $log ---"; tail -n 25 "$log" | cut -c1-240
