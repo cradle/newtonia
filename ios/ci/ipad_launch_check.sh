@@ -106,18 +106,21 @@ stop_game() {
   GAME_PID=
 }
 uitest() {  # $1 = test method  $2 = stage  $3 = drag "dx,dy" (testResize)
-  local log="$OUT/uitest-$2-$1.log" try rc=1
+  local log try rc=1
   for try in 1 2; do
+    log="$OUT/uitest-$2-$1-try$try.log"
     SECONDS=0
     TEST_RUNNER_SHOT_DIR="$OUT" TEST_RUNNER_SHOT_TAG="$2" TEST_RUNNER_DRAG="${3:-0,0}" \
-      TEST_RUNNER_APP_ID="${APP_ID:-$GAME_ID}" \
+      TEST_RUNNER_APP_ID="${APP_ID:-$GAME_ID}" TEST_RUNNER_SECOND_TRY=$((try - 1)) \
       lim 240 xcodebuild test-without-building -project "$PROJECT" -scheme WindowTests \
       -destination "id=$UDID" -derivedDataPath "$DD" \
       -only-testing:"WindowTests/WindowTests/$1" > "$log" 2>&1
     rc=$?
     echo "UI test $1 (stage $2): exit $rc after ${SECONDS} s"
-    # 142: the alarm. The first test after a boot has been seen to say
-    # nothing for minutes; a second try is cheaper than a red run.
+    # 142: the alarm. A test has been seen to say nothing for minutes (the
+    # first after a boot, and once the fourth); a second try is cheaper
+    # than a red run. The tests know it is one (SECOND_TRY): the first may
+    # have moved the window before it was stopped.
     [ "$rc" = 142 ] || break
   done
   if [ "$rc" != 0 ]; then
