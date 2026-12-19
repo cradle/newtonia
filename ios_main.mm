@@ -389,6 +389,18 @@ extern "C" int SDL_main(int argc, char *argv[]) {
         s_h = dm.h;
     }
 
+    // An iPad's window can be resized (iOS 27 SDK, Apple TN3192), and the
+    // system puts the handle for that on the window's corner only while
+    // the app lets its edge gestures through. SDL holds them back for a
+    // full screen window unless this hint says otherwise: without "0" a
+    // drag of the corner went to the game and the window kept its size
+    // (iPad simulator, 2026-12-19). A phone keeps SDL's default, where the
+    // first swipe from an edge only shows the home bar: its window has no
+    // other size to take. SDL_IOS_HIDE_HOME_INDICATOR in the environment
+    // wins over this (2 is the old behaviour).
+    if (SDL_IsTablet())
+        SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, "0");
+
     s_window = SDL_CreateWindow("Newtonia",
                                 SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
                                 s_w, s_h,

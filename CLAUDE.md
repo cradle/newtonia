@@ -137,8 +137,9 @@ size and fills it. CI's hand-made bundle needs `UIDeviceFamily` added for
 that (Xcode adds it to its own builds): without it an iPad runs the game as
 an iPhone app. A full screen SDL window asks the system to hold back its
 edge gestures, which on an iPad takes the resize handle off the window's
-corner, so the check starts the game with `SDL_IOS_HIDE_HOME_INDICATOR=0`
-for the resize. **Re-check every hunk on any SDL2
+corner, so `ios_main.mm` sets `SDL_HINT_IOS_HIDE_HOME_INDICATOR` to "0" on
+an iPad (`SDL_IsTablet`; a phone keeps SDL's default, and the variable in
+the environment wins); the check's resize is the test of it. **Re-check every hunk on any SDL2
 bump**, and drop the patch if iOS ever moves to SDL3.
 
 #### Steam build

@@ -25,10 +25,9 @@
 #
 # SDL asks the system to hold back its edge gestures for a full screen
 # window, and on an iPad that takes the resize handle off the window's
-# corner: a drag there then goes to the game. Stages B to D start the game
-# with SDL_IOS_HIDE_HOME_INDICATOR=0, which lets the gestures through, so
-# that there is a corner to drag. The player's other ways to a smaller
-# window (the window controls, a keyboard) need no handle.
+# corner: a drag there then goes to the game. ios_main.mm lets the gestures
+# through on an iPad (SDL_HINT_IOS_HIDE_HOME_INDICATOR "0"), and stage B is
+# the test of that: it drags the corner of the game as it launches.
 set -u
 APP=$1
 OUT=$2
@@ -87,11 +86,10 @@ touch "$OUT/start.marker"
 
 GAME_PID=
 GAME_ID=cc.gfm.Newtonia
-GAME_ENV=()
 launch_game() {  # $1 = log file
   : > "$1"
   # NEWTONIA_TEST_FRAME_SLEEP_MS: see the menu check in ios.yml's selftest.
-  env SIMCTL_CHILD_SDL_AUDIODRIVER=dummy SIMCTL_CHILD_NEWTONIA_TEST_FRAME_SLEEP_MS=200 ${GAME_ENV[@]+"${GAME_ENV[@]}"} \
+  env SIMCTL_CHILD_SDL_AUDIODRIVER=dummy SIMCTL_CHILD_NEWTONIA_TEST_FRAME_SLEEP_MS=200 \
     xcrun simctl launch --console-pty "$UDID" "$GAME_ID" > "$1" 2>&1 &
   GAME_PID=$!
   local waited=0
@@ -145,12 +143,9 @@ check A-first-launch "$OUT/A-game.log"
 echo "::endgroup::"
 
 echo "::group::B: resized while running"
-stop_game
-GAME_ENV=(SIMCTL_CHILD_SDL_IOS_HIDE_HOME_INDICATOR=0)
-launch_game "$OUT/B-game.log"
 uitest testResize B-resized "-250,-400"
 sleep 3
-check B-resized "$OUT/B-game.log" window
+check B-resized "$OUT/A-game.log" window
 stop_game
 echo "::endgroup::"
 
@@ -165,7 +160,6 @@ uitest testFullScreen D-full-screen
 sleep 3
 check D-full-screen "$OUT/C-game.log" screen
 stop_game
-GAME_ENV=()
 echo "::endgroup::"
 
 echo "::group::E: launched full screen"
