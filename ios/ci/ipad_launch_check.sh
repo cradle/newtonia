@@ -5,22 +5,30 @@
 # usage: ipad_launch_check.sh <Newtonia.app> <output dir>
 #
 # With the iOS 27 SDK UIRequiresFullScreen no longer keeps an app full
-# screen on an iPad (Apple TN3192): the system puts the game in a window,
-# which the player can resize or make full screen. SDL2 knew none of that
-# before patches/sdl2-uikit-scene.patch. Five stages, each with a
-# screenshot in the output dir and each checked by window_check.py (the
-# game draws at its window's size, and fills it):
+# screen on an iPad (Apple TN3192): in "Windowed Apps", the mode an iPad
+# simulator starts in, the game's window can be resized like any other.
+# SDL2 knew none of that before patches/sdl2-uikit-scene.patch. Five stages,
+# each with a screenshot in the output dir and each checked by
+# window_check.py (the game draws at its window's size, and fills it):
 #
-#   A  first launch, as the simulator opens the game
-#   B  the window resized by its handle while the game runs
-#   C  a second launch into the resized window
-#   D  the window made full screen while the game runs
+#   A  first launch, as the simulator opens the game: full screen
+#   B  the window dragged smaller by its corner while the game runs
+#   C  a second launch, into that smaller window
+#   D  the window made full screen again while the game runs
 #   E  a launch into the full screen window
 #
 # simctl has no command that moves a window, so a small UI test
-# (ipad_window_uitest/) asks the home screen for the window's frame and
-# drags its handle. The game itself is started with simctl: a UI test's own
-# launch waits for the app to go idle, which a game never does.
+# (ipad_window_uitest/) asks the home screen for the window's frame, drags
+# its corner and presses its zoom button. The game itself is started with
+# simctl: a UI test's own launch waits for the app to go idle, which a game
+# never does.
+#
+# SDL asks the system to hold back its edge gestures for a full screen
+# window, and on an iPad that takes the resize handle off the window's
+# corner: a drag there then goes to the game. Stages B to D start the game
+# with SDL_IOS_HIDE_HOME_INDICATOR=0, which lets the gestures through, so
+# that there is a corner to drag. The player's other ways to a smaller
+# window (the window controls, a keyboard) need no handle.
 set -u
 APP=$1
 OUT=$2
@@ -137,23 +145,12 @@ check A-first-launch "$OUT/A-game.log"
 echo "::endgroup::"
 
 echo "::group::B: resized while running"
+stop_game
+GAME_ENV=(SIMCTL_CHILD_SDL_IOS_HIDE_HOME_INDICATOR=0)
+launch_game "$OUT/B-game.log"
 uitest testResize B-resized "-250,-400"
-cat "$OUT/B-resized-how.txt" 2>/dev/null
-if ! [ -s "$OUT/B-resized-frames.txt" ] || cmp -s "$OUT/A-first-launch-frames.txt" "$OUT/B-resized-frames.txt"; then
-  # PROBE: is it SDL hiding the home indicator (and holding back the
-  # system's edge gestures) that takes the window's handle away?
-  echo "no resize; again with SDL_IOS_HIDE_HOME_INDICATOR=0"
-  NO_RESIZE=1
-  stop_game
-  GAME_ENV=(SIMCTL_CHILD_SDL_IOS_HIDE_HOME_INDICATOR=0)
-  launch_game "$OUT/A-game.log"
-  uitest testFrames A2-first-launch
-  check A2-first-launch "$OUT/A-game.log"
-  uitest testResize B-resized "-250,-400"
-  cat "$OUT/B-resized-how.txt" 2>/dev/null
-fi
 sleep 3
-check B-resized "$OUT/A-game.log" window
+check B-resized "$OUT/B-game.log" window
 stop_game
 echo "::endgroup::"
 
@@ -168,6 +165,7 @@ uitest testFullScreen D-full-screen
 sleep 3
 check D-full-screen "$OUT/C-game.log" screen
 stop_game
+GAME_ENV=()
 echo "::endgroup::"
 
 echo "::group::E: launched full screen"
@@ -176,21 +174,6 @@ uitest testFrames E-full-screen-launch
 check E-full-screen-launch "$OUT/E-game.log" screen
 stop_game
 echo "::endgroup::"
-
-if [ -n "${NO_RESIZE:-}" ]; then
-  echo "::group::for reference: an empty app's window"
-  KEEP=$FAIL
-  xcrun simctl install "$UDID" "$DD/Build/Products/Debug-iphonesimulator/Host.app" || true
-  xcrun simctl launch "$UDID" cc.gfm.ci.Host || true
-  sleep 6
-  APP_ID=cc.gfm.ci.Host uitest testDump Z-empty-app
-  APP_ID=cc.gfm.ci.Host uitest testResize Z-empty-app-resized "-250,-400"
-  cat "$OUT"/Z-empty-app*-frames.txt "$OUT"/Z-empty-app-resized-how.txt 2>/dev/null
-  lim 150 xcrun simctl io "$UDID" screenshot "$OUT/Z-empty-app.png" || true
-  sips -Z 1400 "$OUT/Z-empty-app.png" > /dev/null 2>&1 || true
-  FAIL=$KEEP
-  echo "::endgroup::"
-fi
 
 for log in "$OUT"/?-game.log; do
   echo "--- $log ---"; tail -n 25 "$log" | cut -c1-240

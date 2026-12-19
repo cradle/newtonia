@@ -18,8 +18,10 @@ works afterwards.
 App Store Connect takes only iOS builds made with the iOS 27 SDK from April
 2027 (ITMS-90725). An app built with it must run on the UIScene life cycle,
 which SDL2 gets from `patches/sdl2-uikit-scene.patch` (CLAUDE.md, "SDL2 is
-PATCHED on iOS"). CI proves the launch on the iOS 27 simulator. Still to do
-by hand, on an iPhone, with a TestFlight build made with Xcode 27:
+PATCHED on iOS"). CI proves the launch on the iOS 27 simulator, on an
+iPhone and on an iPad, where it also resizes the game's window (`ios.yml`,
+`ipad-launch`). Still to do by hand, on an iPhone, with a TestFlight build
+made with Xcode 27:
 
 - the game opens, and rotating the phone turns the picture and the touch
   controls with it;
@@ -27,10 +29,6 @@ by hand, on an iPhone, with a TestFlight build made with Xcode 27:
   sound;
 - a join link opens the room, both with the app closed and with it open;
 - the share sheet opens from the waiting room, and Game Center signs in.
-- on an iPad, if one is at hand: the game opens and fills its window when
-  the app starts in a window, not full screen, and follows a resize (with
-  the iOS 27 SDK `UIRequiresFullScreen` no longer keeps the app full
-  screen, Apple TN3192). CI only runs an iPhone simulator, full screen.
 
 ## Window mode: hand tests on macOS and Steam
 
