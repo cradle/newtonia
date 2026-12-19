@@ -102,6 +102,7 @@ static void apply_window_size() {
     s_h = h;
     s_game->resize(s_w, s_h);
     Typer::resize(s_w, s_h);
+    SDL_Log("Window resized: %dx%d px", s_w, s_h);
     // Insets before the touch layout — the pause button clears the
     // inset-shifted HUD row, and the insets rotate with the display (a
     // portrait top notch becomes a landscape side one).
@@ -409,6 +410,10 @@ extern "C" int SDL_main(int argc, char *argv[]) {
 
     // Retina: get actual drawable pixel dimensions (differ from logical points on HiDPI)
     SDL_GL_GetDrawableSize(s_window, &s_w, &s_h);
+    // Read by ios.yml's iPad check, with "Window resized" below: the size
+    // the game draws at has to be its window's, which on an iPad is not
+    // always the screen's.
+    SDL_Log("Window: %dx%d px", s_w, s_h);
 
     SDL_GL_SetSwapInterval(1);   // vsync
 

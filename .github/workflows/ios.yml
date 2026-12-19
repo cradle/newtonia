@@ -540,6 +540,53 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3
 
+  # iPad: the game on an iPad simulator, full screen and in a window
+  # (ios/ci/ipad_launch_check.sh). With the iOS 27 SDK UIRequiresFullScreen
+  # no longer keeps an app full screen (Apple TN3192), so the window the
+  # game gets is not always the screen.
+  ipad-launch:
+    needs: build
+    runs-on: xcode-27
+    timeout-minutes: 40
+
+    steps:
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -switch "/Applications/Xcode_${XCODE_VER}.app"
+          sudo killall -9 com.apple.CoreSimulator.CoreSimulatorService 2>/dev/null || true
+
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          path: newtonia
+
+      - name: Download simulator app
+        uses: actions/download-artifact@v4
+        with:
+          name: newtonia-ios-simulator
+
+      - name: Install XcodeGen
+        run: |
+          try() { local i; for i in 1 2 3; do
+                    if "$@"; then return 0; fi
+                    if [ "$i" = 3 ]; then return 1; fi
+                    echo "attempt $i failed; retrying in $((i*20))s"; sleep $((i*20)); done; }
+          try brew install xcodegen
+
+      - name: Launch the game on an iPad simulator
+        run: |
+          unzip -q Newtonia-iOS-Simulator.zip
+          bash newtonia/ios/ci/ipad_launch_check.sh "$PWD/Newtonia.app" "$PWD/ipad-out"
+
+      - name: Upload the iPad screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-ipad-launch
+          path: ipad-out
+          if-no-files-found: ignore
+          retention-days: 3
+
   # Deploy-parity gate: deploy-ios.yml builds through the Xcode PROJECT
   # (not the hand-rolled compile above), passing the netplay define,
   # header path and static archives as build settings. Build the same
