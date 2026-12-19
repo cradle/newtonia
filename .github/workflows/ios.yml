@@ -272,6 +272,14 @@ jobs:
       - name: Bundle .app
         run: |
           cp newtonia/ios/Info.plist Newtonia.app/Info.plist
+          # Xcode writes UIDeviceFamily from the project's
+          # TARGETED_DEVICE_FAMILY ("1,2", ios/project.yml); this bundle is
+          # put together by hand, and without the key an iPad runs it as an
+          # iPhone app: a phone-shaped window that never covers the screen
+          # (2026-12-19, first runs of the ipad-launch job).
+          /usr/libexec/PlistBuddy -c "Add :UIDeviceFamily array" \
+            -c "Add :UIDeviceFamily:0 integer 1" -c "Add :UIDeviceFamily:1 integer 2" \
+            Newtonia.app/Info.plist
           cp -r newtonia/audio Newtonia.app/audio
           zip -r Newtonia-iOS-Simulator.zip Newtonia.app
 
@@ -484,7 +492,15 @@ jobs:
               SIMCTL_CHILD_NEWTONIA_TEST_FRAME_SLEEP_MS=200 \
             xcrun simctl launch --console-pty "$UDID" cc.gfm.Newtonia > menu.log 2>&1 &
           MENU_PID=$!
-          sleep 20
+          # The picture is taken once the menu has said it is up, not a
+          # fixed time after the launch: the game needed 30 s to make its
+          # window in one run and 2 s in the others, and the screenshot
+          # caught the white launch screen (2026-12-19).
+          for i in $(seq 45); do
+            grep -q "Presence: In the Menu" menu.log && break
+            sleep 2
+          done
+          sleep 6
           SECONDS=0
           lim 150 xcrun simctl io "$UDID" screenshot menu.png || true
           echo "screenshot took ${SECONDS} s"
@@ -495,7 +511,7 @@ jobs:
           wait "$MENU_PID" 2>/dev/null || true
           echo "--- menu.log ---"; tail -n 60 menu.log
           if find "$HOME/Library/Logs/DiagnosticReports" -name 'Newtonia*' -newer menu.marker 2>/dev/null | grep -q .; then
-            echo "::error::the game crashed within 20 s of an ordinary launch"
+            echo "::error::the game crashed after an ordinary launch"
             no_verdict_report
             exit 1
           fi

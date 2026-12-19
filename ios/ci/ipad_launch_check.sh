@@ -11,7 +11,7 @@
 # screenshot in the output dir and each checked by window_check.py (the
 # game draws at its window's size, and fills it):
 #
-#   A  first launch, as the simulator opens the game (in a window)
+#   A  first launch, as the simulator opens the game
 #   B  the window resized by its handle while the game runs
 #   C  a second launch into the resized window
 #   D  the window made full screen while the game runs
@@ -132,11 +132,11 @@ check() {  # $1 = stage  $2 = game log  $3 = window|screen|""
 echo "::group::A: first launch"
 launch_game "$OUT/A-game.log"
 uitest testFrames A-first-launch
-check A-first-launch "$OUT/A-game.log" window
+check A-first-launch "$OUT/A-game.log"
 echo "::endgroup::"
 
 echo "::group::B: resized while running"
-uitest testResize B-resized "150,-400"
+uitest testResize B-resized "-250,-400"
 sleep 3
 check B-resized "$OUT/A-game.log" window
 cmp -s "$OUT/A-first-launch-frames.txt" "$OUT/B-resized-frames.txt" && fail "the resize handle did not move the window"
