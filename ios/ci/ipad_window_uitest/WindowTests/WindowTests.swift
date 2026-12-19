@@ -78,7 +78,8 @@ final class WindowTests: XCTestCase {
         writeFrames()
     }
 
-    // The window controls' full screen button.
+    // The window controls open into close, minimise and zoom buttons on a
+    // first tap; zoom makes the window full screen.
     func testFullScreen() {
         let controls = any("identifier == %@", "window-controls:" + appID)
         guard controls.waitForExistence(timeout: 20) else {
@@ -87,16 +88,12 @@ final class WindowTests: XCTestCase {
             return
         }
         controls.tap()
-        sleep(2)
-        shot("\(tag)-controls.png")
-        write("\(tag)-controls.txt", springboard.debugDescription)
-        let full = springboard.descendants(matching: .any).matching(NSPredicate(format:
-            "label CONTAINS[c] 'full screen' OR identifier CONTAINS[c] 'fullscreen' OR identifier CONTAINS[c] 'full-screen'"
-        )).firstMatch
-        if full.waitForExistence(timeout: 5) {
-            full.tap()
+        let zoom = any("identifier == %@", "Zoom-button")
+        if zoom.waitForExistence(timeout: 10) {
+            zoom.tap()
         } else {
-            XCTFail("the window controls offer no full screen button")
+            write("\(tag)-springboard.txt", springboard.debugDescription)
+            XCTFail("the window controls offer no zoom button")
         }
         sleep(3)
         writeFrames()

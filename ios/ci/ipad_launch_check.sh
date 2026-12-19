@@ -78,11 +78,12 @@ fi
 touch "$OUT/start.marker"
 
 GAME_PID=
+GAME_ID=cc.gfm.Newtonia
 launch_game() {  # $1 = log file
   : > "$1"
   # NEWTONIA_TEST_FRAME_SLEEP_MS: see the menu check in ios.yml's selftest.
   env SIMCTL_CHILD_SDL_AUDIODRIVER=dummy SIMCTL_CHILD_NEWTONIA_TEST_FRAME_SLEEP_MS=200 \
-    xcrun simctl launch --console-pty "$UDID" cc.gfm.Newtonia > "$1" 2>&1 &
+    xcrun simctl launch --console-pty "$UDID" "$GAME_ID" > "$1" 2>&1 &
   GAME_PID=$!
   local waited=0
   until grep -q "Presence: In the Menu" "$1"; do
@@ -93,7 +94,7 @@ launch_game() {  # $1 = log file
   sleep 4
 }
 stop_game() {
-  xcrun simctl terminate "$UDID" cc.gfm.Newtonia 2>/dev/null || true
+  xcrun simctl terminate "$UDID" "$GAME_ID" 2>/dev/null || true
   if [ -n "$GAME_PID" ]; then kill "$GAME_PID" 2>/dev/null; wait "$GAME_PID" 2>/dev/null; fi
   GAME_PID=
 }
@@ -102,6 +103,7 @@ uitest() {  # $1 = test method  $2 = stage  $3 = drag "dx,dy" (testResize)
   for try in 1 2; do
     SECONDS=0
     TEST_RUNNER_SHOT_DIR="$OUT" TEST_RUNNER_SHOT_TAG="$2" TEST_RUNNER_DRAG="${3:-0,0}" \
+      TEST_RUNNER_APP_ID="${APP_ID:-$GAME_ID}" \
       lim 240 xcodebuild test-without-building -project "$PROJECT" -scheme WindowTests \
       -destination "id=$UDID" -derivedDataPath "$DD" \
       -only-testing:"WindowTests/WindowTests/$1" > "$log" 2>&1
@@ -161,16 +163,34 @@ check E-full-screen-launch "$OUT/E-game.log" screen
 stop_game
 echo "::endgroup::"
 
-# Not part of the check: how does the simulator open an app of Apple's own?
-echo "::group::for comparison: Settings"
+# Not part of the check, for comparison: how does the simulator open other
+# apps, and the game without UIRequiresFullScreen?
 KEEP=$FAIL
+echo "::group::for comparison: the game without UIRequiresFullScreen"
+GAME_ID=cc.gfm.Newtonia.nofs
+rm -rf "$OUT/../Newtonia-nofs.app"
+cp -R "$APP" "$OUT/../Newtonia-nofs.app"
+/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $GAME_ID" -c "Delete :UIRequiresFullScreen" "$OUT/../Newtonia-nofs.app/Info.plist"
+xcrun simctl install "$UDID" "$OUT/../Newtonia-nofs.app"
+launch_game "$OUT/Y-game.log"
+uitest testFrames Y-no-requires-full-screen
+check Y-no-requires-full-screen "$OUT/Y-game.log"
+stop_game
+GAME_ID=cc.gfm.Newtonia
+echo "::endgroup::"
+echo "::group::for comparison: an empty SwiftUI app, and Settings"
+xcrun simctl install "$UDID" "$DD/Build/Products/Debug-iphonesimulator/Host.app" || true
+xcrun simctl launch "$UDID" cc.gfm.ci.Host || true
+sleep 6
+APP_ID=cc.gfm.ci.Host uitest testFrames Z-empty-app
+cat "$OUT/Z-empty-app-frames.txt" 2>/dev/null
+xcrun simctl terminate "$UDID" cc.gfm.ci.Host || true
 xcrun simctl launch "$UDID" com.apple.Preferences || true
 sleep 6
-TEST_RUNNER_APP_ID=com.apple.Preferences uitest testFrames Z-settings
+APP_ID=com.apple.Preferences uitest testFrames Z-settings
 cat "$OUT/Z-settings-frames.txt" 2>/dev/null
-lim 150 xcrun simctl io "$UDID" screenshot "$OUT/Z-settings.png" || true
-FAIL=$KEEP
 echo "::endgroup::"
+FAIL=$KEEP
 
 for log in "$OUT"/?-game.log; do
   echo "--- $log ---"; tail -n 25 "$log" | cut -c1-240
