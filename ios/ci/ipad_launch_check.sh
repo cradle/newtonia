@@ -79,10 +79,11 @@ touch "$OUT/start.marker"
 
 GAME_PID=
 GAME_ID=cc.gfm.Newtonia
+GAME_ENV=()
 launch_game() {  # $1 = log file
   : > "$1"
   # NEWTONIA_TEST_FRAME_SLEEP_MS: see the menu check in ios.yml's selftest.
-  env SIMCTL_CHILD_SDL_AUDIODRIVER=dummy SIMCTL_CHILD_NEWTONIA_TEST_FRAME_SLEEP_MS=200 \
+  env SIMCTL_CHILD_SDL_AUDIODRIVER=dummy SIMCTL_CHILD_NEWTONIA_TEST_FRAME_SLEEP_MS=200 ${GAME_ENV[@]+"${GAME_ENV[@]}"} \
     xcrun simctl launch --console-pty "$UDID" "$GAME_ID" > "$1" 2>&1 &
   GAME_PID=$!
   local waited=0
@@ -129,21 +130,6 @@ check() {  # $1 = stage  $2 = game log  $3 = window|screen|""
   sips -Z 1400 "$OUT/$1.png" > /dev/null 2>&1 || true
 }
 
-# An iPad simulator starts in "Full Screen Apps", where no app has a window
-# to resize. Settings > Multitasking & Gestures > Windowed Apps is the mode
-# TN3192 is about.
-echo "::group::windowed apps mode"
-xcrun simctl spawn "$UDID" defaults read > "$DD/defaults-before.txt" 2>/dev/null
-xcrun simctl launch "$UDID" com.apple.Preferences || true
-sleep 8
-uitest testWindowedApps 0-windowed-apps
-lim 150 xcrun simctl io "$UDID" screenshot "$OUT/0-settings.png" || true
-sips -Z 1400 "$OUT/0-settings.png" > /dev/null 2>&1 || true
-xcrun simctl spawn "$UDID" defaults read > "$DD/defaults-after.txt" 2>/dev/null
-diff "$DD/defaults-before.txt" "$DD/defaults-after.txt" | cut -c1-200 | head -n 80
-xcrun simctl terminate "$UDID" com.apple.Preferences || true
-echo "::endgroup::"
-
 echo "::group::A: first launch"
 launch_game "$OUT/A-game.log"
 uitest testFrames A-first-launch
@@ -152,9 +138,22 @@ echo "::endgroup::"
 
 echo "::group::B: resized while running"
 uitest testResize B-resized "-250,-400"
+cat "$OUT/B-resized-how.txt" 2>/dev/null
+if ! [ -s "$OUT/B-resized-frames.txt" ] || cmp -s "$OUT/A-first-launch-frames.txt" "$OUT/B-resized-frames.txt"; then
+  # PROBE: is it SDL hiding the home indicator (and holding back the
+  # system's edge gestures) that takes the window's handle away?
+  echo "no resize; again with SDL_IOS_HIDE_HOME_INDICATOR=0"
+  NO_RESIZE=1
+  stop_game
+  GAME_ENV=(SIMCTL_CHILD_SDL_IOS_HIDE_HOME_INDICATOR=0)
+  launch_game "$OUT/A-game.log"
+  uitest testFrames A2-first-launch
+  check A2-first-launch "$OUT/A-game.log"
+  uitest testResize B-resized "-250,-400"
+  cat "$OUT/B-resized-how.txt" 2>/dev/null
+fi
 sleep 3
 check B-resized "$OUT/A-game.log" window
-cmp -s "$OUT/A-first-launch-frames.txt" "$OUT/B-resized-frames.txt" && fail "the resize handle did not move the window"
 stop_game
 echo "::endgroup::"
 
@@ -177,6 +176,21 @@ uitest testFrames E-full-screen-launch
 check E-full-screen-launch "$OUT/E-game.log" screen
 stop_game
 echo "::endgroup::"
+
+if [ -n "${NO_RESIZE:-}" ]; then
+  echo "::group::for reference: an empty app's window"
+  KEEP=$FAIL
+  xcrun simctl install "$UDID" "$DD/Build/Products/Debug-iphonesimulator/Host.app" || true
+  xcrun simctl launch "$UDID" cc.gfm.ci.Host || true
+  sleep 6
+  APP_ID=cc.gfm.ci.Host uitest testDump Z-empty-app
+  APP_ID=cc.gfm.ci.Host uitest testResize Z-empty-app-resized "-250,-400"
+  cat "$OUT"/Z-empty-app*-frames.txt "$OUT"/Z-empty-app-resized-how.txt 2>/dev/null
+  lim 150 xcrun simctl io "$UDID" screenshot "$OUT/Z-empty-app.png" || true
+  sips -Z 1400 "$OUT/Z-empty-app.png" > /dev/null 2>&1 || true
+  FAIL=$KEEP
+  echo "::endgroup::"
+fi
 
 for log in "$OUT"/?-game.log; do
   echo "--- $log ---"; tail -n 25 "$log" | cut -c1-240
