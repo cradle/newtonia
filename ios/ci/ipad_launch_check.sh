@@ -1,20 +1,39 @@
 #!/bin/bash
 # iPad launch check for ios.yml: start the game on an iPad simulator on the
-# selected Xcode's runtime, full screen and in a window, and keep
-# screenshots of each.
+# selected Xcode's runtime and look at its window as the system resizes it.
 #
 # usage: ipad_launch_check.sh <Newtonia.app> <output dir>
 #
-# PROBE VERSION: nothing here fails the job yet. It records what the
-# simulator offers so the real check can be written against it.
+# With the iOS 27 SDK UIRequiresFullScreen no longer keeps an app full
+# screen on an iPad (Apple TN3192): the system puts the game in a window,
+# which the player can resize or make full screen. SDL2 knew none of that
+# before patches/sdl2-uikit-scene.patch. Five stages, each with a
+# screenshot in the output dir and each checked by window_check.py (the
+# game draws at its window's size, and fills it):
+#
+#   A  first launch, as the simulator opens the game (in a window)
+#   B  the window resized by its handle while the game runs
+#   C  a second launch into the resized window
+#   D  the window made full screen while the game runs
+#   E  a launch into the full screen window
+#
+# simctl has no command that moves a window, so a small UI test
+# (ipad_window_uitest/) asks the home screen for the window's frame and
+# drags its handle. The game itself is started with simctl: a UI test's own
+# launch waits for the app to go idle, which a game never does.
 set -u
 APP=$1
 OUT=$2
 HERE=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
-DD="$OUT/../ipad-uitest-dd"
+DD="$(dirname "$OUT")/ipad-uitest-dd"
+PROJECT="$HERE/ipad_window_uitest/IPadWindowCheck.xcodeproj"
+FAIL=0
+fail() { echo "::error::iPad: $*"; FAIL=1; }
 
+# Bounded commands: a job that runs into its timeout is cancelled and keeps
+# no log of the step that was running.
 lim() { perl -e 'alarm shift; exec @ARGV' "$@" </dev/null; }
 
 SDK_VER=$(xcrun --sdk iphonesimulator --show-sdk-version)
@@ -24,8 +43,6 @@ import json, sys
 want = 'iOS-' + sys.argv[1].replace('.', '-')
 ds = json.load(open(sys.argv[2]))['devices']
 pads = [(rt, d) for rt, v in ds.items() for d in v if 'iPad' in d['name']]
-for rt, d in pads:
-    print('available:', rt.rsplit('.', 1)[-1], d['name'], file=sys.stderr)
 pads.sort(key=lambda p: (not p[0].endswith(want), 'Pro 13' not in p[1]['name'], 'Pro' not in p[1]['name']))
 if not pads:
     sys.exit('no available iPad simulator')
@@ -36,51 +53,34 @@ UDID=${PICK%% *}
 echo "simulator: $PICK (SDK $SDK_VER)"
 trap 'xcrun simctl shutdown "$UDID" </dev/null >/dev/null 2>&1 || true' EXIT
 
-# --- probe: which settings does the runtime know for windowed apps? -------
-ROOT=$(xcrun simctl list runtimes -j | python3 -c "
-import json, sys
-want = 'iOS-' + sys.argv[1].replace('.', '-')
-for r in json.load(sys.stdin)['runtimes']:
-    if r['identifier'].endswith(want):
-        print(r.get('runtimeRoot', '')); break
-" "$SDK_VER")
-echo "runtime root: $ROOT"
-(
-  echo "== files named after multitasking"
-  find "$ROOT/System/Library" "$ROOT/Applications" -maxdepth 6 \( -iname '*multitask*' -o -iname '*chamois*' -o -iname '*windowing*' \) 2>/dev/null | head -n 60
-  for f in "$ROOT"/System/Library/Caches/com.apple.dyld/dyld_sim_shared_cache_* \
-           "$ROOT/System/Library/CoreServices/SpringBoard.app/SpringBoard" \
-           "$ROOT/Applications/Preferences.app/Preferences"; do
-    [ -f "$f" ] || continue
-    case "$f" in *.map|*.atlas) continue ;; esac
-    echo "== $f"
-    lim 400 strings -a "$f" | LC_ALL=C grep -E '^[A-Za-z_.]{0,60}(Chamois|Windowing|WindowedApp|Medusa|StageManager|FlexibleWindow|MultitaskingMode|WindowingMode)[A-Za-z_.]{0,60}$' | sort -u | head -n 400
-  done
-) > "$OUT/probe-keys.txt" 2>&1 &
-PROBE_PID=$!
+# The UI test bundle builds while the simulator boots (about 2 min and
+# 3.5 min on the xcode-27 image).
+( cd "$HERE/ipad_window_uitest" && xcodegen generate --spec project.yml ) > "$OUT/uitest-build.log" 2>&1
+lim 900 xcodebuild build-for-testing -project "$PROJECT" -scheme WindowTests \
+  -destination "generic/platform=iOS Simulator" -derivedDataPath "$DD" >> "$OUT/uitest-build.log" 2>&1 &
+BUILD_PID=$!
 
-# --- boot ------------------------------------------------------------------
-boot() {
-  local limit=360
-  SECONDS=0
-  if ! lim "$limit" xcrun simctl boot "$UDID" ||
-     ! lim "$(( limit > SECONDS + 10 ? limit - SECONDS : 10 ))" xcrun simctl bootstatus "$UDID" -b; then
-    echo "::error::simulator $PICK did not finish booting in ${limit} s (stopped after ${SECONDS} s)"
-    xcrun simctl list devices
-    return 1
-  fi
-  date -u "+booted at %H:%M:%S (${SECONDS} s)"
-}
-boot || exit 1
+BOOT_LIMIT=360
+SECONDS=0
+if ! lim "$BOOT_LIMIT" xcrun simctl boot "$UDID" ||
+   ! lim "$(( BOOT_LIMIT > SECONDS + 10 ? BOOT_LIMIT - SECONDS : 10 ))" xcrun simctl bootstatus "$UDID" -b; then
+  echo "::error::simulator $PICK did not finish booting in ${BOOT_LIMIT} s (stopped after ${SECONDS} s)"
+  xcrun simctl list devices
+  exit 1
+fi
+date -u "+booted at %H:%M:%S (${SECONDS} s)"
 xcrun simctl install "$UDID" "$APP"
-
-echo "::group::springboard defaults at first boot"
-lim 30 xcrun simctl spawn "$UDID" defaults read com.apple.springboard || true
-echo "::endgroup::"
+if ! wait "$BUILD_PID"; then
+  echo "::error::the UI test bundle did not build"
+  tail -n 60 "$OUT/uitest-build.log"
+  exit 1
+fi
+touch "$OUT/start.marker"
 
 GAME_PID=
 launch_game() {  # $1 = log file
   : > "$1"
+  # NEWTONIA_TEST_FRAME_SLEEP_MS: see the menu check in ios.yml's selftest.
   env SIMCTL_CHILD_SDL_AUDIODRIVER=dummy SIMCTL_CHILD_NEWTONIA_TEST_FRAME_SLEEP_MS=200 \
     xcrun simctl launch --console-pty "$UDID" cc.gfm.Newtonia > "$1" 2>&1 &
   GAME_PID=$!
@@ -89,73 +89,96 @@ launch_game() {  # $1 = log file
     [ "$waited" -ge 90 ] && break
     sleep 2; waited=$((waited + 2))
   done
-  echo "menu after ${waited} s: $(grep -c 'Presence: In the Menu' "$1") line(s)"
-  sleep 6
+  grep -q "Presence: In the Menu" "$1" || fail "the game did not reach its menu ($1)"
+  sleep 4
 }
 stop_game() {
   xcrun simctl terminate "$UDID" cc.gfm.Newtonia 2>/dev/null || true
-  [ -n "$GAME_PID" ] && { kill "$GAME_PID" 2>/dev/null; wait "$GAME_PID" 2>/dev/null; }
+  if [ -n "$GAME_PID" ]; then kill "$GAME_PID" 2>/dev/null; wait "$GAME_PID" 2>/dev/null; fi
   GAME_PID=
 }
-shot() {  # $1 = name
+uitest() {  # $1 = test method  $2 = stage  $3 = drag "dx,dy" (testResize)
+  local log="$OUT/uitest-$2-$1.log" try rc=1
+  for try in 1 2; do
+    SECONDS=0
+    TEST_RUNNER_SHOT_DIR="$OUT" TEST_RUNNER_SHOT_TAG="$2" TEST_RUNNER_DRAG="${3:-0,0}" \
+      lim 240 xcodebuild test-without-building -project "$PROJECT" -scheme WindowTests \
+      -destination "id=$UDID" -derivedDataPath "$DD" \
+      -only-testing:"WindowTests/WindowTests/$1" > "$log" 2>&1
+    rc=$?
+    echo "UI test $1 (stage $2): exit $rc after ${SECONDS} s"
+    # 142: the alarm. The first test after a boot has been seen to say
+    # nothing for minutes; a second try is cheaper than a red run.
+    [ "$rc" = 142 ] || break
+  done
+  if [ "$rc" != 0 ]; then
+    grep -E "error:|failed|XCTAssert|Executed" "$log" | tail -n 20
+    fail "UI test $1 failed in stage $2"
+  fi
+}
+check() {  # $1 = stage  $2 = game log  $3 = window|screen|""
   SECONDS=0
   lim 150 xcrun simctl io "$UDID" screenshot "$OUT/$1.png" || true
   echo "screenshot $1 took ${SECONDS} s"
-}
-sizes() {  # $1 = log file
-  echo "window lines in $1:"; grep -E "Window( resized)?: " "$1" || echo "  (none)"
-}
-
-# --- UI test bundle ----------------------------------------------------------
-( cd "$HERE/ipad_window_uitest" && xcodegen generate --spec project.yml ) || true
-SECONDS=0
-lim 600 xcodebuild build-for-testing \
-  -project "$HERE/ipad_window_uitest/IPadWindowCheck.xcodeproj" -scheme WindowTests \
-  -destination "id=$UDID" -derivedDataPath "$DD" > "$OUT/uitest-build.log" 2>&1
-echo "UI test build: exit $? after ${SECONDS} s"; tail -n 15 "$OUT/uitest-build.log"
-
-uitest() {  # $1 = test method, $2 = tag, $3 = drag (optional)
-  SECONDS=0
-  TEST_RUNNER_SHOT_DIR="$OUT" TEST_RUNNER_SHOT_TAG="$2" TEST_RUNNER_DRAG="${3:-0.99,0.99,0.6,0.6}" \
-    lim 400 xcodebuild test-without-building \
-    -project "$HERE/ipad_window_uitest/IPadWindowCheck.xcodeproj" -scheme WindowTests \
-    -destination "id=$UDID" -derivedDataPath "$DD" \
-    -only-testing:"WindowTests/WindowTests/$1" > "$OUT/uitest-$2-$1.log" 2>&1
-  echo "UI test $1 ($2): exit $? after ${SECONDS} s"
-  grep -E "Test Case|error:|Executed|\*\* TEST" "$OUT/uitest-$2-$1.log" | tail -n 12
+  sips -s format bmp "$OUT/$1.png" --out "$OUT/$1.bmp" > /dev/null 2>&1
+  python3 "$HERE/window_check.py" "$1" "$OUT/$1-frames.txt" "$2" "$OUT/$1.bmp" ${3:+"$3"} || FAIL=1
+  rm -f "$OUT/$1.bmp"
+  # Half size for the artifact: the wallpaper makes a 3.6 MB PNG.
+  sips -Z 1400 "$OUT/$1.png" > /dev/null 2>&1 || true
 }
 
-# --- phase A: as the simulator comes --------------------------------------
-uitest testSettings A
+echo "::group::A: first launch"
 launch_game "$OUT/A-game.log"
-shot A-launch
-uitest testDumpSpringboard A
-uitest testDrag A-drag
-sleep 4
-shot A-after-drag
-sizes "$OUT/A-game.log"
-stop_game
-tail -n 30 "$OUT/A-game.log"
-
-# --- phase B: the old Stage Manager switch ----------------------------------
-lim 30 xcrun simctl spawn "$UDID" defaults write com.apple.springboard SBChamoisWindowingEnabled -bool YES || true
-xcrun simctl shutdown "$UDID"
-boot || exit 1
-launch_game "$OUT/B-game.log"
-shot B-launch
-uitest testDumpSpringboard B
-uitest testDrag B-drag
-sleep 4
-shot B-after-drag
-sizes "$OUT/B-game.log"
-stop_game
-launch_game "$OUT/B2-game.log"
-shot B-relaunch
-sizes "$OUT/B2-game.log"
-stop_game
-
-wait "$PROBE_PID" 2>/dev/null
-echo "::group::probe keys"
-cat "$OUT/probe-keys.txt"
+uitest testFrames A-first-launch
+check A-first-launch "$OUT/A-game.log" window
 echo "::endgroup::"
-ls -la "$OUT"
+
+echo "::group::B: resized while running"
+uitest testResize B-resized "150,-400"
+sleep 3
+check B-resized "$OUT/A-game.log" window
+cmp -s "$OUT/A-first-launch-frames.txt" "$OUT/B-resized-frames.txt" && fail "the resize handle did not move the window"
+stop_game
+echo "::endgroup::"
+
+echo "::group::C: launched into the resized window"
+launch_game "$OUT/C-game.log"
+uitest testFrames C-window-launch
+check C-window-launch "$OUT/C-game.log" window
+echo "::endgroup::"
+
+echo "::group::D: made full screen while running"
+uitest testFullScreen D-full-screen
+sleep 3
+check D-full-screen "$OUT/C-game.log" screen
+stop_game
+echo "::endgroup::"
+
+echo "::group::E: launched full screen"
+launch_game "$OUT/E-game.log"
+uitest testFrames E-full-screen-launch
+check E-full-screen-launch "$OUT/E-game.log" screen
+stop_game
+echo "::endgroup::"
+
+# Not part of the check: how does the simulator open an app of Apple's own?
+echo "::group::for comparison: Settings"
+KEEP=$FAIL
+xcrun simctl launch "$UDID" com.apple.Preferences || true
+sleep 6
+TEST_RUNNER_APP_ID=com.apple.Preferences uitest testFrames Z-settings
+cat "$OUT/Z-settings-frames.txt" 2>/dev/null
+lim 150 xcrun simctl io "$UDID" screenshot "$OUT/Z-settings.png" || true
+FAIL=$KEEP
+echo "::endgroup::"
+
+for log in "$OUT"/?-game.log; do
+  echo "--- $log ---"; tail -n 25 "$log" | cut -c1-240
+done
+if find "$HOME/Library/Logs/DiagnosticReports" -name 'Newtonia*' -newer "$OUT/start.marker" 2>/dev/null | grep -q .; then
+  fail "the game crashed"
+  find "$HOME/Library/Logs/DiagnosticReports" -name 'Newtonia*' -newer "$OUT/start.marker" | head -n 1 | xargs head -n 80
+fi
+rm -f "$OUT/start.marker" "$OUT/devices.json"
+[ "$FAIL" = 0 ] && echo "iPad launch check passed"
+exit "$FAIL"
