@@ -139,10 +139,25 @@ bool net_share_available();
 // run by CI — blocks for up to ~90 s, never call it during gameplay.
 bool net_selftest();
 
+// The same test for an entry point that exits when it is done: the pair
+// that passed is left connected, and net_shutdown() runs under it, as it
+// does when the window is closed in the middle of a game. A shutdown that
+// has not returned after NET_SELFTEST_QUIT_LIMIT_S prints NET SELFTEST FAIL
+// and ends the process with exit code 1 (libdatachannel's cleanup once
+// deadlocked on a connection the game had not closed; NETPLAY.md). Nothing
+// of the transport library may be used afterwards.
+bool net_selftest_quit();
+// The shutdown half by itself, for a self-test that left something else
+// open (net_signal_selftest_quit); `open` names it for the log.
+void net_selftest_shutdown(const char* open);
+enum { NET_SELFTEST_QUIT_LIMIT_S = 30 };
+
 // Stops the transport library's own threads (libdatachannel's worker pool,
 // poll service and usrsctp timers) and waits for them, at most ~10 s. Call
 // it once, on the main thread, as the last thing before the process exits;
 // every transport, signalling and leaderboard socket is dead afterwards.
+// Whatever the game still has open is closed first (net_rtc_handles.h):
+// the library's own cleanup deadlocks on a handle left for it to destroy.
 // Leaving those threads running while the C runtime shuts down aborts the
 // process on Windows (glut.cpp's callers say how). No-op without a native
 // backend, and safe when nothing ever connected.

@@ -86,6 +86,8 @@ bool net_clipboard_read_poll(std::string& out) {
 // in-process — the single-threaded browser can't block on its own event
 // loop; the nwtest_* hooks in net_transport_web.cpp are its equivalent.)
 bool net_selftest() { return false; }
+bool net_selftest_quit() { return false; }
+void net_selftest_shutdown(const char*) {}
 void net_shutdown() {}
 
 #else
@@ -96,6 +98,8 @@ void net_shutdown() {}
 #include <cstdlib>
 #include <cstring>
 #include <chrono>
+#include <condition_variable>
+#include <mutex>
 #include <thread>
 
 static void selftest_sleep(int ms) {
@@ -142,8 +146,10 @@ static bool selftest_relay_cands(NetTransport* from, NetTransport* to,
 
 // Drives a full host/join handshake and a bidirectional echo over both
 // channels using only the public NetTransport interface — the same calls
-// the lobby and game will make.
-static bool net_selftest_attempt() {
+// the lobby and game will make. With `keep_host`/`keep_join` a passing pair
+// is handed back still connected instead of being closed (net_selftest_quit).
+static bool net_selftest_attempt(NetTransport** keep_host = NULL,
+                                 NetTransport** keep_join = NULL) {
   NetTransport* host = NetTransport::create();
   NetTransport* join = NetTransport::create();
   if (!host || !join) {
@@ -255,6 +261,11 @@ static bool net_selftest_attempt() {
             rtc_port_held(want) ? "bound by one side"
                                       : "NOT bound (both sides ephemeral)");
 
+  if (pass && keep_host && keep_join) {
+    *keep_host = host;
+    *keep_join = join;
+    return true;
+  }
   host->close();
   join->close();
   delete host;
@@ -451,7 +462,8 @@ static bool net_selftest_turn(const char* spec) {
   return true;
 }
 
-bool net_selftest() {
+static bool net_selftest_run(NetTransport** keep_host,
+                             NetTransport** keep_join) {
   if (const char* spec = std::getenv("NEWTONIA_NET_SELFTEST_PORTS"))
     if (!net_selftest_ports(spec)) return false;
   if (const char* spec = std::getenv("NEWTONIA_NET_SELFTEST_TURN"))
@@ -464,9 +476,50 @@ bool net_selftest() {
   for (int attempt = 1; attempt <= ATTEMPTS; ++attempt) {
     if (attempt > 1)
       SDL_Log("net_selftest: retrying (attempt %d/%d)", attempt, ATTEMPTS);
-    if (net_selftest_attempt()) return true;
+    if (net_selftest_attempt(keep_host, keep_join)) return true;
   }
   return false;
+}
+
+bool net_selftest() { return net_selftest_run(NULL, NULL); }
+
+// net_shutdown() under a time limit. A shutdown that never returns leaves
+// the main thread inside the library, so the limit cannot be reported by
+// returning: a second thread prints the verdict and ends the process.
+void net_selftest_shutdown(const char* open) {
+  std::mutex m;
+  std::condition_variable cv;
+  bool done = false;
+  std::thread guard([&]() {
+    std::unique_lock<std::mutex> lock(m);
+    if (cv.wait_for(lock, std::chrono::seconds((int)NET_SELFTEST_QUIT_LIMIT_S),
+                    [&]() { return done; }))
+      return;
+    std::printf("net_selftest quit: the shutdown did not return within %d s"
+                " with %s open\nNET SELFTEST FAIL\n",
+                (int)NET_SELFTEST_QUIT_LIMIT_S, open);
+    std::fflush(NULL);
+    std::_Exit(1);
+  });
+  net_shutdown();
+  {
+    std::lock_guard<std::mutex> lock(m);
+    done = true;
+  }
+  cv.notify_one();
+  guard.join();
+  SDL_Log("net_selftest quit: shut down with %s open", open);
+}
+
+bool net_selftest_quit() {
+  NetTransport* host = NULL;
+  NetTransport* join = NULL;
+  const bool ok = net_selftest_run(&host, &join);
+  // On a pass the pair is still connected, and it is never closed or
+  // deleted: the library has to stop under it, as it does when the window
+  // is closed in the middle of a game.
+  net_selftest_shutdown(host ? "a connection" : "nothing");
+  return ok;
 }
 
 #endif /* NEWTONIA_NET_RTC */

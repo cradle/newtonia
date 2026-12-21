@@ -10,6 +10,7 @@
 
 #include "net_signal.h"
 #include "net_tls.h"
+#include "net_rtc_handles.h"
 
 #include <rtc/rtc.h>
 
@@ -123,6 +124,7 @@ public:
   void close() override {
     if (ws_ >= 0) {
       rtcDeleteWebSocket(ws_);
+      rtc_handle_closed(ws_);
       ws_ = -1;
     }
   }
@@ -177,6 +179,7 @@ private:
       closed_flag_ = true;
       return;
     }
+    rtc_handle_opened(ws_, RTC_HANDLE_SOCKET);
     rtcSetUserPointer(ws_, this);
     rtcSetMessageCallback(ws_, &RtcSignal::on_message);
     rtcSetClosedCallback(ws_, &RtcSignal::on_closed);
