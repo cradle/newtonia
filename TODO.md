@@ -13,23 +13,6 @@ past the ~35 min mark seen on 2026-10-27, against the beta worker, and
 check its log for `[lobby] room XXXXX reclaimed` and that a join still
 works afterwards.
 
-## iOS 27 SDK: device checks of the UIScene life cycle
-
-App Store Connect takes only iOS builds made with the iOS 27 SDK from April
-2027 (ITMS-90725). An app built with it must run on the UIScene life cycle,
-which SDL2 gets from `patches/sdl2-uikit-scene.patch` (CLAUDE.md, "SDL2 is
-PATCHED on iOS"). CI proves the launch on the iOS 27 simulator, on an
-iPhone and on an iPad, where it also resizes the game's window (`ios.yml`,
-`ipad-launch`). Still to do by hand, on an iPhone, with a TestFlight build
-made with Xcode 27:
-
-- the game opens, and rotating the phone turns the picture and the touch
-  controls with it;
-- sending the app to the background and back pauses and resumes it, with
-  sound;
-- a join link opens the room, both with the app closed and with it open;
-- the share sheet opens from the waiting room, and Game Center signs in.
-
 ## Window mode: hand tests on macOS and Steam
 
 The desktop Options list has a WINDOW MODE row (FULLSCREEN / BORDERLESS /
