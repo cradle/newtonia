@@ -698,7 +698,7 @@ export class Room {
                // The host's last attested identity, kept for replay to a
                // joiner that arrives after attestation.
                host_identity: null,
-               seats_free: null, seated_jids: null,
+               seats_free: null, seated_jids: null, seated_before: null,
                // PB-D5 per-joiner state. next_jid is the monotonic id mint
                // (never reused — see the module header); jids[jid] holds
                // {identity, verify_at, claim_at, epoch} and outlives its
@@ -720,7 +720,7 @@ export class Room {
       const stored = await state.storage.get("room");
       // Spread over the defaults: a room stored by the pre-multi-join
       // worker lacks the per-jid fields and must not resurrect undefined.
-      if (stored) this.r = { seats_free: null, seated_jids: null,
+      if (stored) this.r = { seats_free: null, seated_jids: null, seated_before: null,
                              next_jid: 1, jids: {}, looks: {}, ...stored };
     });
   }
@@ -809,7 +809,7 @@ export class Room {
   //  seated jid joined from an older token-unaware client build). A token
   //  counts for the whole chain of rejoins it belongs to: the host lists the
   //  jid the pilot LAST came back on, while a retry's token descends from
-  //  their first one, so the two are matched by root (seated_roots). Legacy
+  //  their first one, so the two are matched by root (roots_of). Legacy
   //  hosts that omit `jids` from {t:"seats"} keep the pre-token exemption.
   token_holder_jid(rt) {
     if (typeof rt !== "string" || rt.length < 16 || rt.length > 64) return null;
@@ -827,16 +827,16 @@ export class Room {
     return String((e && e.root_jid) || jid);
   }
 
-  // The chains the host's seated jids belong to.
-  seated_roots() {
-    return new Set((this.r.seated_jids || []).map((j) => this.root_of(j)));
+  // The chains a list of seated jids belongs to.
+  roots_of(jids) {
+    return new Set(jids.map((j) => this.root_of(j)));
   }
 
   rejoin_exempt(rejoin, rt = null) {
     if (!rejoin) return false;
     if (!Array.isArray(this.r.seated_jids)) return true;
     const holder = this.token_holder_jid(rt);
-    if (holder !== null && this.seated_roots().has(this.root_of(holder)))
+    if (holder !== null && this.roots_of(this.r.seated_jids).has(this.root_of(holder)))
       return true;
     for (const sj of this.r.seated_jids) {
       const e = this.r.jids[sj];
@@ -1348,7 +1348,7 @@ export class Room {
                // the salt).
                ban_salt: crypto.randomUUID(),
                host_lost_at: 0, created: now, closed: false,
-               host_identity: null, seats_free: null, seated_jids: null,
+               host_identity: null, seats_free: null, seated_jids: null, seated_before: null,
                next_jid: 1, jids: {}, looks: {} };
     await this.save();
     await this.state.storage.setAlarm(now + ROOM_TTL_MS);
@@ -1380,6 +1380,9 @@ export class Room {
     // The seat count belonged to the dead socket's host too: it re-sends
     // on the fresh Room frame, and until then the socket count decides.
     this.r.seats_free = null;
+    // The seat list goes with it, but the prune in accept_joiner still needs
+    // to know whose entries matter if someone joins before the re-send.
+    this.r.seated_before = this.r.seated_jids || this.r.seated_before || null;
     this.r.seated_jids = null;
     await this.save();
     this.send_ice(ws, ice);
@@ -1431,12 +1434,15 @@ export class Room {
     // seated jids stay so unverified (desktop/web) seated pilots can
     // authenticate a rejoin after closing their signaling socket (W-02).
     // A seated jid's own entry always stays: it is what ties the rest of
-    // its chain to the seat.
+    // its chain to the seat. Between a host reclaim and the host's next
+    // seats report the list is the one from before the reclaim, for this
+    // prune only (it authorizes nobody).
     const prune_now = Date.now();
     const keep_tokens = new Set();
-    if (Array.isArray(this.r.seated_jids)) {
-      const seated = new Set(this.r.seated_jids.map(String));
-      const roots = this.seated_roots();
+    const seat_list = this.r.seated_jids || this.r.seated_before;
+    if (Array.isArray(seat_list)) {
+      const seated = new Set(seat_list.map(String));
+      const roots = this.roots_of(seat_list);
       const by_root = {};
       for (const k of Object.keys(this.r.jids).sort((a, b) => Number(b) - Number(a))) {
         const root = this.root_of(k);
@@ -1444,7 +1450,8 @@ export class Room {
         by_root[root] = (by_root[root] || 0) + 1;
         if (by_root[root] <= 4 || seated.has(k)) keep_tokens.add(k);
       }
-    } else {
+    }
+    if (!Array.isArray(this.r.seated_jids)) {
       for (const k of Object.keys(this.r.jids).sort((a, b) => Number(b) - Number(a)).slice(0, 8))
         keep_tokens.add(k);
     }
@@ -1657,6 +1664,7 @@ export class Room {
         if (this.r.seats_free !== free || !same_jids) {
           this.r.seats_free = free;
           this.r.seated_jids = next_jids;
+          if (next_jids) this.r.seated_before = null;
           await this.save();
         }
       }
