@@ -374,10 +374,6 @@ void load_preferences(bool startup) {
     // Start from struct defaults.
     g_prefs = Preferences();
     s_first_launch = false;
-    // A peek (startup false — the shot/video harnesses, the signal self-test)
-    // leaves preferences read-only for the session unless a later normal
-    // startup load or set_preferences_read_only(false) lifts it.
-    s_read_only = !startup;
 
     std::string dir = pref_dirpath();
     if (dir.empty()) return;

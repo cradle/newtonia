@@ -1,7 +1,7 @@
 # The desktop CAMERA options sub-screen — the per-player view rows
 # (SMOOTHING / ROTATION / ZOOM / SPEED ZOOM for P1..P4), which is where the
 # 16-row worst case the D9/O5 row budget was judged on lives now that the
-# flat OPTIONS list is 9 rows (options.shot).
+# flat OPTIONS list is 9 netless / 10 netplay rows (options.shot).
 #
 # options.shot's route (netless build, no save file — see its header for
 # what shifts the main-menu rows), then four `key down` past the P1..P4

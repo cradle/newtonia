@@ -308,12 +308,14 @@ void load_preferences(bool startup = true);
 bool preferences_first_launch();
 
 // Write g_prefs to disk immediately.  On web, also flushes to IndexedDB.
-// A no-op while read-only mode is active (after a load_preferences(false)
-// peek or an explicit set_preferences_read_only(true) from the shot/video
-// harnesses), so scene overrides poked into g_prefs can never leak to disk.
+// A no-op while explicit read-only mode is active (switched on by
+// set_preferences_read_only(true) in the offline shot/video harnesses), so
+// scene overrides poked into g_prefs can never leak to disk.
 void save_preferences();
 
-// Suppress (or re-enable) all writes from save_preferences().
+// Suppress (or re-enable) all writes from save_preferences(). Switched on
+// explicitly by name in the offline harnesses — load_preferences(false) itself
+// leaves saving enabled so ports that peek at startup can still save later.
 void set_preferences_read_only(bool read_only = true);
 
 // Global preferences instance.  Read/write it directly; call save_preferences()

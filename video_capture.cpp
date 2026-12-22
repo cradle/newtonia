@@ -47,6 +47,7 @@ int  s_start_ms = 0;     // skip this far in before the capture begins
 int  s_duration_ms = 0;  // 0 = until the recording runs out
 bool s_hud = true;       // in-game HUD + minimap
 bool s_chrome = false;   // REPLAY watermark / timeline / hints
+bool s_parallax = true;  // 3D parallax starfield (0 = flat z=0 plane)
 float s_zoom = 1.0f;     // view-span scale, 1 = classic (< 1 is closer)
 bool s_info_only = false;
 unsigned s_seed = 1337;  // particle/debris rolls; the shot harness's default
@@ -210,6 +211,10 @@ bool VideoCapture::init() {
   if (hud && hud[0]) s_hud = !(hud[0] == '0' && hud[1] == '\0');
   const char *chrome = SDL_getenv("NEWTONIA_VIDEO_CHROME");
   if (chrome && chrome[0]) s_chrome = !(chrome[0] == '0' && chrome[1] == '\0');
+  const char *parallax = SDL_getenv("NEWTONIA_VIDEO_PARALLAX");
+  if (parallax && parallax[0])
+    s_parallax = !(parallax[0] == '0' && parallax[1] == '\0');
+  set_preferences_read_only(true);
   const char *zoom = SDL_getenv("NEWTONIA_VIDEO_ZOOM");
   if (zoom && zoom[0]) s_zoom = (float)atof(zoom);
   if (!(s_zoom >= 0.3f && s_zoom <= 2.0f)) s_zoom = 1.0f;
@@ -323,8 +328,11 @@ State *VideoCapture::build_state() {
   // seeded from the clock. Re-seed so a re-render of the same replay is the
   // same video, and so the two passes agree (ShotScene does this too).
   srand(s_seed);
-  GLGame *g = GLGame::start_replay_playback(s_replay_path);
   set_preferences_read_only(true);
+  // Pin classic 3D parallax unless NEWTONIA_VIDEO_PARALLAX=0 asked for flat,
+  // so trailer/replay renders never drift with the machine's preferences.ini.
+  g_prefs.parallax = s_parallax;
+  GLGame *g = GLGame::start_replay_playback(s_replay_path);
   if (!g) {
     s_failed = true;
     return NULL;

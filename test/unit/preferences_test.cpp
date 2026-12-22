@@ -242,39 +242,43 @@ int main() {
     assert(g_prefs.parallax);
   }
 
-  // 10. Read-only mode (load_preferences(false) peek / ShotScene's
-  //     set_preferences_read_only): save_preferences() is suppressed at the
-  //     save boundary so temporary scene overrides (parallax off, hud_scale,
-  //     one_hand) never overwrite a player's preferences.ini when a scene
-  //     closes Options or triggers an in-game latch.
+  // 10. Explicit read-only mode (set_preferences_read_only, switched on by
+  //     ShotScene and VideoCapture): save_preferences() is suppressed at the
+  //     save boundary so temporary scene overrides never overwrite a player's
+  //     preferences.ini, while load_preferences(false) itself leaves saving
+  //     enabled for ports that peek at startup when storage is not ready yet.
   {
     std::string dir = fresh_pref_dir();
+    const std::string seeded = "parallax=1\nhud_scale=1.5000\n";
+    touch(dir + "preferences.ini", seeded.c_str());
+
+    // A bare peek does NOT disable later saves (console port invariant).
+    load_preferences(false);
+    assert(g_prefs.parallax && g_prefs.hud_scale == 1.5f);
+    g_prefs.parallax = false;
+    save_preferences();
+    assert(contents(dir + "preferences.ini").find("parallax=0\n") != std::string::npos);
+
+    // Explicit read-only suppresses writes to both missing and existing INIs.
+    std::string ro_dir = fresh_pref_dir();
+    set_preferences_read_only(true);
     load_preferences(false);
     g_prefs.parallax = false;
     g_prefs.hud_scale = 1.75f;
     save_preferences();
-    assert(!exists(dir + "preferences.ini"));
+    assert(!exists(ro_dir + "preferences.ini"));
 
-    const std::string seeded = "parallax=1\nhud_scale=1.5000\n";
-    touch(dir + "preferences.ini", seeded.c_str());
+    touch(ro_dir + "preferences.ini", seeded.c_str());
     load_preferences(false);
     assert(g_prefs.parallax && g_prefs.hud_scale == 1.5f);
     g_prefs.parallax = false;
     g_prefs.hud_scale = 1.0f;
     save_preferences();
-    assert(contents(dir + "preferences.ini") == seeded);
+    assert(contents(ro_dir + "preferences.ini") == seeded);
 
-    // A normal startup load lifts read-only mode; explicit read-only re-latches it.
-    load_preferences();
-    assert(g_prefs.parallax && g_prefs.hud_scale == 1.5f);
-    set_preferences_read_only(true);
-    g_prefs.parallax = false;
-    g_prefs.hud_scale = 1.0f;
-    save_preferences();
-    assert(contents(dir + "preferences.ini") == seeded);
     set_preferences_read_only(false);
     save_preferences();
-    assert(contents(dir + "preferences.ini").find("parallax=0\n") != std::string::npos);
+    assert(contents(ro_dir + "preferences.ini").find("parallax=0\n") != std::string::npos);
   }
 
   std::printf("preferences_test: all checks passed\n");

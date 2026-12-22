@@ -514,7 +514,9 @@ State *ShotScene::build_state() {
   // poking the live pref is scene-scoped by construction. Set before the
   // state constructors read star_density_scale().
   if (s_scene.star_density >= 0.0f) g_prefs.star_density = s_scene.star_density;
-  if (s_scene.parallax >= 0) g_prefs.parallax = (s_scene.parallax != 0);
+  // PARALLAX: pin ON unless the scene says `parallax off`, so store shots
+  // never drift with the machine's INI (same rule as hud_size and one_hand).
+  g_prefs.parallax = s_scene.parallax >= 0 ? (s_scene.parallax != 0) : true;
   // HUD SIZE: the same scene-scoped poke. A scene without a `hud_size` line
   // renders the classic HUD whatever the machine's INI holds — the store
   // shots must not drift with the maintainer's own setting.
