@@ -15,9 +15,9 @@ works afterwards.
 
 ## Window mode: hand tests on macOS and Steam
 
-The desktop Options list has a WINDOW MODE row (FULLSCREEN / BORDERLESS /
-WINDOWED; Linux has no BORDERLESS step, see `port_display.h`), saved as
-`fullscreen` + `borderless` in the INI. The Linux path is covered headless
+The desktop Options VIDEO sub-menu has a WINDOW MODE row (FULLSCREEN /
+BORDERLESS / WINDOWED; Linux has no BORDERLESS step, see `port_display.h`),
+saved as `fullscreen` + `borderless` in the INI. The Linux path is covered headless
 (Xvfb, row and F key, the Big Picture launch), and Glenn tested the
 Windows build by hand on 2026-11-09 (all three modes, the F toggle, the
 choice kept across a restart, a FULLSCREEN 720P launch, and alt-tab out of

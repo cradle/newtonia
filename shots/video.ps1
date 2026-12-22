@@ -49,6 +49,7 @@ param(
   [int]$Crf         = 16,
   [switch]$NoAudio,
   [switch]$NoHud,
+  [switch]$NoParallax,
   [switch]$Chrome,
   [switch]$Keep,
   [switch]$Info,
@@ -114,8 +115,9 @@ $env:NEWTONIA_VIDEO_SIZE     = $Size
 $env:NEWTONIA_VIDEO_FPS      = "$Fps"
 $env:NEWTONIA_VIDEO_START_MS = "$StartMs"
 $env:NEWTONIA_VIDEO_MS       = "$DurMs"
-if ($NoHud)  { $env:NEWTONIA_VIDEO_HUD = "0" } else { $env:NEWTONIA_VIDEO_HUD = "1" }
-if ($Chrome) { $env:NEWTONIA_VIDEO_CHROME = "1" } else { $env:NEWTONIA_VIDEO_CHROME = "0" }
+if ($NoHud)      { $env:NEWTONIA_VIDEO_HUD = "0" }      else { $env:NEWTONIA_VIDEO_HUD = "1" }
+if ($NoParallax) { $env:NEWTONIA_VIDEO_PARALLAX = "0" } else { $env:NEWTONIA_VIDEO_PARALLAX = "1" }
+if ($Chrome)     { $env:NEWTONIA_VIDEO_CHROME = "1" }   else { $env:NEWTONIA_VIDEO_CHROME = "0" }
 # One stream per run - they are separate passes and the game refuses both.
 Remove-Item Env:\NEWTONIA_VIDEO -ErrorAction SilentlyContinue
 Remove-Item Env:\NEWTONIA_VIDEO_AUDIO -ErrorAction SilentlyContinue

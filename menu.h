@@ -146,6 +146,11 @@ private:
   // machinery). Opened from the options list's CAMERA row.
   void open_camera();
   void close_camera();
+  // VIDEO sub-screen (star density, parallax, HUD size, resolution, window
+  // mode). Opened from the options list's VIDEO row.
+  void open_video();
+  void close_video();
+  void rebuild_starfield();
   void adjust_active_row(int delta, bool wrap = false);
 
   int currentTime;
@@ -214,6 +219,8 @@ private:
   int  sensitivity_index_[MAX_PLAYERS] = {2, 2, 2, 2};  // per-player index into SENSITIVITY_VALUES
   int  smoothing_index_[MAX_PLAYERS]   = {1, 1, 1, 1};  // per-player index into SMOOTHING_VALUES (1=NORMAL=0.004)
   int  star_density_index_   = 4;       // index into STAR_DENSITY_MULTIPLIERS (4=full)
+  bool star_density_dirty_   = false;   // true once STAR DENSITY was stepped (preserves custom INI values otherwise)
+  int  parallax_index_       = 1;       // 0=OFF, 1=ON (Preferences::parallax)
   int  hud_size_index_       = 0;       // index into HUD_SIZE_VALUES (0=NORMAL=1.0)
   int  camera_index_[MAX_PLAYERS]      = {1, 1, 1, 1};  // per-player: 0=FIXED, 1=ROTATE
   int  friendly_fire_index_  = 0;       // 0=OFF, 1=ON (Preferences::friendly_fire)
@@ -230,6 +237,7 @@ private:
   int  speed_zoom_index_[MAX_PLAYERS]  = {1, 1, 1, 1};  // per-player index into SPEED_ZOOM_VALUES (1=SUBTLE=0.25)
   bool audio_mode_ = false;             // AUDIO sub-screen up (options_mode_ stays true under it)
   bool camera_mode_ = false;            // CAMERA sub-screen up (same nesting)
+  bool video_mode_ = false;             // VIDEO sub-screen up (same nesting)
   int  active_row_ = 0;                 // index into the current row list (options or audio)
   WrappedPoint viewpoint;
   GLStarfield *starfield;

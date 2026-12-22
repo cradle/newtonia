@@ -20,6 +20,7 @@
 //   NEWTONIA_VIDEO_MS=0                capture this much (0 = to the end)
 //   NEWTONIA_VIDEO_HUD=0               drop the in-game HUD and minimap
 //   NEWTONIA_VIDEO_CHROME=1            keep the REPLAY watermark/timeline
+//   NEWTONIA_VIDEO_PARALLAX=0          flatten stars onto the z=0 plane (default 1)
 //   NEWTONIA_VIDEO_INFO=1              log the replay's header and exit
 //
 // The video is NOT a screen recording: frame N is always exactly one frame

@@ -17,7 +17,7 @@ public:
   // by its camera distance at build time to project at the same on-screen
   // size the old fixed-pixel points had.
   GLStarfield(Point const size, float density_scale = 1.0f,
-              float camera_z = 1000.0f);
+              float camera_z = 1000.0f, bool parallax = true);
   virtual ~GLStarfield();
   GLStarfield(GLStarfield&&) = default;
 
@@ -30,6 +30,8 @@ public:
   // times the world area the z=0 plane does, so a rear-star pass culled
   // with the z=0 radius drops tiles whose deep stars are still on screen.
   static const float REAR_DEPTH;
+  float rear_depth() const { return parallax_ ? REAR_DEPTH : 0.0f; }
+  bool  has_front() const  { return parallax_; }
 
   // Draw rear stars near (cx, cy) at radially shifted positions, for the
   // invisible asteroid lensing effect.  Must be called between glPushMatrix /
@@ -55,6 +57,7 @@ private:
   static const float STAR_RADIUS_PER_DIST;
 
   float camera_z_;
+  bool  parallax_;
 
   // Cached lensed-star meshes; rebuilt only when lens position/radius changes.
   // Since the black hole is stationary this is effectively a one-time build.

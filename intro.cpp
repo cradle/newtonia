@@ -284,19 +284,23 @@ void Intro::draw() {
     }
   }
 
-  for (int x = -1; x <= 1; x++) {
-    for (int y = -1; y <= 1; y++) {
-      float tile_vp[16];
-      mat4_translate(tile_vp, pv, game->world.x()*x - focus_point.x(),
-                                  game->world.y()*y - focus_point.y(), 0.0f);
-      gles2_set_vp(tile_vp);
-      game->starfield->draw_front(focus_point);
+  if (game->starfield->has_front()) {
+    for (int x = -1; x <= 1; x++) {
+      for (int y = -1; y <= 1; y++) {
+        float tile_vp[16];
+        mat4_translate(tile_vp, pv, game->world.x()*x - focus_point.x(),
+                                    game->world.y()*y - focus_point.y(), 0.0f);
+        gles2_set_vp(tile_vp);
+        game->starfield->draw_front(focus_point);
+      }
     }
   }
 
   if (invisible_intro) {
-    gles2_set_vp(center_vp);
-    game->starfield->draw_front_stars_near(focus_point.x(), focus_point.y(), asteroids_[0]->radius);
+    if (game->starfield->has_front()) {
+      gles2_set_vp(center_vp);
+      game->starfield->draw_front_stars_near(focus_point.x(), focus_point.y(), asteroids_[0]->radius);
+    }
     GLint vp[4];
     glGetIntegerv(GL_VIEWPORT, vp);
     game->warp_pass_->capture(vp[0], vp[1], vp[2], vp[3]);

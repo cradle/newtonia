@@ -113,8 +113,10 @@ static void first_launch_defaults() {
 }
 
 static bool s_first_launch = false;
+static bool s_read_only = false;
 
 bool preferences_first_launch() { return s_first_launch; }
+void set_preferences_read_only(bool read_only) { s_read_only = read_only; }
 
 // The one named-special-key table (see special_key_name in preferences.h).
 // The HUD's key_label (glship.cpp) uppercases these same names, so a key
@@ -308,6 +310,8 @@ static void parse_line(const char *key, const char *val) {
     } else if (strcmp(key, "star_density") == 0) {
         float v = (float)atof(val);
         if (v >= 0.0f) g_prefs.star_density = v;
+    } else if (strcmp(key, "parallax") == 0) {
+        g_prefs.parallax = (val[0] == '1');
     } else if (strcmp(key, "hud_scale") == 0) {
         float v = (float)atof(val);
         if (v >= 1.0f && v <= 1.75f) g_prefs.hud_scale = v;
@@ -421,6 +425,7 @@ void load_preferences(bool startup) {
 }
 
 void save_preferences() {
+    if (s_read_only) return;
     std::string fp = pref_filepath();
     if (fp.empty()) return;
 
@@ -448,6 +453,7 @@ void save_preferences() {
     fprintf(f, "auto_record_replays=%d\n",     g_prefs.auto_record_replays ? 1 : 0);
     fprintf(f, "leaderboard_prompts=%d\n",     g_prefs.leaderboard_prompts ? 1 : 0);
     fprintf(f, "star_density=%.4f\n",           g_prefs.star_density);
+    fprintf(f, "parallax=%d\n",                 g_prefs.parallax           ? 1 : 0);
     fprintf(f, "hud_scale=%.4f\n",              g_prefs.hud_scale);
     fprintf(f, "master_volume=%.4f\n",          g_prefs.master_volume);
     fprintf(f, "music_volume=%.4f\n",           g_prefs.music_volume);

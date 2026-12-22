@@ -34,6 +34,7 @@ DURATION=0
 AUDIO=1
 HUD=1
 CHROME=0
+PARALLAX=1
 ZOOM=1
 CRF=16
 INFO=0
@@ -55,6 +56,7 @@ Options:
   --crf N         x264 quality, lower is better (default 16, visually lossless)
   --no-audio      render silent
   --no-hud        drop the in-game HUD and minimap (pure world)
+  --no-parallax   flatten stars onto the z=0 plane behind objects
   --zoom S        view-span scale: 1 = the classic view (default), below 1
                   frames closer (0.7 shows the ship ~40% bigger), up to 2
   --chrome        keep the REPLAY watermark, timeline and control hints
@@ -81,9 +83,10 @@ while [ $# -gt 0 ]; do
     --start)    START=$(to_ms "$2"); shift 2 ;;
     --duration) DURATION=$(to_ms "$2"); shift 2 ;;
     --crf)      CRF=$2; shift 2 ;;
-    --no-audio) AUDIO=0; shift ;;
-    --no-hud)   HUD=0; shift ;;
-    --chrome)   CHROME=1; shift ;;
+    --no-audio)    AUDIO=0; shift ;;
+    --no-hud)      HUD=0; shift ;;
+    --no-parallax) PARALLAX=0; shift ;;
+    --chrome)      CHROME=1; shift ;;
     --zoom)     ZOOM=$2; shift 2 ;;
     --keep)     KEEP=1; shift ;;
     --info)     INFO=1; shift ;;
@@ -136,6 +139,7 @@ COMMON=(
   NEWTONIA_VIDEO_MS="$DURATION"
   NEWTONIA_VIDEO_HUD="$HUD"
   NEWTONIA_VIDEO_CHROME="$CHROME"
+  NEWTONIA_VIDEO_PARALLAX="$PARALLAX"
   NEWTONIA_VIDEO_ZOOM="$ZOOM"
 )
 

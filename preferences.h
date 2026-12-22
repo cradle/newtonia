@@ -232,6 +232,10 @@ struct Preferences {
     int  window_width        = 800;    // last windowed resolution (desktop only)
     int  window_height       = 600;
     float star_density       = 1.0f;   // star-count multiplier; user-editable in INI
+    // 3D layered starfield (Options VIDEO -> PARALLAX): ON (default) draws the
+    // multi-depth rear + foreground star layers; OFF flattens all stars onto a
+    // single fixed plane behind game objects in render order (no front layers).
+    bool  parallax           = true;
     // HUD SIZE (Options, desktop list): a multiplier on the in-game HUD
     // text — LEVEL, score, lives, the weapons list, the countdowns and the
     // bottom hint row — for big or far-away screens (field, 2026-09-18: a
@@ -304,7 +308,15 @@ void load_preferences(bool startup = true);
 bool preferences_first_launch();
 
 // Write g_prefs to disk immediately.  On web, also flushes to IndexedDB.
+// A no-op while explicit read-only mode is active (switched on by
+// set_preferences_read_only(true) in the offline shot/video harnesses), so
+// scene overrides poked into g_prefs can never leak to disk.
 void save_preferences();
+
+// Suppress (or re-enable) all writes from save_preferences(). Switched on
+// explicitly by name in the offline harnesses — load_preferences(false) itself
+// leaves saving enabled so ports that peek at startup can still save later.
+void set_preferences_read_only(bool read_only = true);
 
 // Global preferences instance.  Read/write it directly; call save_preferences()
 // to persist changes.

@@ -63,6 +63,11 @@ static const float STAR_DENSITY_MULTIPLIERS[] = {0.1f, 0.25f, 0.5f, 0.75f, 1.0f}
 static const char* STAR_DENSITY_LABELS[] = {"MINIMAL", "SPARSE", "MEDIUM", "MANY", "FULL"};
 static const int NUM_STAR_DENSITY = 5;
 
+// Parallax starfield (Preferences::parallax, VIDEO sub-menu): ON = multi-depth
+// 3D rear + front star layers; OFF = single fixed plane behind objects.
+static const char* PARALLAX_LABELS[] = {"OFF", "ON"};
+static const int NUM_PARALLAX = 2;
+
 // HUD SIZE (Preferences::hud_scale): the in-game HUD text multiplier, for
 // big or far-away screens. Index 0 is the classic size and the FLOOR — the
 // layouts were drawn for it and nobody asked for smaller. 1.75 is the top
@@ -209,10 +214,10 @@ static bool dismiss_resolution_notice() {
 // there stays at the size the OSD was laid out for — Overlay::hud_grow
 // ignores the pref in touch mode); 15=friendly fire; 16=render resolution
 // (desktop list, NEWTONIA_PORT_RESOLUTION ports only); 18=window mode
-// (desktop list, NEWTONIA_PORT_WINDOW_MODE — the desktop entry point only). P2 rows are
+// (desktop list, NEWTONIA_PORT_WINDOW_MODE — the desktop entry point only);
+// 19=the VIDEO row, the third sub-menu opener (groups star density, parallax,
+// HUD size, resolution and window mode); 20=parallax (OFF/ON). P2 rows are
 // desktop-only — mobile (touch) shows Player 1 plus the shared options.
-// Options is desktop/controller-only today (see Menu::show_options_row),
-// so the touch list is future-proofing.
 namespace { struct OptRow { int kind; int player; const char *name; }; }
 static const OptRow OPT_ROWS_DESKTOP[] = {
   {0, 0, "P1  SENSITIVITY"},
@@ -220,14 +225,7 @@ static const OptRow OPT_ROWS_DESKTOP[] = {
   {0, 2, "P3  SENSITIVITY"},
   {0, 3, "P4  SENSITIVITY"},
   {9, 0, "CAMERA"},
-  {3, 0, "STAR  DENSITY"},
-  {14, 0, "HUD  SIZE"},
-#if defined(NEWTONIA_PORT_RESOLUTION)
-  {16, 0, "RESOLUTION"},
-#endif
-#if defined(NEWTONIA_PORT_WINDOW_MODE)
-  {18, 0, "WINDOW  MODE"},
-#endif
+  {19, 0, "VIDEO"},
   {8, 0, "AUDIO"},
   {15, 0, "FRIENDLY  FIRE"},
   {4, 0, "RECORD  REPLAYS"},
@@ -240,7 +238,7 @@ static const OptRow OPT_ROWS_TOUCH[] = {
   {12, 0, "INPUT METHOD"},
   {13, 0, "HANDEDNESS"},
   {9, 0, "CAMERA"},
-  {3, 0, "STAR DENSITY"},
+  {19, 0, "VIDEO"},
   {8, 0, "AUDIO"},
   {15, 0, "FRIENDLY FIRE"},
   {4, 0, "RECORD REPLAYS"},
@@ -299,6 +297,47 @@ static bool opt_row_hidden(const OptRow &row) {
   (void)row;
 #endif
   return false;
+}
+// The VIDEO sub-screen's rows: starfield density & parallax on every layout,
+// plus HUD size, render resolution and window mode on desktop.
+static const OptRow OPT_ROWS_VIDEO_DESKTOP[] = {
+  {3, 0, "STAR  DENSITY"},
+  {20, 0, "PARALLAX"},
+  {14, 0, "HUD  SIZE"},
+#if defined(NEWTONIA_PORT_RESOLUTION)
+  {16, 0, "RESOLUTION"},
+#endif
+#if defined(NEWTONIA_PORT_WINDOW_MODE)
+  {18, 0, "WINDOW  MODE"},
+#endif
+};
+static const OptRow OPT_ROWS_VIDEO_TOUCH[] = {
+  {3, 0, "STAR DENSITY"},
+  {20, 0, "PARALLAX"},
+};
+static int video_rows_all(const OptRow **rows) {
+  if (is_touch_mode()) {
+    *rows = OPT_ROWS_VIDEO_TOUCH;
+    return (int)(sizeof(OPT_ROWS_VIDEO_TOUCH) / sizeof(OPT_ROWS_VIDEO_TOUCH[0]));
+  }
+  *rows = OPT_ROWS_VIDEO_DESKTOP;
+  return (int)(sizeof(OPT_ROWS_VIDEO_DESKTOP) / sizeof(OPT_ROWS_VIDEO_DESKTOP[0]));
+}
+static int video_row_count() {
+  const OptRow *rows;
+  int all = video_rows_all(&rows), n = 0;
+  for (int i = 0; i < all; i++)
+    if (!opt_row_hidden(rows[i])) n++;
+  return n;
+}
+static const OptRow &video_row(int r) {
+  const OptRow *rows;
+  int all = video_rows_all(&rows);
+  for (int i = 0; i < all; i++) {
+    if (opt_row_hidden(rows[i])) continue;
+    if (r-- == 0) return rows[i];
+  }
+  return rows[all - 1];
 }
 static int opt_rows_all(const OptRow **rows) {
   if (is_touch_mode()) {
@@ -534,7 +573,8 @@ Menu::Menu() :
   viewpoint(Point(0,default_world_height/2)),
   // camera_z 0: the menu's starfield camera sits at the origin (see draw()),
   // not the game's z=1000 — the star quads size themselves by camera distance.
-  starfield(new GLStarfield(Point(default_world_width, default_world_height), star_density_scale(), 0.0f)) {
+  starfield(new GLStarfield(Point(default_world_width, default_world_height),
+                            star_density_scale(), 0.0f, g_prefs.parallax)) {
   for (int i = 0; i < MAX_PLAYERS; i++) {
     sensitivity_index_[i] = nearest_value_index(g_prefs.player_keys[i].keyboard_sensitivity,
                                                 SENSITIVITY_VALUES, NUM_SENSITIVITY);
@@ -548,6 +588,7 @@ Menu::Menu() :
   }
   star_density_index_   = nearest_value_index(g_prefs.star_density,
                                               STAR_DENSITY_MULTIPLIERS, NUM_STAR_DENSITY);
+  parallax_index_       = g_prefs.parallax ? 1 : 0;
   hud_size_index_       = nearest_value_index(g_prefs.hud_scale,
                                               HUD_SIZE_VALUES, NUM_HUD_SIZE);
   auto_record_index_    = g_prefs.auto_record_replays ? 1 : 0;
@@ -970,16 +1011,20 @@ void Menu::draw() {
         currentTime);
   } else if (options_mode_) {
     bool touch = is_touch_mode();
-    // The AUDIO and CAMERA sub-screens are the same row machinery over
+    // The AUDIO, CAMERA and VIDEO sub-screens are the same row machinery over
     // their own tables — same columns, same band, same tap zones; only the
     // heading, the row source and where BACK leads differ.
     Typer::draw_centered(0, menu_screen_heading_y(),
-                         audio_mode_ ? "AUDIO"
-                                     : camera_mode_ ? "CAMERA" : "OPTIONS",
+                         audio_mode_  ? "AUDIO"
+                         : camera_mode_ ? "CAMERA"
+                         : video_mode_  ? "VIDEO"
+                                        : "OPTIONS",
                          touch ? 30 : 26);
 
-    int n = audio_mode_ ? audio_row_count()
-          : camera_mode_ ? camera_row_count() : opt_row_count();
+    int n = audio_mode_  ? audio_row_count()
+          : camera_mode_ ? camera_row_count()
+          : video_mode_  ? video_row_count()
+                         : opt_row_count();
     // Desktop: one line per option, using the horizontal room — name on the
     // left, numbered choices in the middle, value description on the right.
     // Touch: one big tappable row per option, name left / value right (tap
@@ -1011,12 +1056,14 @@ void Menu::draw() {
               VALUE_X = 265, CURSOR_R = 457;
 
     for (int row = 0; row < n; row++) {
-      const OptRow &r = audio_mode_ ? audio_row(row)
-                      : camera_mode_ ? camera_row(row) : opt_row(row);
+      const OptRow &r = audio_mode_  ? audio_row(row)
+                      : camera_mode_ ? camera_row(row)
+                      : video_mode_  ? video_row(row)
+                                     : opt_row(row);
 
       int num_steps, cur_idx;
       int rec_override = -1;  // >=0 on the RECORD REPLAYS row when forced
-      bool opener = false;    // the AUDIO/CAMERA rows: no steps, no value — they open
+      bool opener = false;    // the AUDIO/CAMERA/VIDEO rows: no steps, no value — they open
       const char* const *lbl;
       switch (r.kind) {
         case 0: num_steps = NUM_SENSITIVITY;  cur_idx = sensitivity_index_[r.player]; lbl = SENSITIVITY_LABELS;   break;
@@ -1026,7 +1073,7 @@ void Menu::draw() {
         case 5: num_steps = NUM_LEADERBOARD;  cur_idx = leaderboard_index_;           lbl = LEADERBOARD_LABELS;   break;
         case 6: num_steps = NUM_VOLUME;       cur_idx = master_volume_index_;         lbl = VOLUME_LABELS;        break;
         case 7: num_steps = NUM_VOLUME;       cur_idx = music_volume_index_;          lbl = VOLUME_LABELS;        break;
-        case 8: case 9: num_steps = 0; cur_idx = 0; lbl = NULL; opener = true; break;
+        case 8: case 9: case 19: num_steps = 0; cur_idx = 0; lbl = NULL; opener = true; break;
         case 10: num_steps = NUM_ZOOM;        cur_idx = zoom_index_[r.player];        lbl = ZOOM_LABELS;          break;
         case 11: num_steps = NUM_SPEED_ZOOM;  cur_idx = speed_zoom_index_[r.player];  lbl = SPEED_ZOOM_LABELS;    break;
         case 12: num_steps = NUM_INPUT;       cur_idx = input_index_;                 lbl = INPUT_LABELS;         break;
@@ -1034,6 +1081,7 @@ void Menu::draw() {
         case 14: num_steps = NUM_HUD_SIZE;    cur_idx = hud_size_index_;              lbl = HUD_SIZE_LABELS;      break;
         case 15: num_steps = NUM_FRIENDLY_FIRE; cur_idx = friendly_fire_index_;       lbl = FRIENDLY_FIRE_LABELS; break;
         case 17: num_steps = NUM_VIBRATION;   cur_idx = vibration_index_;             lbl = VIBRATION_LABELS;     break;
+        case 20: num_steps = NUM_PARALLAX;    cur_idx = parallax_index_;              lbl = PARALLAX_LABELS;      break;
         // Read off the pref, not the index: a port that can't make the
         // new size puts the pref back (port_display.h), and the row follows.
         case 16: num_steps = NUM_RESOLUTION;  cur_idx = resolution_index_for(g_prefs.render_height); lbl = RESOLUTION_LABELS; break;
@@ -1124,11 +1172,11 @@ void Menu::draw() {
     }
 
 #if defined(NEWTONIA_PORT_RESOLUTION)
-    // What the RESOLUTION row is really doing, under the list: the size the
-    // port draws at, and why a 4K pick changed nothing on a screen that is
+    // What the RESOLUTION row is really doing, under the VIDEO list: the size
+    // the port draws at, and why a 4K pick changed nothing on a screen that is
     // only 1080 lines tall (Series S on a 1080p monitor, 2026-10-14: both
     // picks drew 1920x1080 and nothing on screen said so).
-    if (!touch && !audio_mode_ && !camera_mode_) {
+    if (!touch && video_mode_) {
       int rw = 0, rh = 0;
       port_render_size(&rw, &rh);
       char line[80];
@@ -1147,10 +1195,10 @@ void Menu::draw() {
     // Tappable exit on both layouts — see the replays band note above.
     // Desktop: also the selectable row after the last option (index ==
     // the row count); confirm on it closes, confirm on an option row
-    // cycles that value (matching the touch tap). On the AUDIO/CAMERA
+    // cycles that value (matching the touch tap). On the AUDIO/CAMERA/VIDEO
     // sub-screens the band backs out ONE level, to options, and says so.
     menu_exit_band().draw(
-        (audio_mode_ || camera_mode_)
+        (audio_mode_ || camera_mode_ || video_mode_)
             ? Typer::cursored("BACK TO OPTIONS", touch || active_row_ == n)
                   .c_str()
             : touch ? Typer::cursored("EXIT TO MENU", true).c_str()
@@ -1656,12 +1704,14 @@ void Menu::nav_input(unsigned char key, PadId src) {
     return;
   }
   if (options_mode_) {
-    // The AUDIO/CAMERA sub-screens share this ladder over their own row
+    // The AUDIO/CAMERA/VIDEO sub-screens share this ladder over their own row
     // counts; the only structural difference is where back leads (one
     // level up, to options) — adjust_active_row already reads the right
     // table.
-    int rows = audio_mode_ ? audio_row_count()
-             : camera_mode_ ? camera_row_count() : opt_row_count();
+    int rows = audio_mode_  ? audio_row_count()
+             : camera_mode_ ? camera_row_count()
+             : video_mode_  ? video_row_count()
+                            : opt_row_count();
     // One extra index past the rows: the BACK band (see draw).
     if (MenuSelect::move(key, active_row_, rows + 1)) {
       // moved
@@ -1672,6 +1722,7 @@ void Menu::nav_input(unsigned char key, PadId src) {
     } else if (MenuSelect::is_back(key)) {
       if (audio_mode_) close_audio();
       else if (camera_mode_) close_camera();
+      else if (video_mode_) close_video();
       else close_options();
     } else if (confirm) {
       // Confirm on the band exits; on an option row it cycles the value
@@ -1681,6 +1732,7 @@ void Menu::nav_input(unsigned char key, PadId src) {
       if (active_row_ >= rows) {
         if (audio_mode_) close_audio();
         else if (camera_mode_) close_camera();
+        else if (video_mode_) close_video();
         else close_options();
       } else {
         adjust_active_row(1, /*wrap=*/true);
@@ -1815,6 +1867,7 @@ bool Menu::back_pressed() {
   if (options_mode_) {
     if (audio_mode_) close_audio();          // one level: audio -> options
     else if (camera_mode_) close_camera();   // one level: camera -> options
+    else if (video_mode_) close_video();     // one level: video -> options
     else close_options();            // persists and returns to the menu
     return true;
   }
@@ -1896,11 +1949,14 @@ void Menu::touch_tap(float nx, float ny) {
     if (menu_exit_hit().contains(nx, ny)) {
       if (audio_mode_) close_audio();
       else if (camera_mode_) close_camera();
+      else if (video_mode_) close_video();
       else close_options();
       return;
     }
-    int rows = audio_mode_ ? audio_row_count()
-             : camera_mode_ ? camera_row_count() : opt_row_count();
+    int rows = audio_mode_  ? audio_row_count()
+             : camera_mode_ ? camera_row_count()
+             : video_mode_  ? video_row_count()
+                            : opt_row_count();
     int row = is_touch_mode()
                   ? touch_opt_row_at(ny, rows)
                   : opt_row_at(ny, rows, desk_opt_top(), desk_opt_bottom());
@@ -2183,6 +2239,29 @@ void Menu::close_camera() {
     if (opt_row(i).kind == 9) { active_row_ = i; break; }
   // Persistence rides close_options; the zoom prefs are read by pointer
   // (GLShip::set_zoom_prefs), so a live game follows close_options' write.
+}
+
+void Menu::open_video() {
+  video_mode_ = true;
+  active_row_ = 0;
+}
+
+void Menu::close_video() {
+  video_mode_ = false;
+  // Same round-trip rule as close_audio/close_camera: land on the VIDEO row.
+  active_row_ = 0;
+  for (int i = 0; i < opt_row_count(); i++)
+    if (opt_row(i).kind == 19) { active_row_ = i; break; }
+  // Live starfield/resolution/window-mode edits already took effect on step;
+  // persistence rides close_options with everything else.
+}
+
+void Menu::rebuild_starfield() {
+  delete starfield;
+  starfield = new GLStarfield(Point(default_world_width, default_world_height),
+                              star_density_scale(),
+                              0.0f /* menu camera at the origin */,
+                              parallax_index_ == 1);
 }
 
 // Build the replays list from disk (REPLAY.md R3). A readable header makes
@@ -2757,8 +2836,9 @@ void Menu::board_poll() {
 }
 
 void Menu::adjust_active_row(int delta, bool wrap) {
-  const OptRow &r = audio_mode_ ? audio_row(active_row_)
+  const OptRow &r = audio_mode_  ? audio_row(active_row_)
                   : camera_mode_ ? camera_row(active_row_)
+                  : video_mode_  ? video_row(active_row_)
                                  : opt_row(active_row_);
   int *idx, num;
   switch (r.kind) {
@@ -2777,6 +2857,9 @@ void Menu::adjust_active_row(int delta, bool wrap) {
     case 9:
       open_camera();
       return;
+    case 19:
+      open_video();
+      return;
     case 10: idx = &zoom_index_[r.player];       num = NUM_ZOOM;         break;
     case 11: idx = &speed_zoom_index_[r.player]; num = NUM_SPEED_ZOOM;   break;
     case 12: idx = &input_index_;                num = NUM_INPUT;        break;
@@ -2784,6 +2867,7 @@ void Menu::adjust_active_row(int delta, bool wrap) {
     case 14: idx = &hud_size_index_;             num = NUM_HUD_SIZE;     break;
     case 15: idx = &friendly_fire_index_;        num = NUM_FRIENDLY_FIRE; break;
     case 17: idx = &vibration_index_;            num = NUM_VIBRATION;    break;
+    case 20: idx = &parallax_index_;             num = NUM_PARALLAX;     break;
     case 16:
       resolution_index_ = resolution_index_for(g_prefs.render_height);  // the port may have put it back
       idx = &resolution_index_;                        num = NUM_RESOLUTION;   break;
@@ -2800,6 +2884,7 @@ void Menu::adjust_active_row(int delta, bool wrap) {
 #endif
     default:idx = &auto_record_index_;           num = NUM_RECORD;       break;
   }
+  const int prev = *idx;
   *idx += delta;
   if (wrap) {
     // Touch cycles round; ((v % num) + num) % num handles either direction.
@@ -2807,6 +2892,20 @@ void Menu::adjust_active_row(int delta, bool wrap) {
   } else {
     if (*idx < 0)    *idx = 0;
     if (*idx >= num) *idx = num - 1;
+  }
+  if (*idx != prev) {
+    // Live too: the menu's starfield is drifting behind the VIDEO rows right
+    // now, so rebuilding on a real change shows what STAR DENSITY and PARALLAX
+    // do without re-rolling the sky at a clamped end or overwriting a custom
+    // INI/scene star_density when only PARALLAX is toggled.
+    if (r.kind == 3) {
+      star_density_dirty_ = true;
+      g_prefs.star_density = STAR_DENSITY_MULTIPLIERS[star_density_index_];
+      rebuild_starfield();
+    } else if (r.kind == 20) {
+      g_prefs.parallax = (parallax_index_ == 1);
+      rebuild_starfield();
+    }
   }
   if (r.kind == 6 || r.kind == 7) {
     // Volumes apply LIVE, not on close: the menu music is playing right
@@ -2847,6 +2946,7 @@ void Menu::adjust_active_row(int delta, bool wrap) {
 void Menu::close_options() {
   audio_mode_ = false;   // safety: closing options closes its sub-screens too
   camera_mode_ = false;
+  video_mode_ = false;
   for (int i = 0; i < MAX_PLAYERS; i++) {
     g_prefs.player_keys[i].keyboard_sensitivity = SENSITIVITY_VALUES[sensitivity_index_[i]];
     g_prefs.player_keys[i].camera_smoothing     = SMOOTHING_VALUES[smoothing_index_[i]];
@@ -2854,7 +2954,9 @@ void Menu::close_options() {
     g_prefs.player_keys[i].camera_zoom          = ZOOM_VALUES[zoom_index_[i]];
     g_prefs.player_keys[i].speed_zoom           = SPEED_ZOOM_VALUES[speed_zoom_index_[i]];
   }
-  g_prefs.star_density                 = STAR_DENSITY_MULTIPLIERS[star_density_index_];
+  if (star_density_dirty_)
+    g_prefs.star_density               = STAR_DENSITY_MULTIPLIERS[star_density_index_];
+  g_prefs.parallax                     = (parallax_index_ == 1);
   g_prefs.hud_scale                    = HUD_SIZE_VALUES[hud_size_index_];
   g_prefs.auto_record_replays          = (auto_record_index_ == 1);
   g_prefs.friendly_fire                = (friendly_fire_index_ == 1);
@@ -2869,10 +2971,6 @@ void Menu::close_options() {
   // the layout re-run and the web OSD hand-off, also what the in-game
   // TOUCH CONTROLS card's option bands call.
   touch_layout_prefs_changed();
-  delete starfield;
-  starfield = new GLStarfield(Point(default_world_width, default_world_height),
-                              STAR_DENSITY_MULTIPLIERS[star_density_index_],
-                              0.0f /* menu camera at the origin */);
   options_mode_ = false;
 }
 

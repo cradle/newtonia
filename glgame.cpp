@@ -300,7 +300,7 @@ GLGame::GLGame(PadId controller, bool allow_dev_players, bool tutorial) :
   // ask us how far away they happened. Dropped again in the destructor.
   WorldSound::set_listener(glgame_world_volume, this);
 
-  starfield = new GLStarfield(world, star_density_scale());
+  starfield = new GLStarfield(world, star_density_scale(), 1000.0f, g_prefs.parallax);
   warp_pass_ = new WarpPass();
 
   time_until_next_step = 0;
@@ -324,7 +324,7 @@ GLGame::GLGame(PadId controller, bool allow_dev_players, bool tutorial) :
       grid = Grid(world, Point(Asteroid::max_radius*2, Asteroid::max_radius*2));
       WrappedPoint::set_boundaries(world);
       delete starfield;
-      starfield = new GLStarfield(world, star_density_scale());
+      starfield = new GLStarfield(world, star_density_scale(), 1000.0f, g_prefs.parallax);
       std::cout << "DEV: starting at generation " << generation << std::endl;
     }
   }
@@ -893,7 +893,7 @@ GLGame::GLGame(const Save::GameState &save, PadId controller) :
   // how far away they happened.
   WorldSound::set_listener(glgame_world_volume, this);
 
-  starfield = new GLStarfield(world, star_density_scale());
+  starfield = new GLStarfield(world, star_density_scale(), 1000.0f, g_prefs.parallax);
 
   time_until_next_step = 0;
   num_frames = 0;
@@ -9018,7 +9018,7 @@ void GLGame::net_apply_state(const Save::GameState &s) {
     grid = Grid(world, Point(Asteroid::max_radius * 2, Asteroid::max_radius * 2));
     WrappedPoint::set_boundaries(world);
     delete starfield;
-    starfield = new GLStarfield(world, star_density_scale());
+    starfield = new GLStarfield(world, star_density_scale(), 1000.0f, g_prefs.parallax);
     while (!objects->empty()) { delete objects->back(); objects->pop_back(); }
     while (!dead_objects->empty()) { delete dead_objects->back(); dead_objects->pop_back(); }
     Asteroid::num_killable = 0;
@@ -10696,7 +10696,7 @@ void GLGame::tick(int delta) {
         station->reset();
       }
       delete starfield;
-      starfield = new GLStarfield(world, star_density_scale());
+      starfield = new GLStarfield(world, star_density_scale(), 1000.0f, g_prefs.parallax);
       WrappedPoint::set_boundaries(world);
       while(!objects->empty()) {
         delete objects->back();
@@ -12713,7 +12713,7 @@ void GLGame::draw_perspective(GLShip *glship) const {
   // the wrap boundaries (field, 2026-08-30). The front layers are CLOSER
   // than z=0, so for them (and the objects pass) the plain radius stays
   // conservative.
-  float rear_scale = (1000.0f + GLStarfield::REAR_DEPTH) / 1000.0f;
+  float rear_scale = (1000.0f + starfield->rear_depth()) / 1000.0f;
   float rear_cull_r2 = cull_r2 * rear_scale * rear_scale;
 
   // The widened radius is only half the rear-pass fix: at gen-0 world sizes
@@ -12835,59 +12835,62 @@ void GLGame::draw_perspective(GLShip *glship) const {
     }
   }
   perf_objs_pc_ += SDL_GetPerformanceCounter() - pc0;
-  pc0 = SDL_GetPerformanceCounter();
-  for(int x = -span_x; x <= span_x; x++) {
-    for(int y = -span_y; y <= span_y; y++) {
-      float smin_x = world.x()*x - position.x();
-      float smax_x = smin_x + world.x();
-      float smin_y = world.y()*y - position.y();
-      float smax_y = smin_y + world.y();
-      float snx = (smin_x > 0) ? smin_x : (smax_x < 0) ? -smax_x : 0;
-      float sny = (smin_y > 0) ? smin_y : (smax_y < 0) ? -smax_y : 0;
-      if (snx*snx + sny*sny > cull_r2) continue;
+  if (starfield->has_front()) {
+    pc0 = SDL_GetPerformanceCounter();
+    for(int x = -span_x; x <= span_x; x++) {
+      for(int y = -span_y; y <= span_y; y++) {
+        float smin_x = world.x()*x - position.x();
+        float smax_x = smin_x + world.x();
+        float smin_y = world.y()*y - position.y();
+        float smax_y = smin_y + world.y();
+        float snx = (smin_x > 0) ? smin_x : (smax_x < 0) ? -smax_x : 0;
+        float sny = (smin_y > 0) ? smin_y : (smax_y < 0) ? -smax_y : 0;
+        if (snx*snx + sny*sny > cull_r2) continue;
 
-      float tile_vp[16];
-      mat4_rotate_z(tile_vp, base_pv, direction);
-      mat4_translate(tile_vp, tile_vp, world.x()*x - position.x(), world.y()*y - position.y(), 0.0f);
-      gles2_set_vp(tile_vp);
-      starfield->draw_front(position);
-    }
-  }
-  perf_stars_pc_ += SDL_GetPerformanceCounter() - pc0;
-
-  // --- Front star lensing (same void + shift, applied after front stars) ---
-  lens_t0 = SDL_GetTicks();
-  for(int x = -span_x; x <= span_x; x++) {
-    for(int y = -span_y; y <= span_y; y++) {
-      float smin_x = world.x()*x - position.x();
-      float smax_x = smin_x + world.x();
-      float smin_y = world.y()*y - position.y();
-      float smax_y = smin_y + world.y();
-      float snx = (smin_x > 0) ? smin_x : (smax_x < 0) ? -smax_x : 0;
-      float sny = (smin_y > 0) ? smin_y : (smax_y < 0) ? -smax_y : 0;
-      if (snx*snx + sny*sny > cull_r2) continue;
-
-      float tile_vp[16];
-      mat4_rotate_z(tile_vp, base_pv, direction);
-      mat4_translate(tile_vp, tile_vp, world.x()*x - position.x(), world.y()*y - position.y(), 0.0f);
-      gles2_set_vp(tile_vp);
-
-      for(list<Asteroid*>::const_iterator it = objects->begin(); it != objects->end(); ++it) {
-        Asteroid const *a = *it;
-        if (!a->invisible || !a->alive) continue;
-
-        float ax = a->position.x() + a->net_pose_err.x();
-        float ay = a->position.y() + a->net_pose_err.y();
-        float rel_x = ax + world.x()*x - position.x();
-        float rel_y = ay + world.y()*y - position.y();
-        float reach = cull_r + a->radius;
-        if (rel_x*rel_x + rel_y*rel_y > reach*reach) continue;
-        // No black mask here — draw_batch already renders the invisible asteroid
-        // fill behind visible asteroids. Drawing it again after game objects would
-        // overdraw visible asteroids on top of invisible ones.
-        starfield->draw_front_stars_near(ax, ay, a->radius);
+        float tile_vp[16];
+        mat4_rotate_z(tile_vp, base_pv, direction);
+        mat4_translate(tile_vp, tile_vp, world.x()*x - position.x(), world.y()*y - position.y(), 0.0f);
+        gles2_set_vp(tile_vp);
+        starfield->draw_front(position);
       }
     }
+    perf_stars_pc_ += SDL_GetPerformanceCounter() - pc0;
+
+    // --- Front star lensing (same void + shift, applied after front stars) ---
+    lens_t0 = SDL_GetTicks();
+    for(int x = -span_x; x <= span_x; x++) {
+      for(int y = -span_y; y <= span_y; y++) {
+        float smin_x = world.x()*x - position.x();
+        float smax_x = smin_x + world.x();
+        float smin_y = world.y()*y - position.y();
+        float smax_y = smin_y + world.y();
+        float snx = (smin_x > 0) ? smin_x : (smax_x < 0) ? -smax_x : 0;
+        float sny = (smin_y > 0) ? smin_y : (smax_y < 0) ? -smax_y : 0;
+        if (snx*snx + sny*sny > cull_r2) continue;
+
+        float tile_vp[16];
+        mat4_rotate_z(tile_vp, base_pv, direction);
+        mat4_translate(tile_vp, tile_vp, world.x()*x - position.x(), world.y()*y - position.y(), 0.0f);
+        gles2_set_vp(tile_vp);
+
+        for(list<Asteroid*>::const_iterator it = objects->begin(); it != objects->end(); ++it) {
+          Asteroid const *a = *it;
+          if (!a->invisible || !a->alive) continue;
+
+          float ax = a->position.x() + a->net_pose_err.x();
+          float ay = a->position.y() + a->net_pose_err.y();
+          float rel_x = ax + world.x()*x - position.x();
+          float rel_y = ay + world.y()*y - position.y();
+          float reach = cull_r + a->radius;
+          if (rel_x*rel_x + rel_y*rel_y > reach*reach) continue;
+          // No black mask here — draw_batch already renders the invisible asteroid
+          // fill behind visible asteroids. Drawing it again after game objects would
+          // overdraw visible asteroids on top of invisible ones.
+          starfield->draw_front_stars_near(ax, ay, a->radius);
+        }
+      }
+    }
+    lens_frame_ms += SDL_GetTicks() - lens_t0;
   }
 
   // --- Warp pass: distort the contents of each invisible asteroid ---
@@ -12895,6 +12898,7 @@ void GLGame::draw_perspective(GLShip *glship) const {
   // rear lens loop) — merely existing somewhere in the world must not cost
   // the full-viewport texture copy every frame.
   if (lens_on_screen) {
+    lens_t0 = SDL_GetTicks();
     // Snapshot the current viewport (stars + game objects) into the warp texture.
     GLint vp[4];
     glGetIntegerv(GL_VIEWPORT, vp);
@@ -12931,8 +12935,8 @@ void GLGame::draw_perspective(GLShip *glship) const {
       }
     }
     gles2_set_vp(base_pv);
+    lens_frame_ms += SDL_GetTicks() - lens_t0;
   }
-  lens_frame_ms += SDL_GetTicks() - lens_t0;
   perf_lens_ms_ += lens_frame_ms;
   if (lens_frame_ms > perf_lens_max_) perf_lens_max_ = lens_frame_ms;
 }

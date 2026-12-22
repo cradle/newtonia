@@ -456,7 +456,8 @@ NetLobby::NetLobby()
       currentTime(0),
       viewpoint(Point(0, WORLD_H / 2)),
       // camera_z 0: same menu-style origin camera as Menu::draw().
-      starfield(new GLStarfield(Point(WORLD_W, WORLD_H), star_density_scale(), 0.0f)) {
+      starfield(new GLStarfield(Point(WORLD_W, WORLD_H), star_density_scale(),
+                                0.0f, g_prefs.parallax)) {
   // A controller plugged in before the lobby opened (Steam Deck: always)
   // gets the picker/hints immediately, not only after the first press.
   // Not on web: browsers report phantom gamepad slots (Chrome's

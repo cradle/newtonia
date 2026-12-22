@@ -224,6 +224,63 @@ int main() {
     assert(!g_prefs.fullscreen && g_prefs.borderless);
   }
 
+  // 9. The VIDEO sub-menu's PARALLAX row: ON by default (and for pre-key
+  //    INIs), round-trips OFF and ON through preferences.ini.
+  {
+    std::string dir = fresh_pref_dir();
+    touch(dir + "preferences.ini", "star_density=0.50\n");
+    load_preferences();
+    assert(g_prefs.parallax);
+    g_prefs.parallax = false;
+    save_preferences();
+    assert(contents(dir + "preferences.ini").find("parallax=0\n") != std::string::npos);
+    load_preferences();
+    assert(!g_prefs.parallax);
+    g_prefs.parallax = true;
+    save_preferences();
+    load_preferences();
+    assert(g_prefs.parallax);
+  }
+
+  // 10. Explicit read-only mode (set_preferences_read_only, switched on by
+  //     ShotScene and VideoCapture): save_preferences() is suppressed at the
+  //     save boundary so temporary scene overrides never overwrite a player's
+  //     preferences.ini, while load_preferences(false) itself leaves saving
+  //     enabled for ports that peek at startup when storage is not ready yet.
+  {
+    std::string dir = fresh_pref_dir();
+    const std::string seeded = "parallax=1\nhud_scale=1.5000\n";
+    touch(dir + "preferences.ini", seeded.c_str());
+
+    // A bare peek does NOT disable later saves (console port invariant).
+    load_preferences(false);
+    assert(g_prefs.parallax && g_prefs.hud_scale == 1.5f);
+    g_prefs.parallax = false;
+    save_preferences();
+    assert(contents(dir + "preferences.ini").find("parallax=0\n") != std::string::npos);
+
+    // Explicit read-only suppresses writes to both missing and existing INIs.
+    std::string ro_dir = fresh_pref_dir();
+    set_preferences_read_only(true);
+    load_preferences(false);
+    g_prefs.parallax = false;
+    g_prefs.hud_scale = 1.75f;
+    save_preferences();
+    assert(!exists(ro_dir + "preferences.ini"));
+
+    touch(ro_dir + "preferences.ini", seeded.c_str());
+    load_preferences(false);
+    assert(g_prefs.parallax && g_prefs.hud_scale == 1.5f);
+    g_prefs.parallax = false;
+    g_prefs.hud_scale = 1.0f;
+    save_preferences();
+    assert(contents(ro_dir + "preferences.ini") == seeded);
+
+    set_preferences_read_only(false);
+    save_preferences();
+    assert(contents(ro_dir + "preferences.ini").find("parallax=0\n") != std::string::npos);
+  }
+
   std::printf("preferences_test: all checks passed\n");
   return 0;
 }

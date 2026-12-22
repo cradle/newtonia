@@ -86,6 +86,8 @@ clear                  # empty the generated world (asteroids, hazards,
 hud off                # hide the HUD and minimap
 stars 0.15             # starfield density 0..1, overriding the preference
                        #   (shot mode never writes preferences back; 0 = none)
+parallax off           # starfield parallax on|off, overriding the preference
+                       #   (off flattens stars onto the single fixed plane)
 hud_size 1.75          # the HUD SIZE option (Preferences::hud_scale, 1..1.75):
                        #   the in-game HUD text multiplier; without the
                        #   line a shot renders the classic HUD whatever
@@ -168,7 +170,7 @@ Notes:
 |-------|-------|
 | `hero.shot` | Composed asteroid field + title captions |
 | `menu.shot` | Main menu (attract dismissed via `key enter`) |
-| `options.shot` | The desktop OPTIONS list, for legibility checks when a row is added. `key`s through the menu, so it assumes the netless build's row order — see the note in the scene before rendering it against a netplay build |
+| `options.shot` | The desktop OPTIONS list (plus `camera.shot`, `video.shot`, `audio.shot` for its three sub-screens), for legibility checks when a row is added. `key`s through the menu, so it assumes the netless build's row order — see the note in the scene before rendering it against a netplay build |
 | `hudsize.shot` | `steam1_level1` with the HUD SIZE option at LARGEST (`hud_size 1.75`): the enlarged 1P HUD rows, for checking they keep clear of each other |
 | `specials.shot` | Labelled reference card of the special asteroid types |
 | `hazards.shot` | Pulsar, comet, seeker and a black hole, HUD off |
@@ -231,9 +233,10 @@ the harness skips ahead **without rendering**, so trimming makes the
 render shorter rather than throwing frames away afterwards.
 
 Defaults worth knowing: 1920x1080 at 60 fps, the in-game HUD ON (a store
-video usually wants the score and lives) and the REPLAY watermark,
-timeline and control hints OFF — `--chrome` puts them back, `--no-hud`
-takes the HUD and minimap away too.
+video usually wants the score and lives), 3D starfield parallax ON, and
+the REPLAY watermark, timeline and control hints OFF — `--chrome` puts
+them back, `--no-hud` takes the HUD and minimap away too, and
+`--no-parallax` flattens stars onto the `z = 0` plane behind objects.
 
 **This is a render, not a screen recording.** Frame N is always exactly
 one frame time after frame N-1, whatever the machine managed, so a slow
@@ -283,8 +286,8 @@ video, and a master should not be the place quality is saved.
 frames through a fifo, and MSYS2's fifos are emulated for MSYS2-linked
 programs — a native `newtonia.exe` cannot open one, so that script cannot work
 there however it is invoked. The PowerShell twin takes the same options
-(`-Replay`, `-Start`, `-Duration`, `-Size`, `-Crf`, `-NoHud`, `-Chrome`,
-`-Info`), downloads a leaderboard `season/run_id` for you, and uses
+(`-Replay`, `-Start`, `-Duration`, `-Size`, `-Crf`, `-NoHud`, `-NoParallax`,
+`-Chrome`, `-Info`), downloads a leaderboard `season/run_id` for you, and uses
 `NEWTONIA_VIDEO=-` — frames on stdout, piped to ffmpeg **through cmd**,
 because a PowerShell pipeline decodes bytes as text and would destroy them.
 It also runs the two passes one after the other rather than together: the
@@ -307,7 +310,7 @@ Rendering locally costs no quota at all, so that is the habit worth having.
 Direct control, if you'd rather not use the script — `NEWTONIA_VIDEO`
 (rgb24 frame stream; a fifo works, and `-` means stdout), `NEWTONIA_VIDEO_AUDIO` (s16 mix; the
 other pass), `NEWTONIA_VIDEO_REPLAY`, `_SIZE`, `_FPS`, `_START_MS`,
-`_MS`, `_HUD`, `_CHROME`, `_SEED`, `_INFO`. Full notes in
+`_MS`, `_HUD`, `_CHROME`, `_PARALLAX`, `_ZOOM`, `_SEED`, `_INFO`. Full notes in
 `video_capture.h`.
 
 Like shot mode, a capture touches no player data: no Steam, no
