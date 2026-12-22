@@ -101,3 +101,4 @@ signal/.wrangler*/
 
 # Screenshot harness output (shots/run.sh); approved renders are force-added
 shots/out/
+icon.res

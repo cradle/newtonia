@@ -17,6 +17,13 @@ else ifneq (,$(findstring _NT,$(UNAME)))
   LIBS = -static $(shell pkg-config --libs --static sdl2 SDL2_mixer freeglut) \
          -lopengl32 -lglu32
   ALL_SRCS := $(filter-out $(ANDROID_SRCS),$(wildcard *.cpp) $(wildcard */*.cpp))
+  # The icon, application manifest and VERSIONINFO (icon.rc), linked into
+  # the exe as the two Windows workflows do. An unsigned MinGW-static exe
+  # without them is what Defender's machine-learning check quarantines
+  # (Trojan:Win32/Bearfoos.A!ml: a hand build made with this Makefile,
+  # 2026-12-22, on its first run with a room open; CI exes, which carry
+  # them, ran unflagged on the same PC that night).
+  WIN_RES = icon.res
 else
   # -lXi: the XInput2 touchscreen listener in glut.cpp (Steam Deck touch).
   LIBS = -lglut -lGL -lGLU -lX11 -lXi $(SDL2_LIBS)
@@ -268,8 +275,11 @@ ifeq ($(NETPLAY),1)
 	cp $(NETPLAY_PREFIX)/lib/libdatachannel.*.dylib Newtonia.app/Contents/Frameworks/
 endif
 
-newtonia: $(OBJFILES)
-	$(CC) -o newtonia $(OBJFILES) $(LIBS)
+newtonia: $(OBJFILES) $(WIN_RES)
+	$(CC) -o newtonia $(OBJFILES) $(WIN_RES) $(LIBS)
+
+icon.res: icon.rc spaceship.ico newtonia.exe.manifest
+	windres icon.rc -O coff -o icon.res
 
 # Linux/GNU ld: reuse the real engine objects with a windowless test entry.
 .PHONY: test-shield-empty
@@ -294,7 +304,7 @@ test-camera-stick: $(OBJFILES)
 	SDL_AUDIODRIVER=dummy "$$out/camera_stick_test"
 
 clean:
-	rm -rf $(OBJFILES) $(DEPFILES) newtonia newtonia.exe newtonia-arm64 newtonia-x86_64 flavor.stamp
+	rm -rf $(OBJFILES) $(DEPFILES) newtonia newtonia.exe newtonia-arm64 newtonia-x86_64 flavor.stamp icon.res
 
 # ============================================================
 # Web / Emscripten target
@@ -605,8 +615,8 @@ ifeq ($(UNAME), Darwin)
 	install_name_tool -id @loader_path/libsteam_api.dylib $@
 endif
 
-newtonia-steam: $(STEAM_OBJFILES) $(STEAM_RUNTIME)
-	$(CC) -o $@ $(STEAM_OBJFILES) $(STEAM_LINK) $(LIBS)
+newtonia-steam: $(STEAM_OBJFILES) $(STEAM_RUNTIME) $(WIN_RES)
+	$(CC) -o $@ $(STEAM_OBJFILES) $(WIN_RES) $(STEAM_LINK) $(LIBS)
 
 steam_appid.txt:
 	echo $(STEAM_APPID) > $@
