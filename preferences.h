@@ -232,6 +232,10 @@ struct Preferences {
     int  window_width        = 800;    // last windowed resolution (desktop only)
     int  window_height       = 600;
     float star_density       = 1.0f;   // star-count multiplier; user-editable in INI
+    // 3D layered starfield (Options VIDEO -> PARALLAX): ON (default) draws the
+    // multi-depth rear + foreground star layers; OFF flattens all stars onto a
+    // single fixed plane behind game objects in render order (no front layers).
+    bool  parallax           = true;
     // HUD SIZE (Options, desktop list): a multiplier on the in-game HUD
     // text — LEVEL, score, lives, the weapons list, the countdowns and the
     // bottom hint row — for big or far-away screens (field, 2026-09-18: a

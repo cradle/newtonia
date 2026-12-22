@@ -224,6 +224,24 @@ int main() {
     assert(!g_prefs.fullscreen && g_prefs.borderless);
   }
 
+  // 9. The VIDEO sub-menu's PARALLAX row: ON by default (and for pre-key
+  //    INIs), round-trips OFF and ON through preferences.ini.
+  {
+    std::string dir = fresh_pref_dir();
+    touch(dir + "preferences.ini", "star_density=0.50\n");
+    load_preferences();
+    assert(g_prefs.parallax);
+    g_prefs.parallax = false;
+    save_preferences();
+    assert(contents(dir + "preferences.ini").find("parallax=0\n") != std::string::npos);
+    load_preferences();
+    assert(!g_prefs.parallax);
+    g_prefs.parallax = true;
+    save_preferences();
+    load_preferences();
+    assert(g_prefs.parallax);
+  }
+
   std::printf("preferences_test: all checks passed\n");
   return 0;
 }

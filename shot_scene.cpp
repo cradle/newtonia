@@ -69,6 +69,7 @@ struct Scene {
   bool hud = true;
   bool no_ship = false;  // hold every player unspawned: pure-scenery shots
   float star_density = -1;  // `stars`: overrides the preference; -1 = keep
+  int   parallax = -1;      // `parallax on|off`: overrides the preference; -1 = keep
   float hud_scale = -1;     // `hud_size`: the HUD SIZE pref (1..1.75); -1 = classic
   // `one_hand [left|centre|right]`: the ONE HAND touch input method (and
   // its HANDEDNESS) for touch-layout shots under NEWTONIA_FORCE_TOUCH.
@@ -187,6 +188,11 @@ bool parse_scene_file(const char *path) {
       if (!(in >> s_scene.star_density) || s_scene.star_density < 0.0f ||
           s_scene.star_density > 1.0f)
         return parse_error(line_no, line, "stars wants 0..1 (density scale)");
+    } else if (cmd == "parallax") {
+      std::string v;  in >> v;
+      if (v == "on")       s_scene.parallax = 1;
+      else if (v == "off") s_scene.parallax = 0;
+      else return parse_error(line_no, line, "parallax wants on|off");
     } else if (cmd == "hud_size") {
       if (!(in >> s_scene.hud_scale) || s_scene.hud_scale < 1.0f ||
           s_scene.hud_scale > 1.75f)
@@ -504,6 +510,7 @@ State *ShotScene::build_state() {
   // poking the live pref is scene-scoped by construction. Set before the
   // state constructors read star_density_scale().
   if (s_scene.star_density >= 0.0f) g_prefs.star_density = s_scene.star_density;
+  if (s_scene.parallax >= 0) g_prefs.parallax = (s_scene.parallax != 0);
   // HUD SIZE: the same scene-scoped poke. A scene without a `hud_size` line
   // renders the classic HUD whatever the machine's INI holds — the store
   // shots must not drift with the maintainer's own setting.

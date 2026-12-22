@@ -33,9 +33,50 @@ const float GLStarfield::STAR_RADIUS_PER_DIST = 0.003f;
 // instead of the build and draw cost growing without limit.
 static const int MAX_STARS_PER_LAYER = 4096;
 
-GLStarfield::GLStarfield(Point const size, float density_scale, float camera_z)
-    : camera_z_(camera_z) {
+GLStarfield::GLStarfield(Point const size, float density_scale, float camera_z,
+                         bool parallax)
+    : camera_z_(camera_z), parallax_(parallax) {
   int total = NUM_REAR_LAYERS + 1 + NUM_FRONT_LAYERS;
+  int num_stars = (int)(size.x()*size.y()*STAR_DENSITY*density_scale);
+  if (num_stars > MAX_STARS_PER_LAYER) num_stars = MAX_STARS_PER_LAYER;
+
+  if (!parallax_) {
+    // Fixed-plane mode (Options VIDEO -> PARALLAX OFF): flatten every visible
+    // layer onto a single plane 1000 units ahead of camera_z_ (z=0 in-game,
+    // sitting with the other objects and drawn behind them in render order;
+    // z=-1000 in the menu/lobby). Consume the exact same rand() sequence as
+    // the layered build so fixed seeds produce identical world state.
+    const float plane_z = camera_z_ - 1000.0f;
+    const float dist = camera_z_ - plane_z;
+    const float star_r = STAR_RADIUS_PER_DIST * (dist > 0.0f ? dist : 0.0f);
+    MeshBuilder mb;
+    mb.begin(GL_TRIANGLES);
+    for (int i = 0; i < total; i++) {
+      float layer_z = (float)((i - NUM_REAR_LAYERS) * 100);
+      bool visible_layer = (camera_z_ - layer_z) > 0.0f;
+      for (int j = 0; j < num_stars; j++) {
+        int red = rand() % 100;
+        int green = red > 0 ? rand() % red : 0;
+        float r_f = red / 100.0f;
+        float g_f = green / 100.0f;
+        float b_f = rand() % 100 / 100.0f;
+        float a_f = rand() % 40 / 100.0f + 0.6f;
+        float x_f = (float)(rand() % (int)size.x());
+        float y_f = (float)(rand() % (int)size.y());
+        if (visible_layer) {
+          mb.color(r_f, g_f, b_f, a_f);
+          mb.dot(x_f, y_f, star_r, plane_z);
+          rear_stars.push_back({x_f, y_f, plane_z, r_f, g_f, b_f, a_f});
+        }
+      }
+    }
+    mb.end();
+    layer_meshes.resize(1);
+    layer_meshes[0] = new Mesh();
+    layer_meshes[0]->upload(mb);
+    return;
+  }
+
   layer_meshes.resize(total);
 
   int red, green;
@@ -49,8 +90,6 @@ GLStarfield::GLStarfield(Point const size, float density_scale, float camera_z)
     float dist = camera_z_ - z_f;
     float star_r = STAR_RADIUS_PER_DIST * (dist > 0.0f ? dist : 0.0f);
 
-    int num_stars = (int)(size.x()*size.y()*STAR_DENSITY*density_scale);
-    if (num_stars > MAX_STARS_PER_LAYER) num_stars = MAX_STARS_PER_LAYER;
     for(int j = 0; j < num_stars; j++) {
       red = rand()%100;
       green = red > 0 ? rand()%red : 0;
@@ -80,6 +119,10 @@ GLStarfield::~GLStarfield() {
 }
 
 void GLStarfield::draw_rear(Point const viewpoint) const {
+  if (!parallax_) {
+    layer_meshes[0]->draw();
+    return;
+  }
   for(int i = 0; i < NUM_REAR_LAYERS; i++) {
     layer_meshes[i]->draw();
   }
@@ -87,6 +130,7 @@ void GLStarfield::draw_rear(Point const viewpoint) const {
 }
 
 void GLStarfield::draw_front(Point const viewpoint) const {
+  if (!parallax_) return;
   for(int i = 0; i < NUM_FRONT_LAYERS; i++) {
     layer_meshes[NUM_REAR_LAYERS + 1 + i]->draw();
   }
