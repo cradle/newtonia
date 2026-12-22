@@ -34,6 +34,7 @@
 #include "net_signal.h"
 #include "net_room_lookup.h"
 #include "net_room_members.h"
+#include "net_stale_gate.h"
 #include "view/tap_band.h"
 #include <SDL.h>
 #include <list>
@@ -1043,7 +1044,9 @@ private:
   // (Glenn: continuous "dropped stale delta (~200 ms behind)").
   int net_est_anchor_host_ = -1;   // host clock at the last accepted apply
   int net_est_anchor_local_ = -1;  // our current_time at that moment
-  int net_stale_streak_ = 0;       // consecutive stale drops (see hatch)
+  // Which items the estimate calls stale, and the hatch for an estimate
+  // that is itself wrong (net_stale_gate.h).
+  NetStaleGate net_stale_gate_;
   // Client anti-flicker for limited-ammo primaries (Beam/Lance/Shock/GodMode):
   // the client fires locally and decrements ammo instantly, but the host's
   // 10 Hz snapshot lags ~1 RTT and would restore the pre-fire (higher) count

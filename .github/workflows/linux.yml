@@ -118,6 +118,11 @@ jobs:
           g++ -std=c++11 -Wall -I. test/unit/room_members_test.cpp net_room_members.cpp -o /tmp/room_members_test
           /tmp/room_members_test
 
+      - name: Stale update gate unit test
+        run: |
+          g++ -std=c++11 -Wall -I. test/unit/net_stale_gate_test.cpp -o /tmp/net_stale_gate_test
+          /tmp/net_stale_gate_test
+
       - name: Invite seam unit test
         run: |
           g++ -std=c++11 -Wall -I. test/unit/invites_test.cpp invites.cpp -o /tmp/invites_test
