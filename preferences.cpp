@@ -113,8 +113,10 @@ static void first_launch_defaults() {
 }
 
 static bool s_first_launch = false;
+static bool s_read_only = false;
 
 bool preferences_first_launch() { return s_first_launch; }
+void set_preferences_read_only(bool read_only) { s_read_only = read_only; }
 
 // The one named-special-key table (see special_key_name in preferences.h).
 // The HUD's key_label (glship.cpp) uppercases these same names, so a key
@@ -372,6 +374,10 @@ void load_preferences(bool startup) {
     // Start from struct defaults.
     g_prefs = Preferences();
     s_first_launch = false;
+    // A peek (startup false — the shot/video harnesses, the signal self-test)
+    // leaves preferences read-only for the session unless a later normal
+    // startup load or set_preferences_read_only(false) lifts it.
+    s_read_only = !startup;
 
     std::string dir = pref_dirpath();
     if (dir.empty()) return;
@@ -423,6 +429,7 @@ void load_preferences(bool startup) {
 }
 
 void save_preferences() {
+    if (s_read_only) return;
     std::string fp = pref_filepath();
     if (fp.empty()) return;
 

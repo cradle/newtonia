@@ -11,6 +11,8 @@
 #include "achievements.h"
 #include "stats.h"
 #include "port_display.h"
+#include "menu.h"
+#include "shot_scene.h"
 #include <SDL.h>
 #include <SDL_mixer.h>
 #include <cassert>
@@ -298,6 +300,64 @@ int main(int argc, char **argv) {
       assert(o.magnitude() + rock->radius < 420.0f);
     }
     delete g;
+  } else if (scenario == "shot-options") {
+    // Closing OPTIONS inside a NEWTONIA_SHOT scene calls Menu::close_options()
+    // -> save_preferences(), which must leave the profile's preferences.ini
+    // byte-for-byte untouched despite scene overrides like `parallax off`.
+    delete g;
+    char *pref = SDL_GetPrefPath("cc.gfm", "newtonia");
+    assert(pref);
+    std::string dir(pref);
+    SDL_free(pref);
+    const std::string ini_path = dir + "preferences.ini";
+    const std::string seeded = "parallax=1\nhud_scale=1.5000\n";
+    {
+      FILE *f = fopen(ini_path.c_str(), "wb");
+      assert(f);
+      fputs(seeded.c_str(), f);
+      fclose(f);
+    }
+    const std::string scene_path = dir + "close_options.shot";
+    {
+      FILE *f = fopen(scene_path.c_str(), "wb");
+      assert(f);
+      fputs("seed 3\n"
+            "parallax off\n"
+            "menu\n"
+            "sim 4500\n"
+            "key enter 200\n"
+            "key down 700\n"
+            "key enter 1200\n"
+            "key down 1600\n"
+            "key down 1900\n"
+            "key down 2200\n"
+            "key down 2500\n"
+            "key down 2800\n"
+            "key enter 3300\n"
+            "key esc 3600\n"
+            "key esc 3900\n", f);
+      fclose(f);
+    }
+    SDL_setenv("NEWTONIA_TUTORIAL", "0", 1);
+    SDL_setenv("NEWTONIA_SHOT", (dir + "out.png").c_str(), 1);
+    SDL_setenv("NEWTONIA_SHOT_SCENE", scene_path.c_str(), 1);
+    assert(ShotScene::init());
+    load_preferences(false);
+    State *st = ShotScene::build_state();
+    Menu *m = dynamic_cast<Menu *>(st);
+    assert(m);
+    m->resize(800, 600);
+    assert(!g_prefs.parallax && g_prefs.hud_scale == 1.0f);
+    bool saw_video = false;
+    for (int t_ms = 0; t_ms < ShotScene::sim_ms(); t_ms += 16) {
+      ShotScene::pump_keys(m, t_ms);
+      m->tick(16);
+      if (m->options_mode_ && m->video_mode_) saw_video = true;
+    }
+    assert(saw_video);
+    assert(!m->options_mode_ && !m->video_mode_);  // second Esc closed Options
+    assert(contents(ini_path) == seeded);
+    delete m;
   } else {
     assert(false && "unknown scenario");
   }

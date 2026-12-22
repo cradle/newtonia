@@ -471,6 +471,7 @@ bool ShotScene::requested() {
 }
 
 bool ShotScene::init() {
+  set_preferences_read_only(true);
   s_out_path = SDL_getenv("NEWTONIA_SHOT");
   // Renders show the desktop player's keyboard hints, as they always have,
   // unless NEWTONIA_SHOT_NO_KEYBOARD=1 asks for a pad-only player's HUD
@@ -504,6 +505,9 @@ int ShotScene::height() { return s_scene.height; }
 int ShotScene::sim_ms() { return s_scene.sim_ms; }
 
 State *ShotScene::build_state() {
+  // Suppress all save_preferences() calls (e.g. Menu::close_options, ship
+  // boost/zoom/rotate latches) so in-memory scene overrides never hit disk.
+  set_preferences_read_only(true);
   // Same seed, same shot: asteroid shapes, starfield, spawn spots.
   srand(s_scene.seed);
   // Starfield density override — shot mode never saves preferences, so

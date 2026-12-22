@@ -242,6 +242,41 @@ int main() {
     assert(g_prefs.parallax);
   }
 
+  // 10. Read-only mode (load_preferences(false) peek / ShotScene's
+  //     set_preferences_read_only): save_preferences() is suppressed at the
+  //     save boundary so temporary scene overrides (parallax off, hud_scale,
+  //     one_hand) never overwrite a player's preferences.ini when a scene
+  //     closes Options or triggers an in-game latch.
+  {
+    std::string dir = fresh_pref_dir();
+    load_preferences(false);
+    g_prefs.parallax = false;
+    g_prefs.hud_scale = 1.75f;
+    save_preferences();
+    assert(!exists(dir + "preferences.ini"));
+
+    const std::string seeded = "parallax=1\nhud_scale=1.5000\n";
+    touch(dir + "preferences.ini", seeded.c_str());
+    load_preferences(false);
+    assert(g_prefs.parallax && g_prefs.hud_scale == 1.5f);
+    g_prefs.parallax = false;
+    g_prefs.hud_scale = 1.0f;
+    save_preferences();
+    assert(contents(dir + "preferences.ini") == seeded);
+
+    // A normal startup load lifts read-only mode; explicit read-only re-latches it.
+    load_preferences();
+    assert(g_prefs.parallax && g_prefs.hud_scale == 1.5f);
+    set_preferences_read_only(true);
+    g_prefs.parallax = false;
+    g_prefs.hud_scale = 1.0f;
+    save_preferences();
+    assert(contents(dir + "preferences.ini") == seeded);
+    set_preferences_read_only(false);
+    save_preferences();
+    assert(contents(dir + "preferences.ini").find("parallax=0\n") != std::string::npos);
+  }
+
   std::printf("preferences_test: all checks passed\n");
   return 0;
 }

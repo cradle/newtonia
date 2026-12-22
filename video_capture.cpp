@@ -6,6 +6,7 @@
 #include "video_capture.h"
 
 #include "glgame.h"
+#include "preferences.h"
 #include "replay.h"
 #include "gl_compat.h"
 
@@ -323,6 +324,7 @@ State *VideoCapture::build_state() {
   // same video, and so the two passes agree (ShotScene does this too).
   srand(s_seed);
   GLGame *g = GLGame::start_replay_playback(s_replay_path);
+  set_preferences_read_only(true);
   if (!g) {
     s_failed = true;
     return NULL;
