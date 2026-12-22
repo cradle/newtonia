@@ -57,7 +57,9 @@ GLStarfield::GLStarfield(Point const size, float density_scale, float camera_z,
     // sum of (d / plane_dist)^2 across visible layers (~3.85 layers in the
     // menu/lobby, ~28.4 in-game) to keep on-screen star density matched
     // between PARALLAX ON and OFF while consuming the exact same rand()
-    // sequence as the layered build.
+    // sequence as the layered build. Cap at visible_layers * MAX_STARS_PER_LAYER
+    // so late-game worlds (gen >= 15) thin gently instead of exceeding the
+    // layered build's vertex and lens-scan ceiling on low-end devices.
     const float plane_z = camera_z_ - 1000.0f;
     const float dist = camera_z_ - plane_z;
     const float star_r = STAR_RADIUS_PER_DIST * (dist > 0.0f ? dist : 0.0f);
@@ -73,7 +75,9 @@ GLStarfield::GLStarfield(Point const size, float density_scale, float camera_z,
       }
     }
     const int visible_total = visible_layers * num_stars;
-    const int target_stars = (int)(equiv_layers * num_stars + 0.5f);
+    const int max_flat_stars = visible_layers * MAX_STARS_PER_LAYER;
+    int target_stars = (int)(equiv_layers * num_stars + 0.5f);
+    if (target_stars > max_flat_stars) target_stars = max_flat_stars;
     const int size_x = (int)size.x();
     const int size_y = (int)size.y();
     uint32_t extra_rng = 0x9e3779b9u;
