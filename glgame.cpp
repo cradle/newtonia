@@ -8732,27 +8732,24 @@ void GLGame::net_client_poll() {
       // just the membership — otherwise a kill riding a gated delta
       // waited ~1 s for the keyframe backstop (late explosions).
       int behind = net_host_est_ >= 0 ? net_host_est_ - s.current_time : 0;
-      if (behind > 120) {
-        // Wedge hatch: a broken estimate shows as CONSTANT mild
-        // staleness with nothing ever accepted (a real backlog drain
-        // rushes toward fresh within a second) — after 30 straight
-        // drops, take a mildly-stale item as the new anchor rather
-        // than dead-reckoning forever.
-        bool wedged = net_stale_streak_ >= 30 && behind < 1000;
-        if (!wedged) {
-          net_stale_streak_++;
-          NET_LOG("net: dropped stale delta (%d ms behind), membership kept\n",
-                  behind);
-          if (net_apply_ship_extras(in, s, /*apply=*/false))
-            net_apply_delta_asteroids(in, /*membership_only=*/true);
-          else
-            NET_LOG("net: stale-delta walk FAILED (stream mismatch)\n");
-          continue;
-        }
-        NET_LOG("net: stale gate wedged (%d drops, %d ms behind) - re-anchoring\n",
-                net_stale_streak_, behind);
+      // Wedge hatch (net_stale_gate.h): a broken estimate shows as
+      // staleness that never shrinks, with nothing ever accepted (a real
+      // backlog drain rushes toward fresh within a second) - take the
+      // item as the new anchor rather than dead-reckoning forever.
+      NetStaleGate::Verdict verdict = net_stale_gate_.judge(behind);
+      if (verdict == NetStaleGate::Stale) {
+        NET_LOG("net: dropped stale delta (%d ms behind), membership kept\n",
+                behind);
+        if (net_apply_ship_extras(in, s, /*apply=*/false))
+          net_apply_delta_asteroids(in, /*membership_only=*/true);
+        else
+          NET_LOG("net: stale-delta walk FAILED (stream mismatch)\n");
+        continue;
       }
-      net_stale_streak_ = 0;
+      if (verdict == NetStaleGate::Wedged)
+        NET_LOG("net: stale gate wedged (%d drops, %d ms behind) - re-anchoring\n",
+                net_stale_gate_.streak, behind);
+      net_stale_gate_.accepted();
       net_host_est_ = s.current_time;
       net_est_anchor_host_ = s.current_time;
       net_est_anchor_local_ = current_time;
@@ -8780,18 +8777,19 @@ void GLGame::net_client_poll() {
     // whole world backward hardest of all. Bootstrap (est unset) always
     // applies; the next keyframe is at most a second away. Shares the
     // wedge hatch with the delta path (see above).
-    if (net_ids_adopted_ && net_host_est_ >= 0 &&
-        s.current_time + 120 < net_host_est_) {
-      int behind = net_host_est_ - s.current_time;
-      if (net_stale_streak_ < 30 || behind >= 1000) {
-        net_stale_streak_++;
+    {
+      int behind = net_ids_adopted_ && net_host_est_ >= 0
+                       ? net_host_est_ - s.current_time : 0;
+      NetStaleGate::Verdict verdict = net_stale_gate_.judge(behind);
+      if (verdict == NetStaleGate::Stale) {
         NET_LOG("net: dropped stale keyframe (%d ms behind)\n", behind);
         continue;
       }
-      NET_LOG("net: stale gate wedged (%d drops, %d ms behind) - re-anchoring\n",
-              net_stale_streak_, behind);
+      if (verdict == NetStaleGate::Wedged)
+        NET_LOG("net: stale gate wedged (%d drops, %d ms behind) - re-anchoring\n",
+                net_stale_gate_.streak, behind);
     }
-    net_stale_streak_ = 0;
+    net_stale_gate_.accepted();
     net_host_est_ = s.current_time;
     net_est_anchor_host_ = s.current_time;
     net_est_anchor_local_ = current_time;

@@ -264,6 +264,20 @@ raises no window. Built a second time with `-DNEWTONIA_INVITES_BACKEND` and a
 counting backend: init/set_joinable/clear_joinable/send_available/show_send
 must all reach it. Runs in `linux.yml`.
 
+### Stale update gate unit test (no SDL needed)
+
+```sh
+g++ -std=c++11 -Wall -I. test/unit/net_stale_gate_test.cpp -o /tmp/net_stale_gate_test && /tmp/net_stale_gate_test
+```
+
+Drives `NetStaleGate` (`net_stale_gate.h`), the rule a joiner uses to drop
+host updates older than its estimate of the host clock: a backlog in a burst
+is dropped until one is fresh and no item in the middle of it is taken; an
+estimate that is itself wrong (every update the same amount behind, in step
+with real time) is given up on after 30 drops whatever its size, including
+when it sits under a draining backlog. Runs in `linux.yml`; the pairing
+check is `test/e2e/joiner_stall.sh`.
+
 ### Room members message unit test (no SDL needed)
 
 ```sh
@@ -928,6 +942,12 @@ test/e2e/impacts.sh  # gen-3 spin-and-fire: joiner detects cosmetic impacts loca
 test/e2e/ownroom.sh  # shared-prefs auto-join probe (mac host+client on one box)
 test/e2e/mismatch.sh # fake pv-less old host (node) -> instant VERSION MISMATCH
 test/e2e/hiccup.sh   # transport dies under live processes -> auto-pause -> AUTO-rejoin
+test/e2e/joiner_stall.sh # a joiner's main thread stalls 2.2 s (NEWTONIA_TEST_STALL_MS,
+                        # glut.cpp): SIGUSR2 stalls where the event pump runs
+                        # and no update may be dropped afterwards; SIGUSR1
+                        # stalls after the tick's clock read, which leaves the
+                        # host clock estimate a stall ahead, and the stale
+                        # gate must re-anchor within 30 drops
 test/e2e/hostsuspend.sh # console suspend/resume of the HOST on the desktop build:
                         # NEWTONIA_NET_TEST_SUSPEND=1 makes SIGUSR1 run the
                         # console's suspend sequence (close links, 150 ms,

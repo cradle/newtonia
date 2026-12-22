@@ -1306,28 +1306,42 @@ static bool test_suspend_poll() {
   std::cout << "test: resumed" << std::endl;
   return true;
 }
+
+// Test hook: NEWTONIA_TEST_STALL_MS=N holds a tick up for N ms on a signal,
+// as a Windows window drag or a slow controller scan holds the event pump
+// (see tick()). SIGUSR2 stalls where the pump runs. SIGUSR1 stalls after the
+// tick's clock read instead, so the game hears of the lost time one tick
+// late: what a pump stall did before the clock read moved below the pump
+// (not installed when NEWTONIA_NET_TEST_SUSPEND has SIGUSR1).
+// test/e2e/joiner_stall.sh.
+static volatile sig_atomic_t s_test_stall_pump_req = 0;
+static volatile sig_atomic_t s_test_stall_late_req = 0;
+static int s_test_stall_ms = 0;
+static void test_stall_pump_signal(int) { s_test_stall_pump_req = 1; }
+static void test_stall_late_signal(int) { s_test_stall_late_req = 1; }
+static void test_stall_install() {
+  const char *e = getenv("NEWTONIA_TEST_STALL_MS");
+  s_test_stall_ms = e ? atoi(e) : 0;
+  if (s_test_stall_ms <= 0) return;
+  signal(SIGUSR2, test_stall_pump_signal);
+  e = getenv("NEWTONIA_NET_TEST_SUSPEND");
+  if (!(e && e[0] == '1')) signal(SIGUSR1, test_stall_late_signal);
+}
+static void test_stall_poll(volatile sig_atomic_t &req, const char *where) {
+  if (!req) return;
+  req = 0;
+  std::cout << "test: stalling " << s_test_stall_ms << " ms " << where
+            << std::endl;
+  SDL_Delay(s_test_stall_ms);
+}
 #endif
 
 int last_tick_time;
 void tick() {
-  int current_time = glutGet(GLUT_ELAPSED_TIME);
-  int delta = current_time - last_tick_time;
-  last_tick_time = current_time;
 #if !defined(_WIN32)
-  if (test_suspend_poll()) {
-    last_tick_time = glutGet(GLUT_ELAPSED_TIME);
-    delta = 0;  // discard the delta spanning the freeze, like the console
-  }
+  const bool resumed = test_suspend_poll();
+  test_stall_poll(s_test_stall_pump_req, "in the event pump");
 #endif
-  // NEWTONIA_FRAME_LOG=1: log every frame slower than 50 ms (sim + draw +
-  // swap, since tick idles between redisplays). Greppable in headless runs
-  // and cheap enough to leave in — field reports like "frame rate collapsed
-  // when the mines went off" become measurable instead of anecdotal.
-  static const bool frame_log = getenv("NEWTONIA_FRAME_LOG") != NULL;
-  if (frame_log && delta > 50)
-    std::cout << "frame: " << delta << " ms at t=" << current_time
-              << " draws=" << s_last_frame_draws
-              << " segs=" << s_last_frame_segs << std::endl;
   check_controller();
   // check_controller's SDL_PollEvent pumps the whole THREAD's Win32 message
   // queue (SDL peeks with a NULL hwnd), so on Windows a click on the title
@@ -1351,6 +1365,34 @@ void tick() {
   // Steam Input pads: RunFrame, hot-plug diff, action edges -> the same
   // controller events check_controller() would have delivered.
   steam_input_poll(game);
+  // The clock is read HERE, after everything above that can block. The
+  // pump can for seconds on Windows: a window drag or resize runs the
+  // system's modal loop inside SDL_PollEvent, and SDL rescans controllers
+  // there on a device change. Read at the top of the tick, a stall in the
+  // pump reached the game one tick late. An online joiner applied the
+  // host's whole backlog first, in a tick that knew nothing of the lost
+  // time, and the next tick added that time on top of the host clock it had
+  // just taken: its estimate of the host clock ran a whole stall ahead and
+  // it dropped every update after that as stale (field, 2026-12-22: a 2.2 s
+  // stall, then 19 s of "2300 ms behind" until a rejoin). The other entry
+  // points read their clock after their event loop too.
+  // test/e2e/joiner_stall.sh.
+  int current_time = glutGet(GLUT_ELAPSED_TIME);
+  int delta = current_time - last_tick_time;
+  last_tick_time = current_time;
+#if !defined(_WIN32)
+  if (resumed) delta = 0;  // discard the delta spanning the freeze, like the console
+  test_stall_poll(s_test_stall_late_req, "after the clock read");
+#endif
+  // NEWTONIA_FRAME_LOG=1: log every frame slower than 50 ms (sim + draw +
+  // swap, since tick idles between redisplays). Greppable in headless runs
+  // and cheap enough to leave in — field reports like "frame rate collapsed
+  // when the mines went off" become measurable instead of anecdotal.
+  static const bool frame_log = getenv("NEWTONIA_FRAME_LOG") != NULL;
+  if (frame_log && delta > 50)
+    std::cout << "frame: " << delta << " ms at t=" << current_time
+              << " draws=" << s_last_frame_draws
+              << " segs=" << s_last_frame_segs << std::endl;
   game->tick(delta);
   glutPostRedisplay();
 }
@@ -1995,6 +2037,7 @@ int main(int argc, char* argv[]) {
   resize(glutGet(GLUT_WINDOW_WIDTH), glutGet(GLUT_WINDOW_HEIGHT));
 #if !defined(_WIN32)
   test_suspend_install();
+  test_stall_install();
 #endif
   startup_trace("entering main loop");
   glutMainLoop();

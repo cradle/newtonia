@@ -64,7 +64,7 @@ shard_drivers() {
     netplay-resilience) echo "rejoin rejoin_auth rejoinexit hiccup policy_peer_rejoin blackout invite invite_deadroom
                               hostresume spectate spectate_disconnect revive
                               nseat_rejoin_flap_swap nseat_rejoin_sigdrop
-                              nseat_rejoin_sigdrop_token hostsuspend" ;;
+                              nseat_rejoin_sigdrop_token hostsuspend joiner_stall" ;;
     seats-and-soak) echo "nseat nseat_rejoin nseat_rejoin_flap nseat_gameover
                           nseat_swap nseat_soak gensoak nseat_kick nseat_anon" ;;
     *) return 1 ;;
