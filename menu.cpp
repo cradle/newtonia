@@ -2259,7 +2259,7 @@ void Menu::close_video() {
 void Menu::rebuild_starfield() {
   delete starfield;
   starfield = new GLStarfield(Point(default_world_width, default_world_height),
-                              STAR_DENSITY_MULTIPLIERS[star_density_index_],
+                              star_density_scale(),
                               0.0f /* menu camera at the origin */,
                               parallax_index_ == 1);
 }
@@ -2884,6 +2884,7 @@ void Menu::adjust_active_row(int delta, bool wrap) {
 #endif
     default:idx = &auto_record_index_;           num = NUM_RECORD;       break;
   }
+  const int prev = *idx;
   *idx += delta;
   if (wrap) {
     // Touch cycles round; ((v % num) + num) % num handles either direction.
@@ -2892,12 +2893,19 @@ void Menu::adjust_active_row(int delta, bool wrap) {
     if (*idx < 0)    *idx = 0;
     if (*idx >= num) *idx = num - 1;
   }
-  if (r.kind == 3 || r.kind == 20) {
+  if (*idx != prev) {
     // Live too: the menu's starfield is drifting behind the VIDEO rows right
-    // now, so rebuilding on the spot shows what STAR DENSITY and PARALLAX do.
-    g_prefs.star_density = STAR_DENSITY_MULTIPLIERS[star_density_index_];
-    g_prefs.parallax     = (parallax_index_ == 1);
-    rebuild_starfield();
+    // now, so rebuilding on a real change shows what STAR DENSITY and PARALLAX
+    // do without re-rolling the sky at a clamped end or overwriting a custom
+    // INI/scene star_density when only PARALLAX is toggled.
+    if (r.kind == 3) {
+      star_density_dirty_ = true;
+      g_prefs.star_density = STAR_DENSITY_MULTIPLIERS[star_density_index_];
+      rebuild_starfield();
+    } else if (r.kind == 20) {
+      g_prefs.parallax = (parallax_index_ == 1);
+      rebuild_starfield();
+    }
   }
   if (r.kind == 6 || r.kind == 7) {
     // Volumes apply LIVE, not on close: the menu music is playing right
@@ -2946,7 +2954,8 @@ void Menu::close_options() {
     g_prefs.player_keys[i].camera_zoom          = ZOOM_VALUES[zoom_index_[i]];
     g_prefs.player_keys[i].speed_zoom           = SPEED_ZOOM_VALUES[speed_zoom_index_[i]];
   }
-  g_prefs.star_density                 = STAR_DENSITY_MULTIPLIERS[star_density_index_];
+  if (star_density_dirty_)
+    g_prefs.star_density               = STAR_DENSITY_MULTIPLIERS[star_density_index_];
   g_prefs.parallax                     = (parallax_index_ == 1);
   g_prefs.hud_scale                    = HUD_SIZE_VALUES[hud_size_index_];
   g_prefs.auto_record_replays          = (auto_record_index_ == 1);
@@ -2962,7 +2971,6 @@ void Menu::close_options() {
   // the layout re-run and the web OSD hand-off, also what the in-game
   // TOUCH CONTROLS card's option bands call.
   touch_layout_prefs_changed();
-  rebuild_starfield();
   options_mode_ = false;
 }
 

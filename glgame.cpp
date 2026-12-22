@@ -12890,6 +12890,7 @@ void GLGame::draw_perspective(GLShip *glship) const {
         }
       }
     }
+    lens_frame_ms += SDL_GetTicks() - lens_t0;
   }
 
   // --- Warp pass: distort the contents of each invisible asteroid ---
@@ -12897,6 +12898,7 @@ void GLGame::draw_perspective(GLShip *glship) const {
   // rear lens loop) — merely existing somewhere in the world must not cost
   // the full-viewport texture copy every frame.
   if (lens_on_screen) {
+    lens_t0 = SDL_GetTicks();
     // Snapshot the current viewport (stars + game objects) into the warp texture.
     GLint vp[4];
     glGetIntegerv(GL_VIEWPORT, vp);
@@ -12933,8 +12935,8 @@ void GLGame::draw_perspective(GLShip *glship) const {
       }
     }
     gles2_set_vp(base_pv);
+    lens_frame_ms += SDL_GetTicks() - lens_t0;
   }
-  lens_frame_ms += SDL_GetTicks() - lens_t0;
   perf_lens_ms_ += lens_frame_ms;
   if (lens_frame_ms > perf_lens_max_) perf_lens_max_ = lens_frame_ms;
 }
