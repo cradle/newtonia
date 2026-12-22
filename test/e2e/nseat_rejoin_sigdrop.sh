@@ -94,24 +94,26 @@ env $(pilot_env 1) NEWTONIA_NET_TEST_CAND_HOLD_MS=6000 \
 PA=$!; ROOM_PIDS[1]=$PA
 wait_host "left signalling after .* not connected yet - keeping it" 20 ||
   room_fail "HOST NEVER SAW THE LEAVE MID-CONNECT" host
-# Which seat each pilot comes back to is the door's choice, not the
-# driver's: it serves the parked seats in the order they were lost, and one
-# kill -9 of both joiners leaves that order to whose last INPUT landed
-# first. PILOT1 holds the seat this attempt is for (SA), PILOT2 gets the
-# other (SB). Assuming 2 then 3 failed both attempts of a CI run on
-# 2026-12-14, with the host reporting "player 2 lost" for PILOT2.
-SA=$(sed -n 's/.*rejoin attempt for seat \([0-9]\): its joiner .* keeping it.*/\1/p' \
-     "$OUT/host.log" | head -1)
-case "$SA" in
-  2) SB=3 ;;
-  3) SB=2 ;;
-  *) room_fail "NO SEAT ON THE KEPT ATTEMPT ('$SA')" host ;;
-esac
 echo "== PILOT2 knocks while PILOT1's attempt is still connecting"
 env $(pilot_env 2) "$ROOT/newtonia" +connect "$ROOM_CODE" \
     > "$OUT/rejoinerB.log" 2>&1 &
 PB=$!; ROOM_PIDS[2]=$PB
-wait_host "player $SA rejoined" 40 || room_fail "PILOT1 NEVER REJOINED" host
+wait_host "player [23] rejoined" 40 || room_fail "PILOT1 NEVER REJOINED" host
+# Which seat each pilot comes back to is the host's choice, not the
+# driver's, and it is only settled once they connect. The door offers the
+# parked seats in the order they were lost, and one kill -9 of both joiners
+# leaves that order to whose last INPUT landed first; then the pilot's name
+# moves them to their OWN seat when it matches one ("identity-matched seat 2
+# (door was 3)"). So neither "2 then 3" (failed both attempts of a CI run on
+# 2026-12-14) nor the seat the kept attempt was for (the same on 2026-12-22)
+# tells. The door is serialized and PILOT1 holds it, so the first seat back
+# is PILOT1's (SA) and PILOT2 gets the other (SB).
+SA=$(sed -n 's/.*net: player \([23]\) rejoined.*/\1/p' "$OUT/host.log" | head -1)
+case "$SA" in
+  2) SB=3 ;;
+  3) SB=2 ;;
+  *) room_fail "NO SEAT FOR PILOT1 ('$SA')" host ;;
+esac
 wait_host "player $SB rejoined" 60 || room_fail "PILOT2 NEVER REJOINED" host
 room_alive
 grep -aq "abandoned by its joiner\|dropping the stale adoption" "$OUT/host.log" &&

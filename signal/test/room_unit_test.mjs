@@ -595,6 +595,124 @@ const frame = (o) => JSON.stringify(o);
   await room.webSocketClose(legacy_rj.se); legacy_rj.se.drop();
 }
 
+// ---- A second drop (W-02): the host lists a rejoiner's NEW jid -------------
+// After a rejoin the host reports the jid the pilot came back on, while the
+// pilot's later tokens keep the root of the FIRST jid. A second drop whose
+// first attempt is lost leaves the pilot holding a token whose own jid and
+// root are both off the host's list, and it is still their seat.
+{
+  const { room } = await make_room();
+  const h = await host(room);
+  const join = async (qs) => {
+    await room.fetch(new Request("https://room/join?code=ABCDE&ice=%5B%5D" + qs));
+    const se = last_pair[1];
+    const jf = se.of("joined")[0];
+    const out = { joined: !!jf, token: jf && jf.token,
+                  jid: jf && String(room.r.next_jid - 1),
+                  full: se.of("err").some((f) => f.reason === "room-full") };
+    await room.webSocketClose(se); se.drop();  // up over WebRTC, or lost
+    return out;
+  };
+  const rejoin = (token) => join(`&rejoin=1&rt=${encodeURIComponent(token)}`);
+  const seats = (free, jids) =>
+      room.webSocketMessage(h, frame({ t: "seats", free, jids }));
+  const last_join = () => h.of("peer").filter((f) => f.ev === "join").pop();
+
+  const first = await join("&rt=1");
+  const visitor = await join("&rt=1");
+  await seats(0, first.jid);
+  const back = await rejoin(first.token);   // drop 1: back on a new jid
+  await seats(0, back.jid);
+  check("second drop: the seat is listed under the rejoiner's new jid",
+        back.joined && back.jid !== first.jid &&
+        JSON.stringify(room.r.seated_jids) === JSON.stringify([back.jid]));
+
+  const lost = await rejoin(back.token);    // drop 2: this attempt is lost
+  check("second drop: the first attempt is admitted", lost.joined && !lost.full);
+  const ex = await (await room.fetch(new Request(
+      `https://room/exists?rejoin=1&rt=${encodeURIComponent(lost.token)}`))).json();
+  check("second drop: the retry's token passes /exists and mints TURN",
+        ex.full === false && ex.rejoin_ok === true && join_should_mint(ex, true),
+        JSON.stringify(ex));
+  let retry = await rejoin(lost.token);
+  check("second drop: the retry is admitted, flagged a rejoin",
+        retry.joined && !retry.full && last_join().rejoin === true,
+        JSON.stringify(last_join()));
+
+  // The seated jid's own entry is what ties the chain to the seat, so a run
+  // of lost attempts must not prune it, nor grow the record without bound.
+  for (let i = 0; i < 8 && retry.joined; i++) retry = await rejoin(retry.token);
+  check("second drop: still admitted after a run of lost attempts",
+        retry.joined && !retry.full);
+  check("second drop: the room record stays bounded",
+        Object.keys(room.r.jids).length <= 6, Object.keys(room.r.jids).join(","));
+
+  const stranger = await rejoin(visitor.token);
+  check("second drop: a visitor's token is still refused",
+        stranger.full && !stranger.joined);
+  await seats(0, "");                       // kicked
+  const kicked = [await rejoin(back.token),
+                  await rejoin(retry.token || lost.token)];
+  check("second drop: a kick revokes the whole chain",
+        kicked.every((k) => k.full && !k.joined));
+}
+
+// ---- A joiner between a host reclaim and its next seats report (W-02) -----
+// The reclaim forgets the host's seat list until the host sends it again. A
+// join landing in that gap prunes the room record, and must not drop the
+// seated pilots' entries just because the list is missing for a moment.
+{
+  const { room } = await make_room();
+  const h = await host(room);
+  const join = async (qs) => {
+    await room.fetch(new Request("https://room/join?code=ABCDE&ice=%5B%5D" + qs));
+    const se = last_pair[1];
+    const jf = se.of("joined")[0];
+    const out = { joined: !!jf, token: jf && jf.token,
+                  jid: jf && String(room.r.next_jid - 1),
+                  full: se.of("err").some((f) => f.reason === "room-full") };
+    await room.webSocketClose(se); se.drop();
+    return out;
+  };
+  const rejoin = (token) => join(`&rejoin=1&rt=${encodeURIComponent(token)}`);
+  const seats = (ws, free, jids) =>
+      room.webSocketMessage(ws, frame({ t: "seats", free, jids }));
+
+  // Three pilots. A rejoins once, so its seat is listed under a jid that is
+  // not its first; then C's connection flaps until the record holds more
+  // entries than the no-list prune keeps.
+  const a = await join("&rt=1"), b = await join("&rt=1");
+  let c = await join("&rt=1");
+  await seats(h, 0, [a.jid, b.jid, c.jid].join(","));
+  const a2 = await rejoin(a.token);
+  await seats(h, 0, [a2.jid, b.jid, c.jid].join(","));
+  const list = [a2.jid, b.jid, c.jid].join(",");
+  for (let i = 0; i < 5; i++) c = await rejoin(c.token);
+  const a3 = await rejoin(a2.token);        // A drops again, attempt lost
+
+  await room.webSocketClose(h); h.drop();
+  const h2 = new FakeWs();
+  await room.reclaim_host(h2, "ABCDE", []);
+  for (let i = 0; i < 8; i++) await join("&rt=1");  // the gap, crowded
+  // A second drop of the host's socket inside the gap must not forget it.
+  const h3 = new FakeWs();
+  await room.reclaim_host(h3, "ABCDE", []);
+  await join("&rt=1");
+  await seats(h3, 0, list);
+
+  const a4 = await rejoin(a3.token);
+  check("reclaim gap: a seated pilot's retry token survives it",
+        a4.joined && !a4.full);
+  const b2 = await rejoin(b.token);
+  check("reclaim gap: a seated pilot who never dropped keeps theirs",
+        b2.joined && !b2.full);
+  check("reclaim gap: the room record is back to its bound",
+        Object.keys(room.r.jids).length <= 14, Object.keys(room.r.jids).join(","));
+  await seats(h3, 0, "");
+  const gone = await rejoin(a4.token || a3.token);
+  check("reclaim gap: a kick after it still revokes", gone.full && !gone.joined);
+}
+
 Date.now = real_now;
 console.log(failures ? `${failures} FAILURE(S)` : "ALL PASS");
 process.exit(failures ? 1 : 0);

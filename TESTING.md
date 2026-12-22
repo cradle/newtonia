@@ -721,7 +721,9 @@ node test/room_unit_test.mjs             # Room DO: alarm deadlines, frame bound
                                          #   verify bound to the room generation, host-reported
                                          #   seats + W-02 seat-bound rejoin tokens (free=0
                                          #   refuses fresh + unauthenticated ?rejoin=1, valid
-                                         #   token + chained retry exempt, grace TURN gate,
+                                         #   token + chained retry exempt, also on a second
+                                         #   drop with a lost attempt and across a host
+                                         #   reclaim, grace TURN gate,
                                          #   kick revocation, legacy/mixed degrade) (unit)
 node test/relay_privacy_test.mjs         # ro=1 pairings: only relay candidates and stripped
                                          #   SDPs cross, both ways (unit, no wrangler)
