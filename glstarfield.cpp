@@ -32,13 +32,14 @@ const float GLStarfield::REAR_DEPTH = GLStarfield::NUM_REAR_LAYERS * 100.0f;
 // world-space conversion.
 const float GLStarfield::STAR_RADIUS_PER_DIST = 0.003f;
 
-// Star count scales with world AREA and the late-game world grows 3000x3000
-// per generation (gen >= 14), while each star is now six vertices instead of
-// one — unbounded, the per-layer VBOs would reach hundreds of MB by gen ~30
-// (code review, 2026-08-30). The cap binds from roughly gen 19 (world
-// ~16500+ at full star density); by then at most a couple of the 3x3 world
-// tiles ever pass the screen cull, so the visible sky thins gradually
-// instead of the build and draw cost growing without limit.
+// Star count scales with world AREA (the world jumps +3000 once at gen 14 and
+// grows +50 per rollover otherwise, while star_density_scale() also has no
+// upper clamp for hand-edited INIs), and each star is six vertices instead of
+// one — unbounded, the per-layer VBOs could grow without limit (code review,
+// 2026-08-30). The cap binds once the world passes ~16,500 across (~gen 220 at
+// FULL star density, or sooner with a hand-raised star_density); by then at
+// most a couple of the 3x3 world tiles ever pass the screen cull, so the
+// visible sky thins gradually instead of build and draw cost growing unbounded.
 static const int MAX_STARS_PER_LAYER = 4096;
 
 GLStarfield::GLStarfield(Point const size, float density_scale, float camera_z,
@@ -58,8 +59,9 @@ GLStarfield::GLStarfield(Point const size, float density_scale, float camera_z,
     // menu/lobby, ~28.4 in-game) to keep on-screen star density matched
     // between PARALLAX ON and OFF while consuming the exact same rand()
     // sequence as the layered build. Cap at visible_layers * MAX_STARS_PER_LAYER
-    // so late-game worlds (gen >= 15) thin gently instead of exceeding the
-    // layered build's vertex and lens-scan ceiling on low-end devices.
+    // as a backstop so worlds past ~12,400 across (~generation 140 at FULL
+    // density, or sooner with a hand-raised star_density) thin gently instead
+    // of exceeding the layered build's vertex and lens-scan ceiling.
     const float plane_z = camera_z_ - 1000.0f;
     const float dist = camera_z_ - plane_z;
     const float star_r = STAR_RADIUS_PER_DIST * (dist > 0.0f ? dist : 0.0f);
