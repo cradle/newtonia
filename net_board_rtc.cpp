@@ -13,6 +13,7 @@
 
 #include "net_board.h"
 #include "net_tls.h"
+#include "net_rtc_handles.h"
 
 #include <rtc/rtc.h>
 
@@ -66,6 +67,7 @@ class RtcBoard : public NetBoard {
       closed_flag_ = true;
       return;
     }
+    rtc_handle_opened(ws_, RTC_HANDLE_SOCKET);
     rtcSetUserPointer(ws_, this);
     rtcSetOpenCallback(ws_, &RtcBoard::on_open);
     rtcSetMessageCallback(ws_, &RtcBoard::on_message);
@@ -247,6 +249,7 @@ class RtcBoard : public NetBoard {
   void close() override {
     if (ws_ >= 0) {
       rtcDeleteWebSocket(ws_);
+      rtc_handle_closed(ws_);
       ws_ = -1;
     }
     opened_ = false;

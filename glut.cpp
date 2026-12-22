@@ -1855,15 +1855,17 @@ int main(int argc, char* argv[]) {
     const char *st = SDL_getenv("NEWTONIA_NET_SELFTEST");
     if (st && st[0] == '1' && st[1] == '\0') {
       std::cout << "NEWTONIA_NET_SELFTEST: running loopback self-test..." << std::endl;
-      bool ok = net_selftest();
-      std::cout << (ok ? "NET SELFTEST PASS" : "NET SELFTEST FAIL") << std::endl;
       // Stop the library's threads before main returns. Returning under
       // them let a worker run on into the C runtime's shutdown, where
       // winpthreads aborts (pthread_once, from the pool's task wrapper), and
       // UCRT's abort is a fast-fail that replaces the exit code: the Steam
       // deploy's Windows self-test printed PASS and then exited 0xC0000409
-      // (2026-12-18, the first build under UCRT64; NETPLAY.md).
-      net_shutdown();
+      // (2026-12-18, the first build under UCRT64; NETPLAY.md). The pair
+      // that passed is still connected when that happens, which is how the
+      // window's close button quits a game: the verdict is printed after
+      // it, so a shutdown that hangs fails the gate.
+      bool ok = net_selftest_quit();
+      std::cout << (ok ? "NET SELFTEST PASS" : "NET SELFTEST FAIL") << std::endl;
       return ok ? 0 : 1;
     }
     // Same idea for the M2 room-code relay (needs a live signal server:
@@ -1873,9 +1875,10 @@ int main(int argc, char* argv[]) {
     if (ss && ss[0] == '1' && ss[1] == '\0') {
       load_preferences(false);  // a peek: net_signal_url() honours the INI override
       std::cout << "NEWTONIA_SIGNAL_SELFTEST: running relay self-test..." << std::endl;
-      bool ok = net_signal_selftest();
+      // As above: no library thread may outlive main, and the library
+      // stops with both relay sockets still open.
+      bool ok = net_signal_selftest_quit();
       std::cout << (ok ? "SIGNAL SELFTEST PASS" : "SIGNAL SELFTEST FAIL") << std::endl;
-      net_shutdown();  // as above: no library thread may outlive main
       return ok ? 0 : 1;
     }
   }
@@ -1967,15 +1970,20 @@ int main(int argc, char* argv[]) {
     restore_display();
 #endif
     save_preferences(); if (game) game->focus_lost(); Presence::clear(); Invites::clear_joinable(); steam_input_shutdown(); steam_shutdown();
-#ifdef _WIN32
     // Last, so nothing above waits on it: once any socket has opened (the
     // leaderboard's is enough) libdatachannel's threads are running, and on
     // Windows one of them aborts the process if it is still going when the
     // C runtime shuts down (the self-test note at the top of main). Windows
     // only: Linux and macOS quit cleanly under those threads, and this can
-    // hold a quit for up to 10 s if the library does not stop.
-    net_shutdown();
+    // hold a quit for up to 10 s if the library does not stop. The room,
+    // join or game this quit interrupted is still open here (nothing
+    // deletes the StateManager), and net_shutdown closes what it left.
+    // NEWTONIA_TEST_NET_SHUTDOWN=1 takes the same path on the other
+    // desktops, for test/e2e/quit_online.sh.
+#ifndef _WIN32
+    if (SDL_getenv("NEWTONIA_TEST_NET_SHUTDOWN"))
 #endif
+      net_shutdown();
     });
   game = new StateManager();
   for(int i = 0; i < MAX_PLAYERS; i++) {

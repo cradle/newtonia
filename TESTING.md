@@ -429,6 +429,11 @@ factory and checks the button elements and their actual event handlers.
 # deploy job runs.
 NEWTONIA_NET_SELFTEST=1 SDL_AUDIODRIVER=dummy xvfb-run -a ./newtonia
 # -> "NET SELFTEST PASS" and exit
+# On the desktop entry point both hooks end by quitting the way a closed
+# window does: what the test opened is left open, the transport library
+# is shut down under it (net_shutdown), and only then is the verdict
+# printed. A shutdown still running after 30 s prints "NET SELFTEST FAIL"
+# and exits 1 (NETPLAY.md, 2026-12-21).
 
 # Signal relay round trip: host+join sockets, room code, offer/answer
 # relay against whatever NEWTONIA_SIGNAL_URL points at (default: the
@@ -1125,6 +1130,19 @@ test/e2e/lobby_leave.sh # A seated joiner pressing Esc in the waiting room
                      # the seat 10 s later, logged as "seat 3 stopped
                      # answering pre-start"; before it, the seat waited for
                      # the link to fail
+test/e2e/quit_online.sh # Quitting with something online open must END the
+                     # process. The quit leaves through exit() with the
+                     # room/join/game alive, and on Windows the atexit
+                     # handler then stops the transport library, whose
+                     # cleanup deadlocked on any handle the game had not
+                     # closed: the process stayed behind with no window
+                     # (2026-12-21, NETPLAY.md). NEWTONIA_TEST_NET_SHUTDOWN=1
+                     # sends this build down that path. Three quits: a host
+                     # alone in its room, both sides of a running game, both
+                     # sides of a join still pairing (candidates held). Each
+                     # must exit within 15 s and log "net: shutdown,
+                     # transport threads stopped (N ms, K open handles closed
+                     # first)" with K >= 1
 test/e2e/lobby_joiner_reconnect.sh # A joiner seated in the waiting room
                      # loses its link to the host (hook: deaf for 12 s, then
                      # failed; the host frees the silent seat) and must wait

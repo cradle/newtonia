@@ -200,5 +200,10 @@ bool parse_frame(const std::string &frame, NetSignal::Event &ev);
 // host+join sockets, code round-trip, offer/answer relay. Blocks up to
 // ~20 s. Wired to NEWTONIA_SIGNAL_SELFTEST=1 (uses net_signal_url()).
 bool net_signal_selftest();
+// The same test for an entry point that exits when it is done: both sockets
+// are left open and the transport library is shut down under them
+// (net_selftest_shutdown in net_transport.h), as when the window is closed
+// in a room.
+bool net_signal_selftest_quit();
 
 #endif /* NET_SIGNAL_H */

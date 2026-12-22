@@ -361,6 +361,8 @@ bool parse_frame(const std::string &frame, NetSignal::Event &ev) {
 
 #include <SDL.h>
 
+#include "net_transport.h"  // net_selftest_shutdown
+
 #include <chrono>
 #include <iostream>
 #include <thread>
@@ -407,7 +409,7 @@ bool wait_event(NetSignal *s, NetSignal::Event::Kind want,
 }
 }  // namespace
 
-bool net_signal_selftest() {
+static bool signal_selftest_run(bool leave_open) {
   std::string url = net_signal_url();
   SDL_Log("net_signal_selftest: relay %s", url.c_str());
 
@@ -437,17 +439,27 @@ bool net_signal_selftest() {
     ok = true;
   } while (0);
 
+  SDL_Log("net_signal_selftest: %s", ok ? "PASS" : "FAIL");
+  if (leave_open) {
+    // Neither socket is closed or deleted: the library has to stop under
+    // them, as it does when the window is closed in a room.
+    net_selftest_shutdown("the relay sockets");
+    return ok;
+  }
   host->close();
   join->close();
   delete host;
   delete join;
-  SDL_Log("net_signal_selftest: %s", ok ? "PASS" : "FAIL");
   return ok;
 }
+
+bool net_signal_selftest() { return signal_selftest_run(false); }
+bool net_signal_selftest_quit() { return signal_selftest_run(true); }
 
 #else
 
 bool net_signal_selftest() { return false; }
+bool net_signal_selftest_quit() { return false; }
 
 #endif
 

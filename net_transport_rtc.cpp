@@ -16,6 +16,7 @@
 
 #include "net_transport.h"
 #include "net_protocol.h"  // NET_LOG
+#include "net_rtc_handles.h"
 
 #include <rtc/rtc.h>
 #include <SDL.h>  // SDL_Log / SDL_GetTicks for net_shutdown
@@ -386,9 +387,21 @@ public:
   void close() override {
     if (closed_) return;
     closed_ = true;
-    if (dc_rel_ >= 0) { rtcDeleteDataChannel(dc_rel_); dc_rel_ = -1; }
-    if (dc_unrel_ >= 0) { rtcDeleteDataChannel(dc_unrel_); dc_unrel_ = -1; }
-    if (pc_ >= 0) { rtcDeletePeerConnection(pc_); pc_ = -1; }
+    if (dc_rel_ >= 0) {
+      rtcDeleteDataChannel(dc_rel_);
+      rtc_handle_closed(dc_rel_);
+      dc_rel_ = -1;
+    }
+    if (dc_unrel_ >= 0) {
+      rtcDeleteDataChannel(dc_unrel_);
+      rtc_handle_closed(dc_unrel_);
+      dc_unrel_ = -1;
+    }
+    if (pc_ >= 0) {
+      rtcDeletePeerConnection(pc_);
+      rtc_handle_closed(pc_);
+      pc_ = -1;
+    }
     note_relay_missing();
     release_port();
     rel_open_ = false;
@@ -452,6 +465,7 @@ private:
       rtcSetGatheringStateChangeCallback(pc_, nullptr);
       rtcSetDataChannelCallback(pc_, nullptr);
       rtcDeletePeerConnection(pc_);
+      rtc_handle_closed(pc_);
       pc_ = -1;
     }
     dc_rel_ = dc_unrel_ = -1;
@@ -664,6 +678,7 @@ private:
       failed_ = true;
       return;
     }
+    rtc_handle_opened(pc_, RTC_HANDLE_PEER);
     rtcSetUserPointer(pc_, this);
     rtcSetStateChangeCallback(pc_, &RtcTransport::on_state_change);
     rtcSetGatheringStateChangeCallback(pc_, &RtcTransport::on_gathering_state);
@@ -699,6 +714,7 @@ private:
   // the open callback can tell rel from unrel by id.
   void adopt_channel(int dc, bool reliable) {
     if (reliable) dc_rel_ = dc; else dc_unrel_ = dc;
+    rtc_handle_opened(dc, RTC_HANDLE_CHANNEL);
     rtcSetUserPointer(dc, this);
     rtcSetOpenCallback(dc, &RtcTransport::on_channel_open);
     rtcSetClosedCallback(dc, &RtcTransport::on_channel_closed);
@@ -824,7 +840,55 @@ private:
   std::chrono::steady_clock::time_point held_until_;
 };
 
+// net_rtc_handles.h: what is open, for net_shutdown().
+std::mutex s_handles_mutex;
+std::map<int, RtcHandleKind> s_handles;
+
+// Deletes every handle still open: channels, then their connections, then
+// sockets, the order RtcTransport::close() uses. A deleted handle's
+// callbacks no longer reach the object that owned it (the library drops
+// the user pointer first), and those objects are never used again: the
+// process is on its way out.
+int delete_open_handles() {
+  static const RtcHandleKind ORDER[] = {RTC_HANDLE_CHANNEL, RTC_HANDLE_PEER,
+                                        RTC_HANDLE_SOCKET};
+  int deleted = 0;
+  // More than one pass: a joiner's channels are adopted on a library thread
+  // (on_data_channel), and one that was already being delivered when its
+  // connection was deleted registers after the first pass took the list.
+  for (int pass = 0; pass < 3; pass++) {
+    std::map<int, RtcHandleKind> open;
+    {
+      std::lock_guard<std::mutex> lock(s_handles_mutex);
+      open.swap(s_handles);
+    }
+    if (open.empty()) break;
+    for (size_t k = 0; k < sizeof(ORDER) / sizeof(ORDER[0]); k++) {
+      std::map<int, RtcHandleKind>::const_iterator it;
+      for (it = open.begin(); it != open.end(); ++it) {
+        if (it->second != ORDER[k]) continue;
+        if (ORDER[k] == RTC_HANDLE_CHANNEL) rtcDeleteDataChannel(it->first);
+        else if (ORDER[k] == RTC_HANDLE_PEER) rtcDeletePeerConnection(it->first);
+        else rtcDeleteWebSocket(it->first);
+        deleted++;
+      }
+    }
+  }
+  return deleted;
+}
+
 }  // namespace
+
+void rtc_handle_opened(int id, RtcHandleKind kind) {
+  if (id < 0) return;
+  std::lock_guard<std::mutex> lock(s_handles_mutex);
+  s_handles[id] = kind;
+}
+
+void rtc_handle_closed(int id) {
+  std::lock_guard<std::mutex> lock(s_handles_mutex);
+  s_handles.erase(id);
+}
 
 // True while a transport holds this port with its ICE socket bound (a
 // failed bind releases it): the self-test's evidence that the pinning took
@@ -846,15 +910,20 @@ NetTransport *create_rtc_transport() {
   return new RtcTransport();
 }
 
-// rtcCleanup destroys whatever handles are still open, then joins the worker
-// pool, the WebSocket poll service and the SCTP/DTLS globals; it gives up by
-// itself after 10 s and is a no-op when the library never started. It must
-// not run on one of the library's callback threads.
+// rtcCleanup joins the worker pool, the WebSocket poll service and the
+// SCTP/DTLS globals; it gives up by itself after 10 s and is a no-op when
+// the library never started. It must not run on one of the library's
+// callback threads. It would also destroy whatever handles are still open,
+// but it deadlocks doing that (net_rtc_handles.h), so they are deleted
+// here first: a quit through the window's close button gets here with the
+// room, join or game it interrupted still open.
 void net_shutdown() {
   const Uint32 t0 = SDL_GetTicks();
+  const int open = delete_open_handles();
   rtcCleanup();
-  SDL_Log("net: shutdown, transport threads stopped (%u ms)",
-          (unsigned)(SDL_GetTicks() - t0));
+  SDL_Log("net: shutdown, transport threads stopped (%u ms, %d open "
+          "handle%s closed first)", (unsigned)(SDL_GetTicks() - t0), open,
+          open == 1 ? "" : "s");
 }
 
 #endif /* NEWTONIA_NET_RTC */
