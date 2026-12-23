@@ -51,7 +51,7 @@ shard_drivers() {
                          ownroom mismatch policy policy_signin policy_peer policy_members identity identity_legacy pairstart fly
                          nseat_lobby_kick nseat_lobby_mouse nseat_ban_token lobby_leave lobby_reclaim lobby_joiner_reconnect
                          relay_retry
-                         lan_anon" ;;
+                         lan_anon no_manual_codes" ;;
     netplay-core) echo "room weapons_net missile_net pickup_switch_net
                         turret_net shock_net shock_hazards_net hazards_net
                         timeslow_net impacts replay_online nseat_pause

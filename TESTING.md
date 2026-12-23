@@ -868,6 +868,12 @@ test/e2e/lan_hidden.sh # LAN-visibility opt-out: preseeds lan_visible=0 in the
                      # and the joiner discovers nothing ("lan host found"
                      # absent) - the host still reaches the manual fallback, so
                      # the missing beacon is the pref, not a stalled flow.
+test/e2e/no_manual_codes.sh # A build without the manual copy and paste codes
+                     # (NEWTONIA_NO_MANUAL_CODES; the driver sets its run-time
+                     # twin NEWTONIA_NET_TEST_NO_MANUAL_CODES=1): with the relay
+                     # on a dead port HOST lands on the failure screen ("host
+                     # failed", never "manual fallback"), TRY AGAIN brings back
+                     # a chooser that can HOST again, and Esc leaves to the menu.
 test/e2e/lan_anon.sh # ALLOW ANONYMOUS NO closes the LAN door COMPLETELY (a
                      # LAN peer can never be attested; the old exemption let a
                      # banned pilot rename and re-enter over the couch path —
