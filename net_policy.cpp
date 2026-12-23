@@ -163,4 +163,38 @@ void net_peer_admitted(const NetIdentity &) {
   NET_LOG("net: platform told peer admitted\n");
 }
 
+// Test hook, inert without the env var: NEWTONIA_NET_TEST_PEER_PROFILE=1
+// offers a profile for every other player and "xbox" only for one the
+// worker attests as an Xbox player with an account id, the rule a console
+// backend applies; showing one logs a line the e2e drivers count
+// (test/e2e/peer_profile.sh). Cached: asked per row, per frame.
+static int test_profile_mode() {
+  static int mode = -1;
+  if (mode < 0) {
+    const char *e = std::getenv("NEWTONIA_NET_TEST_PEER_PROFILE");
+    mode = !e || !e[0] || e[0] == '0' ? 0
+           : std::strcmp(e, "xbox") == 0 ? 2 : 1;
+  }
+  return mode;
+}
+
+bool net_peer_profile_available(const NetIdentity &who) {
+  const int mode = test_profile_mode();
+  if (mode == 1) return true;
+  if (mode == 2)
+    return who.platform == NET_PLATFORM_XBOX &&
+           who.platform_trust == NET_TRUST_ATTESTED &&
+           !who.platform_account.empty();
+  return false;
+}
+
+void net_peer_show_profile(const NetIdentity &who) {
+  if (!net_peer_profile_available(who)) return;
+  NET_LOG("net: platform profile shown (platform %u, account %s)\n",
+          (unsigned)who.platform,
+          who.platform_account.empty() ? "none" : "given");
+}
+
+bool net_profile_accounts_wanted() { return test_profile_mode() != 0; }
+
 #endif  // NEWTONIA_NET_POLICY_BACKEND

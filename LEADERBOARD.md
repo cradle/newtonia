@@ -291,10 +291,12 @@ client → {t:"qualify", season, score, players[, platform, name, cred]}
 worker → {t:"qualify", place, cutline, would_place, own_best}
                         // one D1 read (+ one verify + own-row read with cred)
 
-client → {t:"top", season, players, count}            // count ≤ 100
+client → {t:"top", season, players, count             // count ≤ 100
+                   [, platform, name, cred]}          // who is reading
 worker → {t:"top", rows:[{rank, name, platform, verified, score,
                           generation, duration_ms, date, has_replay,
-                          run_id, format, save_format}]}
+                          run_id, format, save_format[, account]}]}
+                        // account: see "Profile accounts" below
                         // format/save_format: the replay's format_version
                         // + embedded savegame version, so a client can
                         // grey out rows its build cannot play back BEFORE
@@ -337,9 +339,43 @@ scores(season TEXT, players INTEGER, run_id TEXT, score INTEGER,
        name TEXT, platform INTEGER, verified INTEGER,
        platform_key TEXT,          -- hashed attested account id (required)
        blob_key TEXT,              -- R2 key, '' once demoted to score-only
+       profile_account TEXT,       -- clear account id, Xbox rows only
        PRIMARY KEY (season, run_id))
 CREATE INDEX scores_rank ON scores(season, players, score DESC);
 ```
+
+### Profile accounts (2026-12-23)
+
+A console platform can require that a player listed on a leaderboard is
+reachable on the platform's own profile screen (Xbox certification: access
+to the gamercard of any other Xbox player met in the title, leaderboards
+included). That screen opens by account id, and `platform_key` is a hash,
+so for the platforms in the worker's `PROFILE_PLATFORMS` (Xbox only) a row
+also keeps the account in the clear, in `profile_account`.
+
+- Who is sent it: only a reader the worker has verified on the SAME
+  platform. A `top` may carry the reader's `platform`, `name` and `cred`;
+  the worker verifies them once per connection (on the verify budget, and
+  only for a profile platform), remembers the result across hibernation,
+  and from then on adds `account` to that platform's rows. Everyone else,
+  the website snapshot included, gets the rows as before. This is the rule
+  the signalling worker already follows for players in a room (Xbox user
+  ids go to verified Xbox players only).
+- Where it is written: at submit, and for a row that predates the column,
+  whenever its player next verifies (a `qualify` or a `top` with a
+  credential backfills every row of that account).
+- The client (`net_board.h` `Row::account`) keeps it only when it is up to
+  32 letters and digits, and sends its own identity on `top` only where
+  the platform backend asks for accounts (`net_profile_accounts_wanted()`,
+  net_policy.h). The menu then asks, on a confirm on such a row, WATCH
+  REPLAY or VIEW PROFILE, and the profile goes through
+  `net_peer_show_profile`.
+- It is a platform account id held for the life of the row. A platform's
+  rules about deleting a closed account's data apply to this column as
+  they do to `platform_key`.
+
+Tests: `board/test/profile_account_test.mjs`,
+`test/unit/board_proto_test.cpp`, `test/e2e/board_profile.sh`.
 
 ## Site leaderboard — the website's read-only view (2026-08-04)
 

@@ -355,8 +355,43 @@ private:
   // may rejoin), true = BAN (they may not). Left/right picks it, and it
   // resets to the softer one whenever the highlight moves.
   bool roster_ban_ = false;
-  bool roster_open() const { return roster_active_ && !running &&
-                                    roster_available(); }
+  // A remote pilot's seat (either role online) whose platform profile this
+  // machine can show (net_policy.h net_peer_profile_available): the row
+  // then carries a PROFILE action. On the host it sits left of KICK and is
+  // what the row opens on; on a joiner, and on a host's row for a pilot
+  // who has dropped, it is the row's only action.
+  bool roster_profile_ = false;
+  bool roster_row_is_remote(int row) const;
+  bool roster_row_can_profile(int row) const;
+  bool roster_row_profile_picked(int row) const {
+    return roster_row_can_profile(row) &&
+           (roster_profile_ || !roster_row_is_peer(row));
+  }
+  // Any seat here has a profile to show: the players list is then offered
+  // to a joiner too, and from the game over screen (both roles), since the
+  // HUD rows that name the players can't be picked with the cursor.
+  // The wire seat a roster row shows, 0 for a row that is not a seat.
+  int roster_row_seat(int row) const;
+  GLShip *roster_ship_at(int row) const;
+  bool roster_profiles_offered() const;
+  // Seats (bit n = seat n) the last tick offered a profile for; a change
+  // is logged (the lobby's twin, NetLobby::profile_offer_log).
+  unsigned net_profile_offer_mask_ = 0;
+  void net_profile_offer_log();
+  void roster_show_profile(int row);
+  // The game over screen's PLAYERS row, above EXIT TO MENU, while
+  // roster_profiles_offered(): the pause menu is gone by then, and this is
+  // the way to the same list. EXIT TO MENU keeps the highlight until the
+  // player moves it, so every exit key still leaves as before.
+  bool gameover_players_offered() const;
+  bool gameover_players_sel_ = false;
+  // True when the key was this row's to answer (see keyboard_up).
+  bool gameover_nav(unsigned char nav);
+  bool roster_open() const {
+    return roster_active_ && roster_available() &&
+           (!running || (all_players_out() && roster_profiles_offered() &&
+                         !net_card_owns_input()));
+  }
   // Rows: one per seat, plus a trailing ADD row while under MAX_PLAYERS.
   int roster_row_count() const;
   // src: the pad that pressed, for the CONTROLLER LAYOUT row (PAD_NONE
@@ -831,6 +866,17 @@ private:
     }
     return kNone;
   }
+  // The identity to ask the platform about for a profile: the seat's
+  // badge identity, with the worker's word about that player folded in. A
+  // host's roster and a client's seat 1 already carry it; for the OTHER
+  // clients a client folds what the worker told it about the joiner the
+  // host says holds that seat (net_seat_jids_ below, net_members_).
+  NetIdentity net_profile_identity_for_seat(int seat) const;
+  // Client: the signalling worker's joiner id of each other client's seat,
+  // from MSG_PEER_IDENT's trailing field ("" from an older host or for a
+  // LAN-door seat). The host's word on who sits where; the worker's on who
+  // they are.
+  std::string net_seat_jids_[MAX_PLAYERS + 1];
   // A client's store of the OTHER clients' identities, indexed by wire seat
   // (0 and 1 unused — the host's identity comes from the handshake). Filled
   // by the MSG_PEER_IDENT relay; empty = role label, exactly the legacy UI.

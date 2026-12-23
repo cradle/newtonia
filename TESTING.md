@@ -278,6 +278,20 @@ with real time) is given up on after 30 drops whatever its size, including
 when it sits under a draining backlog. Runs in `linux.yml`; the pairing
 check is `test/e2e/joiner_stall.sh`.
 
+### Leaderboard client account handling unit test
+
+```sh
+g++ -std=c++11 -Wall -I. -I/usr/include/SDL2 test/unit/board_proto_test.cpp net_board.cpp net_signal.cpp -o /tmp/board_proto_test && /tmp/board_proto_test
+```
+
+The leaderboard client's `top` request and row parser where they carry a
+platform account (LEADERBOARD.md "Profile accounts"): a request without a
+credential is byte for byte the plain one, the reader's identity is appended
+and escaped when there is one, and a row's `account` is kept only when it is
+up to 32 letters and digits (it reaches a platform call). Runs in
+`linux.yml`; the worker's half is `board/test/profile_account_test.mjs` and
+the two together are `test/e2e/board_profile.sh`.
+
 ### Room members message unit test (no SDL needed)
 
 ```sh
@@ -806,6 +820,7 @@ node test/snapshot_guard_test.mjs  # site snapshot single-flight / backoff / wat
 node test/submit_race_test.mjs     # same-run upload race: row/blob consistency (unit)
 node test/submit_storage_test.mjs  # submission storage ownership on real SQLite: racing uploads, commit-safe cleanup
 node test/budget_test.mjs          # per-IP limiter fail-closed + per-connection budgets
+node test/profile_account_test.mjs # a row's platform account (Xbox): stored at submit, sent only to a reader verified on that platform, backfilled for older rows
 # (the three SQL-driven units run the worker's real statements on node:sqlite —
 #  Node 22.13+; the ExperimentalWarning it prints is expected)
 # Protocol test against the real worker under miniflare (local D1/R2):
@@ -1534,6 +1549,29 @@ test/e2e/door_hold_queue.sh # checks that queue up: in the waiting room each
                      # slow-each:N), and two newcomers reaching the rejoin
                      # door together are held one at a time; the second,
                      # who blocks the first, leaves from the door unseated
+test/e2e/peer_profile.sh # a platform profile for the other players
+                     # (net_policy.h net_peer_show_profile). Hook
+                     # NEWTONIA_NET_TEST_PEER_PROFILE=xbox stands in for a
+                     # backend that knows only players the room server
+                     # verified on its own platform and gave it an account
+                     # for; three desktop builds claim that platform against
+                     # its own FAKE_VERIFY relay and a fourth stays plain.
+                     # The host's waiting-room row opens on PROFILE and a
+                     # confirm reaches the backend with the account; the
+                     # joiner's waiting screen has VIEW PROFILE for the host;
+                     # in the game the players list shows a profile on the
+                     # host and on a joiner (another joiner's too, through
+                     # the member id MSG_PEER_IDENT carries); the game over
+                     # screen's PLAYERS row opens the same list; the plain
+                     # player is offered nobody's anywhere
+test/e2e/board_profile.sh # the same for a leaderboard row, against its own
+                     # FAKE_VERIFY board worker seeded with one row from the
+                     # platform and one from Steam: a verified reader on the
+                     # platform gets that row's account (the worker's
+                     # profile_account column), a confirm on the row asks
+                     # WATCH REPLAY or VIEW PROFILE, and VIEW PROFILE reaches
+                     # the backend with the account; a plain desktop reader
+                     # gets two plain rows
 ```
 
 `NEWTONIA_TEST_SPAWN_PICKUPS=1` (offline, inert without the env var) rings

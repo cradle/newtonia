@@ -7,6 +7,7 @@
 #include "state.h"
 #include "savegame.h"
 #include "net_board.h"
+#include "net_identity.h"
 #include "preferences.h"  // MAX_PLAYERS sizes the per-player option arrays
 
 class Menu : public State {
@@ -102,6 +103,19 @@ private:
   int  board_up_phase_shown() const; // board_up_phase_, but only on ITS board
   void board_poll();               // drive NetBoard events (from tick)
   void board_nav_confirm();        // confirm on the current selection
+  // A score row whose player's platform profile can be shown (net_policy.h)
+  // answers confirm with a short picker, WATCH REPLAY / VIEW PROFILE /
+  // BACK, where every other row goes straight to its replay. Cursor
+  // screens only: no touch platform has a profile to show.
+  NetIdentity board_row_identity(const NetBoard::Row &r) const;
+  bool board_row_can_profile(const NetBoard::Row &r) const;
+  enum BoardPick { BOARD_PICK_WATCH, BOARD_PICK_PROFILE, BOARD_PICK_BACK };
+  int  board_pick_count() const;
+  BoardPick board_pick_at(int i) const;
+  void board_pick_nav(unsigned char key, bool confirm);
+  void board_pick_confirm();
+  void board_draw_pick();
+  void board_watch_row(const NetBoard::Row &r);
   void board_cycle_season(int dir);// step the browsed season (SEASON row)
   bool board_transfer_busy() const;// a fetch or upload is in flight
   int  board_entry_count() const;  // toggle row + score rows + upload row
@@ -216,6 +230,11 @@ private:
   std::string board_up_sent_cred_;      // rejected credential (retry waits for
                                         // a different one)
   bool board_fetching_ = false;         // replay download in flight
+  bool board_viewer_sent_ = false;      // this socket's list said who asks
+  bool board_pick_ = false;             // the row picker is up
+  int  board_pick_sel_ = 0;
+  NetBoard::Row board_pick_row_;        // its row, copied: the list can
+                                        // be replaced under the picker
   int  sensitivity_index_[MAX_PLAYERS] = {2, 2, 2, 2};  // per-player index into SENSITIVITY_VALUES
   int  smoothing_index_[MAX_PLAYERS]   = {1, 1, 1, 1};  // per-player index into SMOOTHING_VALUES (1=NORMAL=0.004)
   int  star_density_index_   = 4;       // index into STAR_DENSITY_MULTIPLIERS (4=full)

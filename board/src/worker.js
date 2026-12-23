@@ -337,6 +337,37 @@ async function platform_key(account) {
       .map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+// The platform account a row keeps IN THE CLEAR, for the platforms whose
+// own rules have every player able to open the profile of any other player
+// of that platform they meet in the game, leaderboard rows included (Xbox:
+// the id its profile card is opened with). Only that platform's rows hold
+// one, and only a verified player of the SAME platform is ever sent it (the
+// `top` handler): nobody else has a use for it, and every other row stays
+// keyed by the hash alone. "" for every other platform.
+const PROFILE_PLATFORMS = new Set([6 /* NET_PLATFORM_XBOX */]);
+export function profile_account(identity) {
+  if (!identity || !PROFILE_PLATFORMS.has(Number(identity.platform))) return "";
+  const a = String(identity.account || "");
+  const id = a.slice(a.indexOf(":") + 1);
+  // The id is echoed to clients and reaches a platform call there: digits
+  // and letters only, bounded, or nothing.
+  return /^[A-Za-z0-9]{1,32}$/.test(id) ? id : "";
+}
+
+// A row written before the column existed has no account, and the upsert
+// only rewrites a row when the score improves. So whenever a player of a
+// profile platform proves who they are, their rows learn it.
+async function backfill_profile_account(db, identity) {
+  const acct = profile_account(identity);
+  if (!acct) return;
+  try {
+    await db.prepare(
+        `UPDATE scores SET profile_account = ?1
+         WHERE platform_key = ?2 AND profile_account = ''`)
+        .bind(acct, await platform_key(identity.account)).run();
+  } catch (e) {}
+}
+
 // ---- D1 ------------------------------------------------------------------
 
 let schema_ready = false; // per-isolate; CREATE IF NOT EXISTS is idempotent
@@ -353,6 +384,7 @@ export async function ensure_schema(db) {
            platform_key TEXT NOT NULL, blob_key TEXT NOT NULL,
            format INTEGER NOT NULL DEFAULT 0,
            save_format INTEGER NOT NULL DEFAULT 0,
+           profile_account TEXT NOT NULL DEFAULT '',
            PRIMARY KEY (season, run_id))`),
     db.prepare(`CREATE INDEX IF NOT EXISTS scores_rank
                 ON scores(season, players, score DESC)`),
@@ -388,6 +420,7 @@ export async function ensure_schema(db) {
   for (const ddl of [
     `ALTER TABLE scores ADD COLUMN format INTEGER NOT NULL DEFAULT 0`,
     `ALTER TABLE scores ADD COLUMN save_format INTEGER NOT NULL DEFAULT 0`,
+    `ALTER TABLE scores ADD COLUMN profile_account TEXT NOT NULL DEFAULT ''`,
   ]) {
     try { await db.prepare(ddl).run(); } catch (e) {}
   }
@@ -1017,6 +1050,10 @@ export class Session {
     // verified identity waiting for this socket's next submit.
     this.qualify_verified_ = false;
     this.qualify_identity_ = null;
+    // Who is READING (the `top` handler): whether this socket already spent
+    // its one viewer verify, and the platform it proved (0 = nobody).
+    this.viewer_verified_ = false;
+    this.viewer_platform_ = 0;
   }
 
   // Per-connection state lives in memory, and `acceptWebSocket` + the storage
@@ -1058,6 +1095,8 @@ export class Session {
     this.qualify_verified_ = a.qv === true;
     this.qualify_identity_ = a.qid && typeof a.qid.account === "string"
         ? a.qid : null;
+    this.viewer_verified_ = a.vv === true;
+    this.viewer_platform_ = Number(a.vp) || 0;
     this.last_active_ = Number(a.la) || 0;
     this.last_persisted_active_ = this.last_active_;
   }
@@ -1070,6 +1109,7 @@ export class Session {
         submits: this.submits, fetches: this.fetches,
         forced: !!this.forced_reject_once_,
         qv: !!this.qualify_verified_, qid: this.qualify_identity_ || null,
+        vv: !!this.viewer_verified_, vp: this.viewer_platform_ || 0,
         la: this.last_active_,
       });
     } catch (e) {}
@@ -1235,10 +1275,34 @@ export class Session {
       if (!season_ok(season)) return this.err(ws, "bad-season");
       await ensure_schema(this.env.DB);
       if (msg.t === "top") {
+        // Who is reading (optional): the same identity triple a submit
+        // carries. A reader who proves an account on a profile platform is
+        // sent the account of that platform's rows, so their device can
+        // open those players' profiles; everyone else gets the list as it
+        // always was. One verify per connection, as for the qualify, and
+        // over the per-IP verify budget the list is simply answered
+        // without accounts, never refused.
+        if (typeof msg.cred === "string" && msg.cred &&
+            !this.viewer_verified_) {
+          this.viewer_verified_ = true;
+          const claimed = Number(msg.platform) >>> 0;
+          const who = PROFILE_PLATFORMS.has(claimed) &&
+              (await within_limit(this.env, this.ip, "verify", this.dev))
+              ? await verify_identity(this.env, claimed, msg.name, msg.cred,
+                                      this.dev)
+              : null;
+          if (who && profile_account(who)) {
+            this.viewer_platform_ = Number(who.platform);
+            await backfill_profile_account(this.env.DB, who);
+          }
+          this.persist(ws);
+        }
+        const viewer = this.viewer_platform_;
         const count = Math.min(Math.max(Number(msg.count) || 25, 1), KEEP_N);
         const rows = await this.env.DB.prepare(
             `SELECT run_id, score, generation, duration_ms, submitted_at,
-                    name, platform, verified, blob_key, format, save_format
+                    name, platform, verified, blob_key, format, save_format,
+                    profile_account
              FROM scores WHERE season = ?1 AND players = ?2
              ORDER BY score DESC, submitted_at ASC LIMIT ?3`)
             .bind(season, players, count).all();
@@ -1262,6 +1326,11 @@ export class Session {
             // browsing an old season can grey out rows its build cannot
             // play back BEFORE downloading (0 = row predates the columns).
             format: Number(r.format), save_format: Number(r.save_format),
+            // The row's platform account, to a verified reader of the same
+            // profile platform only (see above); the field is absent for
+            // everyone else and on every other row.
+            ...(viewer && Number(r.platform) === viewer && r.profile_account
+                ? { account: String(r.profile_account) } : {}),
           })),
         });
         return;
@@ -1303,6 +1372,7 @@ export class Session {
           // (Play Games' server auth code), so the one spent here must not
           // leave the upload that follows unattested. Spent by one submit.
           this.qualify_identity_ = who;
+          await backfill_profile_account(this.env.DB, who);
           const mine = await this.env.DB.prepare(
               `SELECT score FROM scores
                WHERE season = ?1 AND players = ?2 AND platform_key = ?3`)
@@ -1564,20 +1634,22 @@ export class Session {
     await db.batch([db.prepare(
         `INSERT INTO scores(season, players, run_id, score,
            generation, duration_ms, submitted_at, name, platform, verified,
-           platform_key, blob_key, format, save_format)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+           platform_key, blob_key, format, save_format, profile_account)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
+                 ?15)
          ON CONFLICT(season, players, platform_key) DO UPDATE SET
            run_id = excluded.run_id, score = excluded.score,
            generation = excluded.generation, duration_ms = excluded.duration_ms,
            submitted_at = excluded.submitted_at, name = excluded.name,
            platform = excluded.platform, verified = excluded.verified,
            blob_key = excluded.blob_key, format = excluded.format,
-           save_format = excluded.save_format
+           save_format = excluded.save_format,
+           profile_account = excluded.profile_account
          WHERE excluded.score > scores.score`)
         .bind(hd.season, players, hd.run_id, hd.score, hd.generation,
               hd.duration_ms, Date.now(), identity.name, identity.platform,
               identity.verified ? 1 : 0, key, blob_key,
-              hd.format_version, hd.save_version),
+              hd.format_version, hd.save_version, profile_account(identity)),
       bump_rev(db)]);
     // Did this UPLOAD win the slot? The surviving row for this player tells
     // us unambiguously (covers the lost-the-WHERE race too) — judged by the

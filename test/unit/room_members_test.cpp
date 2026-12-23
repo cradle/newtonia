@@ -91,9 +91,18 @@ int main() {
         "undescribed members wait while frames are expected");
   m.note_identity("2", NET_PLATFORM_XBOX, "", false, "", "");
   check(m.verdict() == NET_PEER_WAIT, "a claimed Xbox member waits");
+  check(m.attested_of("2") == nullptr, "a claim alone is no attested identity");
   m.note_identity("2", NET_PLATFORM_XBOX, "", true, "k", "XUID-2");
   m.note_identity("3", NET_PLATFORM_STEAM, "PC", true, "", "");
   check(m.verdict() == NET_PEER_ALLOW, "attested members allowed");
+  // The worker's word about one member, for a seat's profile (GLGame's
+  // net_profile_identity_for_seat): only once attested, account included.
+  check(m.attested_of("2") && m.attested_of("2")->platform_account == "XUID-2" &&
+            m.attested_of("2")->platform == NET_PLATFORM_XBOX,
+        "an attested member's identity carries its account");
+  check(m.attested_of("3") && m.attested_of("3")->platform_account.empty(),
+        "an attested member of another platform has no account");
+  check(m.attested_of("9") == nullptr, "an unknown member has no identity");
   check(m.admit_allowed() == NET_PEER_ALLOW && admitted_calls == 2,
         "both members reported admitted");
   check(m.admit_allowed() == NET_PEER_ALLOW && admitted_calls == 2,

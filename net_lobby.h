@@ -265,6 +265,32 @@ private:
   // Left/right picks it; moving the highlight resets to the softer one.
   bool host_ban_ = false;
   bool host_row_can_ban(int row) const;
+  // A third action on a peer row where the platform has a profile to show
+  // for that player and expects the game to offer it (net_policy.h
+  // net_peer_profile_available; a console's own profile card). It sits to
+  // the LEFT of KICK and is what such a row opens on: one confirm shows
+  // the card, with nothing to arm. Read through host_row_profile_picked,
+  // so a flag left over from another row can't pick an action the row
+  // does not have.
+  bool host_profile_ = false;
+  bool host_row_can_profile(int row) const;
+  bool host_row_profile_picked(int row) const {
+    return host_profile_ && host_row_can_profile(row);
+  }
+  // The identity the profile call is given: the seating-time attestation,
+  // else the one that landed after it (as host_row_can_ban reads them).
+  NetIdentity host_row_profile_identity(int row) const;
+  // Joiner, Connected screen: the host's identity with the worker's word
+  // folded in, and whether the platform has a profile to show for it. The
+  // screen then draws a VIEW PROFILE row that confirm answers.
+  NetIdentity joiner_host_identity() const;
+  bool joiner_profile_offered() const;
+  int joiner_profile_line_ = -1;
+  // Which seats (bit n = seat n; bit 1 = the host, on a joiner) the last
+  // tick offered a profile for: a change is logged, so a log says what the
+  // screen offered without a screenshot.
+  unsigned profile_offer_mask_ = 0;
+  void profile_offer_log();  // the drawn row, for the pointer
   void host_kick_selected(bool ban);
   // Remove seated_[idx], telling them why (`event`: EV_KICKED, or
   // EV_ROOM_REFUSED when another player turned them away — `refused_by`

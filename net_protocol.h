@@ -324,7 +324,12 @@ enum MsgType {
   // because this message already shipped at PROTO 25 without it — the
   // savegame append rule applied to a message body: an old reader stops
   // short of the extra byte, a new reader treats absence as flags 0
-  // (no carve-out, the under-render direction). The host shares each remote seat's
+  // (no carve-out, the under-render direction). After the flags, by the
+  // same rule (2026-12-23): u8 jid_len (0..ROOM_MEMBER_ID_MAX) and jid_len
+  // bytes, the seat's signalling-worker joiner id ("" for a LAN-door
+  // seat), so a client can match the seat to what the WORKER told it
+  // about that joiner (NetRoomMembers::attested_of; the platform profile
+  // of another joiner, net_policy.h). The host shares each remote seat's
   // badge identity with every client, so a client's HUD can name the OTHER
   // clients (its own handshake only ever carried the host's). Display
   // metadata only, like the HELLO/WELCOME identity append — and like that

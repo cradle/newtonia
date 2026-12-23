@@ -960,6 +960,39 @@ this player was verified. Replaced, before merging, a first version that
 kept the relay socket open all game as a watcher: it did not reconnect,
 and a newcomer who joined while it was down was never checked.
 
+**Platform profiles for the other players (2026-12-23).** A console
+platform can require that every other player of that platform met in the
+game is reachable on the platform's own profile screen, wherever the game
+lists players, and whether or not the game shows the platform's name for
+them (Xbox certification's gamercard rule; this game shows such a player
+as "PLAYER 2 - XBOX"). The policy seam grew two calls for it:
+`net_peer_profile_available(who)` (cheap, asked every frame a list draws)
+and `net_peer_show_profile(who)`. The default backend has no profiles, so
+no other build changes; the fork's backend answers for a player the worker
+verified on its own platform and sent the account id for
+(`NetIdentity::platform_account`, which already travels only between such
+players). Where it answers yes, on cursor screens (the consoles):
+
+- the host's waiting-room row for that player has a third action, left of
+  KICK, and opens on it (`< PROFILE >`, then KICK, then BAN); the joiner's
+  waiting screen has a VIEW PROFILE row under HOSTED BY;
+- the pause menu's PLAYERS list, which only a host had online, opens for a
+  joiner too once someone in the game has a profile: one row per seat in
+  seat order, the profile the only action there, nothing to kick;
+- the game over screen has a PLAYERS row over EXIT TO MENU that opens the
+  same list.
+
+A joiner knows the host through the worker, but another joiner only by the
+name and badge the host relays. So `MSG_PEER_IDENT` now ends with that
+seat's worker joiner id (a length byte and the id, appended after the
+flags, read only when present), and the joiner looks the seat up in what
+the worker itself told it about the room's members
+(`NetRoomMembers::attested_of`). The host's word says who sits where; the
+account still comes only from the worker. Leaderboard rows: LEADERBOARD.md
+"Profile accounts". Hook `NEWTONIA_NET_TEST_PEER_PROFILE` (`1` = everyone,
+`xbox` = a verified player of platform 6 with an account) stands in for a
+backend; `test/e2e/peer_profile.sh` and `board_profile.sh` drive it.
+
 **The rejoin door holds a newcomer until the room has checked them
 (2026-10-31, fork NETPLAY_XBOX.md 7e).** The door used to seat a
 newcomer the moment the handshake finished and let the checks run after,

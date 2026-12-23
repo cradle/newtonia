@@ -53,6 +53,15 @@ public:
     allowed_reported_.clear();
   }
   bool known(const std::string &jid) const { return ids_.count(jid) != 0; }
+  // The worker's verified attestation of a joiner, or null while only its
+  // claim (or nothing) has arrived. For the platform's profile of that
+  // player (net_policy.h net_peer_profile_available).
+  const NetIdentity *attested_of(const std::string &jid) const {
+    std::map<std::string, Member>::const_iterator it = ids_.find(jid);
+    return it != ids_.end() && it->second.attested.attested()
+               ? &it->second.attested
+               : nullptr;
+  }
   // A lookup answered for this jid with nothing to say about it (a player
   // who never proved who they are): it is known now, as nobody in
   // particular, and asked about with empty identities.

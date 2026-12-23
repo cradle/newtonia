@@ -102,4 +102,37 @@ NetPeerVerdict net_peer_verdict(const NetIdentity &claimed,
 // must not block. The default does nothing but log.
 void net_peer_admitted(const NetIdentity &attested);
 
+// Can the platform show this player's profile, and does it expect the game
+// to offer that wherever the player is listed? `who` is a peer's identity
+// with the worker's attestation folded in (net_apply_attested), so it
+// carries the account id where the worker sent one (net_identity.h
+// platform_account). A console platform requires a way to its own profile
+// card for every player of that platform met in the game, even one the
+// game shows by a role label instead of a name; the Xbox fork's backend
+// answers true for a verified Xbox player whose user id arrived. True adds
+// a PROFILE action beside that player's row on the lists the cursor can
+// reach: the host's waiting room and the joiner's, the players list behind
+// the pause menu and the game over screen, and the leaderboard.
+// Same hot-path rule as the calls above: answered from `who` and cached
+// state, never a service call (the lists ask per row, per frame). The
+// default backend answers false, so no screen changes on any other build.
+bool net_peer_profile_available(const NetIdentity &who);
+
+// Show that player's profile: the platform's own card, drawn by the system
+// over the game. Called from the main thread when the player picks the
+// PROFILE action; must not block, and may do nothing (nobody signed in,
+// the card already open). Only for an identity the call above allowed. The
+// default backend only logs.
+void net_peer_show_profile(const NetIdentity &who);
+
+// True on a platform whose profile of a LEADERBOARD row is reached through
+// that row's platform account. The leaderboard screen then proves who is
+// asking (this platform's verification credential, once per board socket),
+// and the worker adds the account to the rows of the asker's own platform,
+// for a verified asker only (board/src/worker.js, the `top` handler). A row
+// that arrives with one is offered to net_peer_profile_available like any
+// peer. Default false: the list is asked for as it always was, with no
+// credential, and no row carries an account.
+bool net_profile_accounts_wanted();
+
 #endif /* NET_POLICY_H */

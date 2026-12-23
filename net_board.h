@@ -45,6 +45,11 @@ class NetBoard {
     // unknown, so the download is allowed and playback decides.
     uint16_t format = 0;
     uint16_t save_format = 0;
+    // The row's platform account, present only where the worker sent it:
+    // to a verified asker of the row's own platform, on a platform whose
+    // player profiles are opened by account (net_policy.h
+    // net_profile_accounts_wanted). Letters and digits only. "" otherwise.
+    std::string account;
   };
 
   // One entry of the season browser's list ({t:"seasons"} — the seasons
@@ -99,7 +104,15 @@ class NetBoard {
                        uint32_t score, uint8_t platform = 0,
                        const std::string &name = std::string(),
                        const std::string &cred = std::string()) = 0;
-  virtual void top(const std::string &season, int players, int count) = 0;
+  // The identity triple is optional here too (empty cred = the plain
+  // list): with it, a verified asker on a platform whose profiles are
+  // opened by account gets that platform's rows with Row::account filled.
+  // The worker verifies once per socket and remembers, so later lists on
+  // the same socket need none.
+  virtual void top(const std::string &season, int players, int count,
+                   uint8_t platform = 0,
+                   const std::string &name = std::string(),
+                   const std::string &cred = std::string()) = 0;
   // List the seasons that exist (newest first) — the menu's season browser.
   virtual void seasons() = 0;
   virtual void rank_of(const std::string &season, int players,
@@ -185,7 +198,10 @@ std::string qualify_frame(const std::string &season, int players,
                           uint32_t score, uint8_t platform = 0,
                           const std::string &name = std::string(),
                           const std::string &cred = std::string());
-std::string top_frame(const std::string &season, int players, int count);
+std::string top_frame(const std::string &season, int players, int count,
+                      uint8_t platform = 0,
+                      const std::string &name = std::string(),
+                      const std::string &cred = std::string());
 std::string seasons_frame();
 std::string rank_of_frame(const std::string &season, int players,
                           uint32_t score);

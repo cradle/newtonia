@@ -1273,13 +1273,25 @@ void NetLobby::confirm() {
       // A peer row is picked: first confirm arms, second performs whichever
       // removal left/right settled on. START is still on this same key with
       // no row picked, which is why arming exists at all.
-      if (host_kick_armed_ == host_sel_) host_kick_selected(host_ban_);
-      else host_kick_armed_ = host_sel_;
+      // The profile action has nothing to arm: one confirm shows the card.
+      if (host_row_profile_picked(host_sel_)) {
+        NET_LOG("[lobby] waiting room: showing seat %d's profile\n",
+                seated_[host_sel_].seat);
+        net_peer_show_profile(host_row_profile_identity(host_sel_));
+      } else if (host_kick_armed_ == host_sel_) {
+        host_kick_selected(host_ban_);
+      } else {
+        host_kick_armed_ = host_sel_;
+      }
     } else {
       // PB-D6: the room screen's first-ever confirm — START GAME with
       // whoever is seated (the room also auto-starts when it fills).
       waiting_room_start();
     }
+  } else if (joiner_profile_offered()) {
+    // The joiner's waiting screen: its one row is the host's profile.
+    NET_LOG("[lobby] showing the host's profile\n");
+    net_peer_show_profile(joiner_host_identity());
   } else if (lan_rejoin_browsing() && lan_sel_ >= 0) {
     // Enter/A on a highlighted row of the rejoin wait screen (see draw's
     // RoomJoining case): join it instead of waiting out the budget.
@@ -2240,6 +2252,35 @@ void NetLobby::host_row_select(int row) {
                  : kind == HostRowInvite ? 3 : 0;
   host_kick_armed_ = -1;  // moving off a row disarms it
   host_ban_ = false;      // ...and the next row opens on the softer action
+  // ...which is the profile where the row has one: a confirm there shows a
+  // card instead of arming a removal.
+  host_profile_ = kind == HostRowPeer && host_row_can_profile(row);
+}
+
+NetIdentity NetLobby::host_row_profile_identity(int row) const {
+  if (row < 0 || row >= (int)seated_.size()) return NetIdentity();
+  const SeatedPeer &sp = seated_[row];
+  if (sp.attested.attested() || sp.jid.empty()) return sp.attested;
+  std::map<std::string, NetIdentity>::const_iterator it =
+      jid_attested_.find(sp.jid);
+  return it != jid_attested_.end() ? it->second : sp.attested;
+}
+
+bool NetLobby::host_row_can_profile(int row) const {
+  if (row < 0 || row >= (int)seated_.size() || is_touch_mode()) return false;
+  return net_peer_profile_available(host_row_profile_identity(row));
+}
+
+NetIdentity NetLobby::joiner_host_identity() const {
+  NetIdentity host_id;
+  if (session_) host_id = session_->peer_identity();  // claimed (WELCOME)
+  net_apply_attested(host_id, attested_peer_);        // worker overlay
+  return host_id;
+}
+
+bool NetLobby::joiner_profile_offered() const {
+  return !hosting_ && screen_ == Connected && session_ && !is_touch_mode() &&
+         net_peer_profile_available(joiner_host_identity());
 }
 
 bool NetLobby::host_row_can_ban(int row) const {
@@ -2296,6 +2337,7 @@ void NetLobby::host_kick_selected(bool ban) {
   remove_seated(host_sel_, ban, Net::EV_KICKED);
   host_kick_armed_ = -1;
   host_ban_ = false;
+  host_profile_ = false;
   host_sel_ = -1;  // back to the resting state: confirm means START again
   set_status(ban ? "PLAYER BANNED" : "PLAYER REMOVED");
 }
@@ -2390,6 +2432,7 @@ void NetLobby::host_poll_seated(int delta) {
         host_sel_ = -1;
         host_kick_armed_ = -1;
         host_ban_ = false;
+        host_profile_ = false;
         set_status("A PLAYER COULD NOT JOIN");
         break;
       }
@@ -3164,6 +3207,27 @@ void NetLobby::pump_signal(int delta) {
   }
 }
 
+// Logs which players this screen offers a platform profile for, whenever
+// that changes (net_policy.h; the seam's "cheap enough for every tick"
+// rule is what lets this ask per tick).
+void NetLobby::profile_offer_log() {
+  unsigned mask = 0;
+  if (hosting_) {
+    for (int i = 0; i < (int)seated_.size(); i++)
+      if (host_row_can_profile(i) && seated_[i].seat > 0 && seated_[i].seat < 32)
+        mask |= 1u << seated_[i].seat;
+  } else if (joiner_profile_offered()) {
+    mask = 1u << 1;
+  }
+  if (mask == profile_offer_mask_) return;
+  profile_offer_mask_ = mask;
+  std::string seats;
+  for (int s = 1; s < 32; s++)
+    if (mask & (1u << s)) seats += " " + std::to_string(s);
+  NET_LOG("[lobby] profile offered for seats:%s\n",
+          seats.empty() ? " none" : seats.c_str());
+}
+
 void NetLobby::tick(int delta) {
   if (test_kept_signal && (test_kept_signal_ms -= delta) <= 0) {
     NET_LOG("[lobby] TEST closing the old relay socket\n");
@@ -3177,6 +3241,7 @@ void NetLobby::tick(int delta) {
   if (viewpoint.x() > WORLD_W) viewpoint += Point(-WORLD_W, 0);
   if (status_ms_ > 0) status_ms_ -= delta;
   tick_policy_block();
+  profile_offer_log();
   // Leaving the waiting room: the goodbye is on its way, so nothing else
   // runs (a snapshot landing now must not start the game we just left).
   if (leaving_ms_ > 0) {
@@ -4249,11 +4314,18 @@ void NetLobby::draw() {
             int row = (int)(&sp - &seated_[0]);
             std::string line = buf;
             bool can_ban = host_row_can_ban(row);
+            bool can_profile = host_row_can_profile(row);
             if (host_sel_ != row) {
               // Every peer row says the actions exist — the whole reason
               // the host could not find them. Only the CURSOR's row says
               // which one is picked (host_ban_ describes that row alone).
-              line += can_ban ? "   KICK / BAN" : "   KICK";
+              line += "   ";
+              if (can_profile) line += "PROFILE / ";
+              line += can_ban ? "KICK / BAN" : "KICK";
+            } else if (host_row_profile_picked(row)) {
+              // The platform's profile card for this player: nothing to
+              // arm, and KICK is always one step to the right.
+              line = Typer::cursored(line + "   < PROFILE >", true);
             } else {
               // The action the row is offering, with the arrows that swap
               // it — one row, two actions, and which one is armed is never
@@ -4265,7 +4337,7 @@ void NetLobby::draw() {
                 line += "[CONFIRM ";
                 line += act;
                 line += "]";
-              } else if (can_ban) {
+              } else if (can_ban || can_profile) {
                 line += "< ";
                 line += act;
                 line += " >";
@@ -4618,6 +4690,14 @@ void NetLobby::draw() {
         if (badge_verified) verified_line = (int)lines.size();
         lines.push_back("HOSTED BY " + badge);
       }
+      // The platform's profile card for the host, where it has one and
+      // expects the game to offer it (net_policy.h): the one row on this
+      // screen, so it always holds the cursor and confirm answers it.
+      joiner_profile_line_ = -1;
+      if (joiner_profile_offered()) {
+        joiner_profile_line_ = (int)lines.size();
+        lines.push_back(Typer::cursored("VIEW PROFILE", true));
+      }
       lines.push_back("");
       // What the joiner is actually waiting for is the host pressing START —
       // "THE HOST'S WORLD" described the snapshot they'd receive, which is
@@ -4952,8 +5032,17 @@ void NetLobby::nav_input(unsigned char key) {
       }
       // Left/right on a peer row chooses KICK or BAN (the mid-game roster's
       // twin, GLGame::roster_nav) — BAN only where a ban would hold.
+      // Where the platform has a profile for the player (net_policy.h) the
+      // row has a third action, left of KICK: PROFILE, KICK, BAN, one step
+      // per press.
       if (host_sel_ >= 0) {
-        host_ban_ = MenuSelect::is_right(key) && host_row_can_ban(host_sel_);
+        if (MenuSelect::is_right(key)) {
+          if (host_row_profile_picked(host_sel_)) host_profile_ = false;
+          else host_ban_ = host_row_can_ban(host_sel_);
+        } else {
+          if (host_ban_) host_ban_ = false;
+          else host_profile_ = host_row_can_profile(host_sel_);
+        }
         host_kick_armed_ = -1;  // changing the action disarms
         return;
       }
@@ -5443,6 +5532,13 @@ void NetLobby::touch_tap(float nx, float ny) {
       break;
     case LobbyFailed:
       confirm();  // same as ENTER: back to the choose screen
+      break;
+    case Connected:
+      // The joiner's VIEW PROFILE row answers the pointer on the row the
+      // draw recorded (list_row_at), as the host's roster rows do.
+      if (joiner_profile_offered() && joiner_profile_line_ >= 0 &&
+          list_row_at(ny) == joiner_profile_line_)
+        confirm();
       break;
     default:
       break;  // waiting screens have nothing to tap

@@ -312,13 +312,23 @@ void Overlay::net_overlays(const GLGame *glgame) {
     // row), in every mode — so this online card cedes it completely to
     // avoid drawing GAME OVER (and the row) twice.
     if (glgame->board_phase_ != GLGame::BoardOff) return;
+    // ...and to the players list while that is open over it (seat_roster).
+    if (glgame->roster_open()) return;
     Typer::draw_centered(0, 60, "GAME OVER", 34);
     // Every screen whose only move is "leave" says so the same way: the
     // shared EXIT TO MENU row, answered by confirm or back. Touch draws
     // no cursor and already has the tap band under this card (title_text
     // shows it whenever the game is over), so the row would just repeat it.
-    if (!is_touch_mode())
-      MenuSelect::draw_row(-80, "EXIT TO MENU", 16, true);
+    // While the platform has a profile to show for someone in the game, a
+    // PLAYERS row sits over it and opens the list (GLGame::gameover_nav).
+    // EXIT TO MENU keeps the highlight the card opens on.
+    if (!is_touch_mode()) {
+      bool players_row = glgame->gameover_players_offered();
+      if (players_row)
+        MenuSelect::draw_row(-32, "PLAYERS", 16, glgame->gameover_players_sel_);
+      MenuSelect::draw_row(-80, "EXIT TO MENU", 16,
+                           !(players_row && glgame->gameover_players_sel_));
+    }
     // The offline card's recording notice, on the shared card too
     // (LEADERBOARD.md L7 — the field case was exactly this screen: a co-op
     // host with recording off, mystified while the peer's phone charted).
@@ -1064,17 +1074,28 @@ void Overlay::seat_roster(const GLGame *glgame) {
       // BAN is only on offer where a ban would hold (a worker-attested
       // name): elsewhere the row says KICK alone, with no arrows, because
       // there is no second action to swap to.
+      // Where the platform has a profile for the pilot (net_policy.h) the
+      // row has a third action, left of KICK, and opens on it. The pilot
+      // is then named by the whole badge, platform included: a player the
+      // game shows no name for is still told apart by it.
       bool can_ban = glgame->roster_row_can_ban(i);
+      bool can_profile = glgame->roster_row_can_profile(i);
+      if (can_profile && p)
+        who = net_identity_badge(
+            p->identity, glgame->net_id_ctx_for_seat(glgame->roster_row_seat(i)));
       const char *act = glgame->roster_ban_ ? "BAN" : "KICK";
-      char action[24];
+      char action[40];
       if (glgame->roster_selection_ != i)
         // Not the cursor's row: name the actions without claiming either is
         // picked. roster_ban_ belongs to the HIGHLIGHTED row, so rendering
         // it here put "< BAN >" on rows nobody had chosen.
-        snprintf(action, sizeof action, can_ban ? "KICK / BAN" : "KICK");
+        snprintf(action, sizeof action, "%s%s", can_profile ? "PROFILE / " : "",
+                 can_ban ? "KICK / BAN" : "KICK");
+      else if (glgame->roster_row_profile_picked(i))
+        snprintf(action, sizeof action, "< PROFILE >");
       else if (glgame->roster_kick_armed_ == i)
         snprintf(action, sizeof action, "[CONFIRM %s]", act);
-      else if (can_ban)
+      else if (can_ban || can_profile)
         snprintf(action, sizeof action, "< %s >", act);
       else
         snprintf(action, sizeof action, "KICK");
@@ -1083,6 +1104,22 @@ void Overlay::seat_roster(const GLGame *glgame) {
       else
         snprintf(label, sizeof label, "PLAYER %d   %s   %s", i + 1,
                  who.c_str(), action);
+    } else if (glgame->roster_row_is_remote(i)) {
+      // A seat flown from another machine that is not this player's to
+      // remove: every other seat on a joiner's list, and on the host's a
+      // seat whose pilot dropped. The badge, and the profile where the
+      // platform has one (confirm shows it; there is nothing to swap to).
+      int seat = glgame->roster_row_seat(i);
+      std::string who = net_identity_badge(glgame->net_identity_for_seat(seat),
+                                           glgame->net_id_ctx_for_seat(seat));
+      const char *action = glgame->roster_row_can_profile(i) ? "PROFILE" : "";
+      snprintf(label, sizeof label, "PLAYER %d%s%s%s%s", seat,
+               who.empty() ? "" : "   ", who.c_str(),
+               *action ? "   " : "", action);
+    } else if (glgame->net_mode_ == GLGame::NetClient) {
+      // A joiner's own seat: nothing to change here, so only who it is.
+      snprintf(label, sizeof label, "PLAYER %d   YOU",
+               glgame->roster_row_seat(i));
     } else {
       snprintf(label, sizeof label, "PLAYER %d   %s", i + 1,
                glgame->roster_seat_label(i).c_str());
@@ -1094,7 +1131,7 @@ void Overlay::seat_roster(const GLGame *glgame) {
   // performs it, so a line underneath spelling out the keys was a third
   // statement of what two labels already said. The offline keeps its two —
   // input cycling and press-to-claim have nothing on the row to show them.
-  if (!hosting) {
+  if (!hosting && glgame->net_mode_ != GLGame::NetClient) {
     // Anchored under the LAST row, not at a fixed y: the list grew by the
     // exit row, and a fixed anchor would print these through it at four
     // seats. One definition of the row pitch, used by both.
@@ -1423,6 +1460,8 @@ void Overlay::spectate(const GLGame *glgame, const GLShip *glship) {
 void Overlay::board_prompt(const GLGame *glgame) {
   // No board flow: the ordinary GAME OVER cards own the screen.
   if (glgame->board_phase_ == GLGame::BoardOff) return;
+  // The players list, opened from this card's PLAYERS row, covers it.
+  if (glgame->roster_open()) return;
 
   // From here on this overlay OWNS the whole game-over card in every mode
   // (net_overlays and the offline respawn/title cards all stand down while
@@ -1509,8 +1548,14 @@ void Overlay::board_prompt(const GLGame *glgame) {
   }
   // Touch already has the EXIT TO MENU tap band under the card (title_text
   // draws it whenever the game is over); desktop/controller get the row.
-  if (!touch)
-    MenuSelect::draw_row(-60, "EXIT TO MENU", 16, true);
+  // The PLAYERS row over it, as on the plain online card (net_overlays).
+  if (!touch) {
+    bool players_row = glgame->gameover_players_offered();
+    if (players_row)
+      MenuSelect::draw_row(-12, "PLAYERS", 16, glgame->gameover_players_sel_);
+    MenuSelect::draw_row(-60, "EXIT TO MENU", 16,
+                         !(players_row && glgame->gameover_players_sel_));
+  }
 }
 
 // Human-readable name of a bound key for HUD hints (F-keys arrive as
