@@ -109,6 +109,7 @@ private:
   bool code_entry_keyboard(bool open);
   void pump_signal(int delta);
   void fall_back_to_manual(const char *why);
+  void host_unreachable(const char *why);
   // The joiner's twin of the host's manual fallback: the signal server
   // never answered, but a joiner can't do anything by itself — fail to
   // LobbyFailed honestly instead of stranding it on the paste screen.

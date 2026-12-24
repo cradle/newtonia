@@ -806,6 +806,12 @@ void NetLobby::host_room_lost(const std::string &reason) {
     delete transport_;
     transport_ = nullptr;
   }
+  // Nothing is hosted any more, so the LAN door shuts too. Left open, its
+  // beacon went on advertising this host from the failure screen, and a
+  // LAN joiner's answer pulled the host off it into a connection (the
+  // room branch of lan_host_update is gated on the waiting room's screen,
+  // so the answer took the pairwise path).
+  lan_teardown();
   fail_headline_ = "THE ROOM WAS LOST";
   set_status("HOST A NEW ROOM", 2 * STATUS_SHOW_MS);
   screen_ = LobbyFailed;
@@ -1161,6 +1167,25 @@ void NetLobby::finish_leave_to_menu() {
   request_state_change(new Menu());
 }
 
+// The manual clipboard flow asks the two players to carry a long offer and
+// a long answer to each other by hand. A build whose players cannot do that
+// (no clipboard to copy them through and no keyboard to type them on)
+// defines NEWTONIA_NO_MANUAL_CODES, and a host that cannot get a room then
+// gets a plain failure screen with a way back, as a joiner always has
+// (join_unreachable). NEWTONIA_NET_TEST_NO_MANUAL_CODES=1 is the same
+// switch at run time, for test/e2e/no_manual_codes.sh.
+static bool manual_codes_offered() {
+#ifdef NEWTONIA_NO_MANUAL_CODES
+  return false;
+#else
+  static const bool off = [] {
+    const char *e = getenv("NEWTONIA_NET_TEST_NO_MANUAL_CODES");
+    return e && e[0] && e[0] != '0';
+  }();
+  return !off;
+#endif
+}
+
 void NetLobby::confirm() {
   if (screen_ == Choose) {
     if (selection_ == 2) {  // the BACK TO MENU band
@@ -1203,6 +1228,8 @@ void NetLobby::confirm() {
         signal_->connect_host(net_signal_url());
         signal_wait_ms_ = 0;
         screen_ = RoomHost;
+      } else if (!manual_codes_offered()) {
+        host_unreachable("no room server client");
       } else {
         transport_->start_host();
         screen_ = HostGathering;
@@ -1223,6 +1250,8 @@ void NetLobby::confirm() {
         // here so the web backend's read stays inside the user gesture.
         code_clip_pending_ = true;
         net_clipboard_read_start();
+      } else if (!manual_codes_offered()) {
+        join_unreachable("no room server client");
       } else {
         screen_ = JoinWaitOffer;
       }
@@ -1316,9 +1345,37 @@ void NetLobby::confirm() {
   }
 }
 
+// A host with no room and no manual codes to fall back on: say why, and
+// leave TRY AGAIN (back to the chooser) and BACK TO MENU as the ways on.
+void NetLobby::host_unreachable(const char *why) {
+  NET_LOG("[lobby] host failed: %s (no manual codes on this build)\n", why);
+  teardown_waiting_room();
+  if (signal_) {
+    signal_->close();
+    delete signal_;
+    signal_ = nullptr;
+  }
+  // The door opened at the commit: a LAN joiner would land on the manual
+  // screens this build does not have. HOST from the chooser reopens it.
+  lan_teardown();
+  if (!strcmp(why, "rate-limited")) {
+    // The room server's limit on new rooms from one address.
+    fail_headline_ = "TOO MANY ROOMS OPENED";
+    set_status("WAIT A FEW MINUTES AND TRY AGAIN", 2 * STATUS_SHOW_MS);
+  } else {
+    fail_headline_ = "COULD NOT REACH THE ROOM SERVER";
+    set_status("CHECK YOUR INTERNET CONNECTION", 2 * STATUS_SHOW_MS);
+  }
+  screen_ = LobbyFailed;
+}
+
 // The signal server never answered (or refused the room): keep the pair
 // playable through the Milestone 1 clipboard flow.
 void NetLobby::fall_back_to_manual(const char *why) {
+  if (!manual_codes_offered()) {
+    host_unreachable(why);
+    return;
+  }
   NET_LOG("[lobby] manual fallback: %s\n", why);
   // The manual clipboard flow is structurally pairwise (PB-D6): a waiting
   // room losing its relay tears its un-started peers down and falls back
@@ -3109,6 +3166,17 @@ void NetLobby::pump_signal(int delta) {
           floating_kb_up_ = code_entry_keyboard(true);
           if (floating_kb_up_) floating_kb_available_ = true;
         } else if (screen_ == RoomHost) {
+          // An error on a room that already exists (the relay ending it at
+          // its age limit) is the room going away, not a relay that never
+          // answered: seated players stay connected, the code is dead and
+          // the platform's Join is withdrawn. Without this the waiting
+          // room was torn down into the manual screens, or on a build
+          // without them into COULD NOT REACH THE ROOM SERVER with the
+          // room still advertised.
+          if (!room_code_.empty()) {
+            host_room_lost(ev.text);  // deletes signal_
+            return;
+          }
           // fall_back_to_manual deletes signal_ — the poll loop must stop.
           fall_back_to_manual(ev.text.c_str());
           return;
@@ -3482,7 +3550,10 @@ void NetLobby::tick(int delta) {
         bool lan_hold =
             !code_clip_explicit_ && lan_browse_.running() &&
             (!lan_browse_.hosts().empty() || lan_browse_ms_ < 2500);
+        // A build without the manual codes takes no manual invite either:
+        // the answer it would have to send back is one of them.
         bool is_blob = !ok && code_entry_.empty() && transport_ &&
+                       manual_codes_offered() &&
                        Net::decode_signal(clip, sdp) == 'O';
         if (is_blob && lan_hold && !lan_blob_held_) {
           lan_blob_held_ = true;
