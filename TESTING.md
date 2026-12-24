@@ -887,7 +887,11 @@ test/e2e/room_expired.sh # The room server ends a room that exists ({t:"err",
                      # never the manual codes and, without them, never the
                      # could-not-reach screen. A stand-in server
                      # (fake_expiring_relay.mjs, needs node) plays the room
-                     # server; the host runs once as each kind of build.
+                     # server; the host runs once as each kind of build. The
+                     # lost room's LAN door shuts with it: a joiner on the
+                     # JOIN screen finds no LAN host while the first host
+                     # sits on that screen, then does find a control host
+                     # (dead relay, manual fallback), so its browse was live.
 test/e2e/lan_anon.sh # ALLOW ANONYMOUS NO closes the LAN door COMPLETELY (a
                      # LAN peer can never be attested; the old exemption let a
                      # banned pilot rename and re-enter over the couch path —

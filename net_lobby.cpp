@@ -806,6 +806,12 @@ void NetLobby::host_room_lost(const std::string &reason) {
     delete transport_;
     transport_ = nullptr;
   }
+  // Nothing is hosted any more, so the LAN door shuts too. Left open, its
+  // beacon went on advertising this host from the failure screen, and a
+  // LAN joiner's answer pulled the host off it into a connection (the
+  // room branch of lan_host_update is gated on the waiting room's screen,
+  // so the answer took the pairwise path).
+  lan_teardown();
   fail_headline_ = "THE ROOM WAS LOST";
   set_status("HOST A NEW ROOM", 2 * STATUS_SHOW_MS);
   screen_ = LobbyFailed;
