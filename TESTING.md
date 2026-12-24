@@ -873,7 +873,21 @@ test/e2e/no_manual_codes.sh # A build without the manual copy and paste codes
                      # twin NEWTONIA_NET_TEST_NO_MANUAL_CODES=1): with the relay
                      # on a dead port HOST lands on the failure screen ("host
                      # failed", never "manual fallback"), TRY AGAIN brings back
-                     # a chooser that can HOST again, and Esc leaves to the menu.
+                     # a chooser that can HOST again, and Esc reaches the menu
+                     # (a new "Presence: In the Menu"). While the failure screen
+                     # is up a second no-codes instance on the JOIN screen finds
+                     # no LAN host (the door opened at the commit is shut) and
+                     # never acts on a manual invite on the clipboard. Two
+                     # ordinary instances are the controls: a host in the manual
+                     # fallback, whose beacon that joiner does find and whose
+                     # invite is on the clipboard, and a joiner that reads it.
+test/e2e/room_expired.sh # The room server ends a room that exists ({t:"err",
+                     # reason:"expired"}, its age limit): the host logs "room
+                     # <code> lost (expired)" and shows THE ROOM WAS LOST,
+                     # never the manual codes and, without them, never the
+                     # could-not-reach screen. A stand-in server
+                     # (fake_expiring_relay.mjs, needs node) plays the room
+                     # server; the host runs once as each kind of build.
 test/e2e/lan_anon.sh # ALLOW ANONYMOUS NO closes the LAN door COMPLETELY (a
                      # LAN peer can never be attested; the old exemption let a
                      # banned pilot rename and re-enter over the couch path —

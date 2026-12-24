@@ -3160,6 +3160,17 @@ void NetLobby::pump_signal(int delta) {
           floating_kb_up_ = code_entry_keyboard(true);
           if (floating_kb_up_) floating_kb_available_ = true;
         } else if (screen_ == RoomHost) {
+          // An error on a room that already exists (the relay ending it at
+          // its age limit) is the room going away, not a relay that never
+          // answered: seated players stay connected, the code is dead and
+          // the platform's Join is withdrawn. Without this the waiting
+          // room was torn down into the manual screens, or on a build
+          // without them into COULD NOT REACH THE ROOM SERVER with the
+          // room still advertised.
+          if (!room_code_.empty()) {
+            host_room_lost(ev.text);  // deletes signal_
+            return;
+          }
           // fall_back_to_manual deletes signal_ — the poll loop must stop.
           fall_back_to_manual(ev.text.c_str());
           return;
