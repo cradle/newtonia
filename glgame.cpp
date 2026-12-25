@@ -6830,10 +6830,11 @@ void GLGame::net_client_member_update(int delta) {
   net_leave_for_policy(v == NET_PEER_WAIT ? "no verdict" : "refused");
 }
 
-// A client that says goodbye gives its seat up: the code is an ordinary
-// join from now on (NetLobby::keep_dropped_seat). A game with no room code
-// was reached through the LAN door or by hand-carried codes and can be the
-// very game a seat is kept in, so its goodbye gives up whatever is kept.
+// A client that says goodbye, or is told one by the host (its goodbye, a
+// kick, a turn-away), gives its seat up: the code is an ordinary join from
+// now on (NetLobby::keep_dropped_seat). A game with no room code was
+// reached through the LAN door or by hand-carried codes and can be the
+// very game a seat is kept in, so there whatever is kept is given up.
 void GLGame::net_forget_kept_seat() {
   if (net_room_code_.empty()) NetLobby::forget_any_dropped_seat();
   else NetLobby::forget_dropped_seat(net_room_code_);
@@ -6893,10 +6894,12 @@ void GLGame::net_handle_event(uint8_t code, uint32_t arg, NetPeer *from) {
       // forever). Clearing the code disables the rejoin path and flips the
       // card to its exit variant; the lobby's clipboard auto-join refuses
       // the dead code too.
+      // (The kept seat goes whatever door this game was reached by:
+      // net_forget_kept_seat.)
+      if (net_mode_ == NetClient) net_forget_kept_seat();
       if (net_mode_ == NetClient && !net_room_code_.empty()) {
         net_peer_bye_ = true;
         NetLobby::mark_room_dead(net_room_code_);
-        NetLobby::forget_dropped_seat(net_room_code_);
         net_room_code_.clear();
         net_rejoin_token_.clear();
         NET_LOG("net: host bye - no rejoin\n");
@@ -6919,9 +6922,9 @@ void GLGame::net_handle_event(uint8_t code, uint32_t arg, NetPeer *from) {
         net_peer_make().lost = true;
         net_kicked_ = true;
         net_peer_bye_ = true;
+        net_forget_kept_seat();
         if (!net_room_code_.empty()) {
           NetLobby::mark_room_dead(net_room_code_);
-          NetLobby::forget_dropped_seat(net_room_code_);
           net_room_code_.clear();
         }
         net_rejoin_token_.clear();
@@ -6937,9 +6940,9 @@ void GLGame::net_handle_event(uint8_t code, uint32_t arg, NetPeer *from) {
         net_peer_make().lost = true;
         net_policy_left_ = true;
         net_peer_bye_ = true;
+        net_forget_kept_seat();
         if (!net_room_code_.empty()) {
           NetLobby::mark_room_dead(net_room_code_);
-          NetLobby::forget_dropped_seat(net_room_code_);
           net_room_code_.clear();
         }
         net_rejoin_token_.clear();

@@ -3851,6 +3851,16 @@ void NetLobby::tick(int delta) {
         test_late_pong_ms = seat_reconnect_ ? 500 : 0;
         screen_ = Connected;
       } else if (p == NetSession::Rejected) {
+        // A refusal that will not change (platform policy, a ban) ends a
+        // kept seat like the kick and the refusal after the handshake do,
+        // and the clipboard must not walk back into it. RejectAnonymous
+        // keeps both: a slow verdict produces it too (below).
+        if (session_->role() == NetSession::ClientRole &&
+            (session_->reject_reason() == NetSession::RejectNotAllowed ||
+             session_->reject_reason() == NetSession::RejectBanned)) {
+          mark_room_dead(room_code_);
+          forget_dropped_seat(room_code_);
+        }
         if (session_->reject_reason() == NetSession::RejectVersionMismatch) {
           fail_headline_ = "VERSION MISMATCH";
           set_status("UPDATE BOTH GAMES", 2 * STATUS_SHOW_MS);

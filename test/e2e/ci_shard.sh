@@ -26,12 +26,13 @@ SHARDS="solo-replay solo-misc leaderboard lobby-and-lan netplay-core netplay-res
 
 shard_drivers() {
   case "$1" in
-    # dropped_rejoin's four rounds (about nine minutes together) ride here
+    # dropped_rejoin's five rounds (about ten minutes together) ride here
     # for load, not theme: this shard was done in four minutes, and
     # netplay-resilience and lobby-and-lan, where they belong, are the two
     # that run past twenty (measured 2026-12-25: 21 and 36).
     join-links) echo "join_link_scenarios dropped_rejoin dropped_rejoin_reclaim
-                      dropped_rejoin_lobby dropped_rejoin_retry" ;;
+                      dropped_rejoin_lobby dropped_rejoin_retry
+                      dropped_rejoin_refused" ;;
     # tutorial.sh (the new-player start screen + tutorial) and
     # invite_ingame.sh are solo and never touch wrangler, so they ride the
     # one shard that skips it.

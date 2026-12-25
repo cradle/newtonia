@@ -977,6 +977,13 @@ test/e2e/dropped_rejoin_retry.sh # ROUND=retry (needs xclip): tries that
                      # host stops again: the code, put on the clipboard's
                      # dead list by that refusal and taken off by the
                      # seating, is joined from the clipboard once more.
+test/e2e/dropped_rejoin_refused.sh # ROUND=refused: a refusal that will
+                     # not change ends the seat. The host (hook
+                     # NEWTONIA_NET_TEST_PEER_VERDICT=rejoin-wait) turns
+                     # the dropped joiner's automatic rejoin away inside
+                     # the handshake; the code is then not taken from the
+                     # clipboard, and typed by hand it is an ordinary
+                     # join, not the old seat's rejoin.
 test/e2e/rejoinexit.sh # the auto-rejoin wait screen answers like a menu:
                      # SIGKILL the HOST -> joiner's rejoin lobby -> its
                      # cursored BACK TO MENU row leaves on Enter (round 1)

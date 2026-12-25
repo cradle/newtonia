@@ -105,10 +105,10 @@ void note_accepted(const char *connect_string) {
 }
 
 // e2e hook (test/e2e/dropped_rejoin.sh): NEWTONIA_TEST_INVITE_FILE names a
-// file, and when one appears its content is accepted as an invite and the
-// file removed. A platform delivers an invite at any moment, to whatever
-// screen is up; "+connect" on the command line can only do the launch.
-// Inert without the variable.
+// file, and when one appears holding a line (ended by a newline) that line
+// is accepted as an invite and the file removed. A platform delivers an
+// invite at any moment, to whatever screen is up; "+connect" on the command
+// line can only do the launch. Inert without the variable.
 static void test_invite_file_poll() {
   static const char *path = std::getenv("NEWTONIA_TEST_INVITE_FILE");
   if (!path || !*path) return;
@@ -117,6 +117,9 @@ static void test_invite_file_poll() {
   char buf[64] = {0};
   if (!std::fgets(buf, sizeof buf, f)) buf[0] = 0;
   std::fclose(f);
+  // Only a whole line is taken (the file is put in place by a rename, and
+  // one caught before its line is written is left for the next poll).
+  if (!std::strchr(buf, '\n')) return;
   std::remove(path);
   note_accepted(buf);
 }

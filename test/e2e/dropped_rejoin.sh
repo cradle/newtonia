@@ -5,9 +5,9 @@
 # THAT ROOM IS FULL - the relay still held the host's last seat count, in
 # which the dropped player's own seat was taken).
 #
-# Four rounds, one per run (ROUND=freeze, the default; the wrappers
-# dropped_rejoin_reclaim.sh, dropped_rejoin_lobby.sh and
-# dropped_rejoin_retry.sh run the others).
+# Five rounds, one per run (ROUND=freeze, the default; the wrappers
+# dropped_rejoin_reclaim.sh, dropped_rejoin_lobby.sh,
+# dropped_rejoin_retry.sh and dropped_rejoin_refused.sh run the others).
 #
 # freeze and reclaim: host + joiner pair up and play (the room reports no
 # free seat), the host goes away, the joiner's automatic rejoin runs out
@@ -47,6 +47,13 @@
 # code on the list the clipboard is not joined from, the joiner has been
 # in the room since, and so the clipboard's code must be taken again.
 #
+# refused: a refusal that will not change ends the seat. The joiner drops,
+# its automatic rejoin reaches the host, and the host turns it away inside
+# the handshake (platform policy; NEWTONIA_NET_TEST_PEER_VERDICT=rejoin-wait
+# on the host allows the first join and never answers for a later one).
+# The code entered after that is an ordinary join, typed by hand: the
+# clipboard's copy is not taken either.
+#
 # Prints DROPPED-REJOIN-E2E-OK. See TESTING.md.
 set -u
 if [ -z "${DISPLAY:-}" ]; then
@@ -59,7 +66,9 @@ PA=""; PB=""; PC=""   # host, joiner, and the lobby round's bystander
 fail() {
   echo "FAIL: $1"
   [ -n "$PA" ] && kill -CONT "$PA" 2>/dev/null
-  release_sockets 2>/dev/null
+  [ -n "$PB" ] && kill -CONT "$PB" 2>/dev/null
+  release_sockets
+  proxy_stop
   kill_pair $PA $PB $PC
   exit 1
 }
@@ -136,7 +145,13 @@ proxy_start() {
   sleep 1
   kill -0 $PROXY_PID 2>/dev/null || fail "the proxy did not start (port $PROXY_PORT)"
 }
-proxy_stop() { [ -n "$PROXY_PID" ] && kill $PROXY_PID 2>/dev/null; wait $PROXY_PID 2>/dev/null; PROXY_PID=""; }
+# (Nothing to stop returns at once: a bare "wait" would wait for every
+# other background job of this shell.)
+proxy_stop() {
+  [ -n "$PROXY_PID" ] || return 0
+  kill "$PROXY_PID" 2>/dev/null; wait "$PROXY_PID" 2>/dev/null
+  PROXY_PID=""
+}
 trap proxy_stop EXIT
 
 # round NAME MODE: pair up, take the host away (SIGSTOP), let the joiner's
@@ -198,7 +213,10 @@ round() {
     # the seat must still be there for the code typed next. (The code is
     # on the clipboard's dead list from here, so it is typed.)
     echo "== an invite to the room arrives and times out on the absent host"
-    printf '%s\n' "$CODE" > "$OUT/invite-$NAME"
+    # (Renamed into place: the game polls for the file every frame and
+    # must never meet it between its creation and its write.)
+    printf '%s\n' "$CODE" > "$OUT/invite-$NAME.tmp"
+    mv "$OUT/invite-$NAME.tmp" "$OUT/invite-$NAME"
     wait_log $J "invite to room $CODE (dropped from it - as a rejoin)" 20 ||
       fail "the invite was not joined as a rejoin"
     wait_log $J "cold invite failed: THE HOST IS NOT RESPONDING" 70 ||
@@ -352,7 +370,11 @@ hold_sockets() {  # $1=code; returns once all three are in
   done
   [ "$(cat "$OUT/held" 2>/dev/null)" = "HELD" ]
 }
-release_sockets() { [ -n "$HOLD_PID" ] && kill $HOLD_PID 2>/dev/null; wait $HOLD_PID 2>/dev/null; HOLD_PID=""; }
+release_sockets() {
+  [ -n "$HOLD_PID" ] || return 0
+  kill "$HOLD_PID" 2>/dev/null; wait "$HOLD_PID" 2>/dev/null
+  HOLD_PID=""
+}
 trap 'proxy_stop; release_sockets' EXIT
 
 # The retry round: tries that fail for a passing reason. Sets PA/PB and
@@ -518,6 +540,65 @@ round_retry() {
   echo "== seated a third time"
 }
 
+# The refused round. Sets PA/PB and the logs host-refused / joiner-refused.
+round_refused() {
+  local H=host-refused J=joiner-refused BEFORE N i
+  echo "===== round refused ====="
+  fresh_menu_state
+  BEFORE=$(newtonia_windows)
+  PA=$(launch $H NEWTONIA_NET_TEST_PEER_VERDICT=rejoin-wait)
+  A=$(wait_new_window "$BEFORE") || fail "no host window"
+  BEFORE=$(newtonia_windows)
+  PB=$(launch $J)
+  B=$(wait_new_window "$BEFORE") || fail "no joiner window"
+  wait_for_menu $H || fail "host never reached the menu"
+  wait_for_menu $J || fail "joiner never reached the menu"
+
+  nav_host "$A"
+  CODE=$(host_room_code $H)
+  [ -n "$CODE" ] || fail "no room code"
+  echo "room code: $CODE"
+  nav_join "$B" "$CODE" $J
+  wait_log $J "bootstrap adopted" 25 || fail "never connected"
+  alive $PA $H; alive $PB $J
+
+  echo "== the joiner drops (stopped until the host gives its link up)"
+  kill -STOP $PB
+  for i in $(seq 1 60); do
+    sleep 1; alive $PA $H
+    grep -aq "player 2 lost" "$OUT/$H.log" && break
+  done
+  grep -aq "player 2 lost" "$OUT/$H.log" || fail "the host never noticed the lost joiner"
+  kill -CONT $PB
+
+  echo "== its automatic rejoin is turned away inside the handshake"
+  wait_log $J "auto-rejoining room" 60 || fail "the joiner never tried to rejoin"
+  wait_log $H "net: refusing not-allowed pilot at the handshake" 60 ||
+    fail "the host never refused the rejoin: this round did not test what it is for"
+  wait_log $J "net: host refused this connection (reason" 15 ||
+    fail "the joiner never heard the refusal"
+  sleep 2
+  alive $PA $H; alive $PB $J
+  shot "$B" dropped-rejoin-refused
+
+  echo "== the code entered after the refusal is an ordinary join"
+  N=$(join_count $J)
+  key "$B" Return; sleep 1            # failure screen -> HOST / JOIN
+  key "$B" s; key "$B" Return; sleep 1  # JOIN
+  # The host runs and owns the clipboard, which holds the code: a room that
+  # was not put on the dead list is joined from it here, with no typing.
+  for i in $(seq 1 12); do
+    [ "$(join_count $J)" -gt "$N" ] &&
+      fail "the clipboard's code was joined after a refusal that will not change"
+    sleep 0.5
+  done
+  enter_code "$B" "$CODE" $J "$N" || fail "the joiner never sent the join"
+  sleep 1
+  grep -a "\[lobby\] joining room" "$OUT/$J.log" | tail -1 | grep -q "as a rejoin" &&
+    fail "the join after the refusal was still sent as the old seat's rejoin"
+  alive $PA $H; alive $PB $J
+}
+
 ROUND="${ROUND:-freeze}"
 case "$ROUND" in
 reclaim)
@@ -567,8 +648,11 @@ lobby)
 retry)
   round_retry
   ;;
+refused)
+  round_refused
+  ;;
 *)
-  echo "unknown ROUND '$ROUND' (freeze, reclaim, lobby, retry)"; exit 2 ;;
+  echo "unknown ROUND '$ROUND' (freeze, reclaim, lobby, retry, refused)"; exit 2 ;;
 esac
 
 kill_pair $PA $PB $PC
