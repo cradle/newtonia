@@ -938,14 +938,19 @@ test/e2e/rejoin_auth.sh # W-02 rejoin token + host live-RX PeerJoin guard:
                      #     running and paused, then SIGKILLs the paused peer
                      #     and verifies fast-loss fires past 1400 ms.
 test/e2e/dropped_rejoin.sh # A dropped player who enters the room code by
-                     # hand is rejoining: the host is frozen (SIGSTOP, so
-                     # the relay keeps its last seat count and refuses a
-                     # stranger's knock "room-full"), the joiner's
-                     # automatic rejoin gives up, and the same code
-                     # entered from JOIN must be taken by the relay and
-                     # land back in the same game once the host runs
-                     # again. Then the joiner leaves on purpose, and the
-                     # next join of that code is an ordinary one.
+                     # hand is rejoining. Two rounds: the host is stopped
+                     # (SIGSTOP), the joiner's automatic rejoin gives up,
+                     # and the same code entered from JOIN must be taken
+                     # by the relay and land back in the same game once
+                     # the host runs again. Round "reclaim" cuts the
+                     # host's relay socket meanwhile (a TCP proxy in front
+                     # of the relay), so the host returns on a new socket
+                     # and reclaims the room with the joiner already
+                     # waiting in it. Round "freeze" leaves the socket
+                     # open, so the relay keeps its last seat count and
+                     # refuses a stranger's knock "room-full". Then the
+                     # joiner leaves on purpose, and the next join of that
+                     # code is an ordinary one. About 5 minutes.
 test/e2e/rejoinexit.sh # the auto-rejoin wait screen answers like a menu:
                      # SIGKILL the HOST -> joiner's rejoin lobby -> its
                      # cursored BACK TO MENU row leaves on Enter (round 1)

@@ -5,16 +5,20 @@
 # THAT ROOM IS FULL - the relay still held the host's last seat count, in
 # which the dropped player's own seat was taken).
 #
-#   1. Host + joiner pair up and play; the room reports no free seat.
-#   2. The host is frozen (SIGSTOP): its relay socket stays open, so the
-#      relay goes on answering from the last seat report. A knock from
-#      anyone else is refused "room-full" (asserted with a probe).
-#   3. The joiner's automatic rejoin runs out its budget and gives up.
-#   4. The joiner goes back to JOIN and enters the same code. The relay
-#      must take that knock (it carries the seat's rejoin token), and once
-#      the host is running again the joiner is back in the same game.
-#   5. The joiner then leaves on purpose (EXIT TO MENU). That seat is
-#      given up: entering the code once more is an ordinary join.
+# Two rounds, each: host + joiner pair up and play (the room reports no
+# free seat), the host goes away, the joiner's automatic rejoin runs out
+# its budget and gives up, the joiner goes back to JOIN and enters the
+# same code, the host returns, and the joiner must be back in the same
+# game.
+#   reclaim: the host's relay socket is cut while it is away, so it
+#      returns on a new one and reclaims the room with the joiner already
+#      waiting in it (how a network that was really gone ends).
+#   freeze: the host is stopped with its relay socket open, so the relay
+#      goes on answering from the last seat report: anyone else's knock is
+#      refused "room-full" (asserted with a probe), and the dropped
+#      joiner's must not be (it carries the seat's rejoin token).
+# Then the joiner leaves on purpose (EXIT TO MENU). That seat is given up:
+# entering the code once more is an ordinary join.
 #
 # Prints DROPPED-REJOIN-E2E-OK. See TESTING.md.
 set -u
@@ -84,97 +88,156 @@ enter_code() {
   return 1
 }
 
-fresh_menu_state
-BEFORE=$(newtonia_windows)
-PA=$(launch host)
-A=$(wait_new_window "$BEFORE") || fail "no host window"
-BEFORE=$(newtonia_windows)
-PB=$(launch joiner)
-B=$(wait_new_window "$BEFORE") || fail "no joiner window"
-wait_for_menu host || fail "host never reached the menu"
-wait_for_menu joiner || fail "joiner never reached the menu"
-
-nav_host "$A"
-CODE=$(host_room_code host)
-[ -n "$CODE" ] || fail "no room code"
-echo "room code: $CODE"
-nav_join "$B" "$CODE" joiner
-for i in $(seq 1 25); do
-  grep -aq "bootstrap adopted" "$OUT/joiner.log" &&
-    grep -aq "net: seats free 0 reported" "$OUT/host.log" && break
+# A plain TCP relay in front of the room server, for the host alone: ending
+# it is the host's network going away as the room server sees it.
+PROXY_PORT="${DROPPED_REJOIN_PROXY_PORT:-8797}"
+PROXY_PID=""
+proxy_start() {
+  local hp="${NEWTONIA_SIGNAL_URL#ws://}"; hp="${hp%%/*}"
+  PROXY_TO="$hp" PROXY_PORT="$PROXY_PORT" node -e '
+    const net = require("net");
+    const [host, port] = process.env.PROXY_TO.split(":");
+    net.createServer((c) => {
+      const u = net.connect(Number(port), host);
+      c.pipe(u); u.pipe(c);
+      const end = () => { c.destroy(); u.destroy(); };
+      c.on("error", end); u.on("error", end); c.on("close", end); u.on("close", end);
+    }).listen(Number(process.env.PROXY_PORT), "127.0.0.1");
+  ' & PROXY_PID=$!
   sleep 1
-done
-alive $PA host; alive $PB joiner
-grep -aq "bootstrap adopted" "$OUT/joiner.log" || fail "never connected"
-grep -aq "net: seats free 0 reported" "$OUT/host.log" || fail "host never reported a full room"
+  kill -0 $PROXY_PID 2>/dev/null || fail "the proxy did not start (port $PROXY_PORT)"
+}
+proxy_stop() { [ -n "$PROXY_PID" ] && kill $PROXY_PID 2>/dev/null; wait $PROXY_PID 2>/dev/null; PROXY_PID=""; }
+trap proxy_stop EXIT
 
-echo "== freeze the host; the joiner's automatic rejoin must give up"
-kill -STOP $PA
-wait_log joiner "auto-rejoining room" 60 || fail "joiner never noticed the lost host"
-wait_log joiner "rejoin gave up" 120 || fail "the automatic rejoin never gave up"
-sleep 1
-alive $PB joiner
+# round NAME MODE: pair up, take the host away (SIGSTOP), let the joiner's
+# automatic rejoin give up, enter the code by hand, bring the host back.
+# Leaves the pair playing: PA/PB, A/B, CODE, and the logs host-NAME /
+# joiner-NAME.
+#   freeze  - the host's relay socket stays open, so the relay answers from
+#             the last seat report (the field case), and the host wakes on
+#             that same socket.
+#   reclaim - the host's relay socket runs through the proxy, which is cut
+#             while the host is away: the room server sees the host go, and
+#             the host comes back on a NEW socket and reclaims the room
+#             with the joiner already waiting in it (how a network that
+#             was really gone ends).
+round() {
+  local NAME=$1 MODE=$2 H=host-$1 J=joiner-$1 BEFORE N R BACK i
+  echo "===== round $NAME ====="
+  fresh_menu_state
+  BEFORE=$(newtonia_windows)
+  if [ "$MODE" = reclaim ]; then
+    proxy_start
+    PA=$(launch $H NEWTONIA_SIGNAL_URL="ws://127.0.0.1:$PROXY_PORT/ws")
+  else PA=$(launch $H); fi
+  A=$(wait_new_window "$BEFORE") || fail "no host window"
+  BEFORE=$(newtonia_windows)
+  PB=$(launch $J)
+  B=$(wait_new_window "$BEFORE") || fail "no joiner window"
+  wait_for_menu $H || fail "host never reached the menu"
+  wait_for_menu $J || fail "joiner never reached the menu"
 
-R=$(probe_fresh "$CODE")
-[ "$R" = "ERR:room-full" ] ||
-  fail "a stranger's knock was not refused (got $R): the room is not in the state this test needs"
+  nav_host "$A"
+  CODE=$(host_room_code $H)
+  [ -n "$CODE" ] || fail "no room code"
+  echo "room code: $CODE"
+  nav_join "$B" "$CODE" $J
+  for i in $(seq 1 25); do
+    grep -aq "bootstrap adopted" "$OUT/$J.log" &&
+      grep -aq "net: seats free 0 reported" "$OUT/$H.log" && break
+    sleep 1
+  done
+  alive $PA $H; alive $PB $J
+  grep -aq "bootstrap adopted" "$OUT/$J.log" || fail "never connected"
+  grep -aq "net: seats free 0 reported" "$OUT/$H.log" || fail "host never reported a full room"
 
-echo "== the dropped joiner enters the same code"
-N=$(join_count joiner)
-key "$B" Return; sleep 1            # failure screen -> HOST / JOIN
-key "$B" s; key "$B" Return; sleep 1  # JOIN
-enter_code "$B" "$CODE" joiner "$N" || fail "the joiner never sent the join"
-sleep 4
-alive $PB joiner
-shot "$B" dropped-rejoin-waiting
-grep -a "\[lobby\] relay err" "$OUT/joiner.log" | tail -1 | grep -q "room-full" &&
-  fail "the dropped joiner was told THAT ROOM IS FULL"
-grep -a "\[lobby\] joining room" "$OUT/joiner.log" | tail -1 | grep -q "as a rejoin" ||
-  fail "the join was not sent as a rejoin"
+  echo "== stop the host; the joiner's automatic rejoin must give up"
+  kill -STOP $PA
+  wait_log $J "auto-rejoining room" 60 || fail "joiner never noticed the lost host"
+  wait_log $J "rejoin gave up" 120 || fail "the automatic rejoin never gave up"
+  sleep 1
+  alive $PB $J
 
-echo "== wake the host; the joiner must land back in the same game"
-kill -CONT $PA
-BACK=""
-for i in $(seq 1 60); do
-  sleep 1; alive $PA host; alive $PB joiner
-  grep -aq "player 2 rejoined" "$OUT/host.log" &&
-    [ "$(grep -ac 'bootstrap adopted' "$OUT/joiner.log")" -ge 2 ] && { BACK=1; break; }
-done
-[ -n "$BACK" ] || { tail -30 "$OUT/joiner.log"; fail "the joiner never got back into the game"; }
-echo "== back in the game"
+  if [ "$MODE" = freeze ]; then
+    R=$(probe_fresh "$CODE")
+    [ "$R" = "ERR:room-full" ] ||
+      fail "a stranger's knock was not refused (got $R): the room is not in the state this test needs"
+  else
+    # The host's socket ends now, late, so the room's two minutes without
+    # a host are not spent on the joiner's 60 s of rejoin tries. The proxy
+    # is back at once for the host's return.
+    proxy_stop; proxy_start
+  fi
+
+  echo "== the dropped joiner enters the same code"
+  N=$(join_count $J)
+  key "$B" Return; sleep 1            # failure screen -> HOST / JOIN
+  key "$B" s; key "$B" Return; sleep 1  # JOIN
+  enter_code "$B" "$CODE" $J "$N" || fail "the joiner never sent the join"
+  sleep 4
+  alive $PB $J
+  shot "$B" dropped-rejoin-$NAME-waiting
+  grep -a "\[lobby\] relay err" "$OUT/$J.log" | tail -1 | grep -q "room-full" &&
+    fail "the dropped joiner was told THAT ROOM IS FULL"
+  grep -a "\[lobby\] joining room" "$OUT/$J.log" | tail -1 | grep -q "as a rejoin" ||
+    fail "the join was not sent as a rejoin"
+
+  echo "== wake the host; the joiner must land back in the same game"
+  kill -CONT $PA
+  BACK=""
+  for i in $(seq 1 60); do
+    sleep 1; alive $PA $H; alive $PB $J
+    grep -aq "player 2 rejoined" "$OUT/$H.log" &&
+      [ "$(grep -ac 'bootstrap adopted' "$OUT/$J.log")" -ge 2 ] && { BACK=1; break; }
+  done
+  [ -n "$BACK" ] || { tail -30 "$OUT/$J.log"; fail "the joiner never got back into the game"; }
+  echo "== back in the game"
+}
+
+round reclaim reclaim
+grep -aq "net: reclaiming room" "$OUT/host-reclaim.log" ||
+  fail "the host never reclaimed its room: this round did not test what it is for"
+proxy_stop
+kill_pair $PA $PB
+wait_no_windows
+
+round freeze freeze
+H=host-freeze; J=joiner-freeze
 
 echo "== the joiner leaves on purpose: the next join is an ordinary one"
 # The host paused on the loss and the pause is shared, so the joiner is
 # back on the pause menu already (Esc there would resume). s clamps on its
 # last row, EXIT TO MENU.
 sleep 2
-grep -a "net: pause state" "$OUT/joiner.log" | tail -1 | grep -q paused ||
+grep -a "net: pause state" "$OUT/$J.log" | tail -1 | grep -q paused ||
   fail "the joiner is not on the shared pause after the rejoin"
-MENUS=$(grep -ac "Presence: In the Menu" "$OUT/joiner.log")
+MENUS=$(grep -ac "Presence: In the Menu" "$OUT/$J.log")
 shot "$B" dropped-rejoin-pause
 key "$B" s; key "$B" s; key "$B" s; key "$B" Return
 sleep 1
 shot "$B" dropped-rejoin-left
 for i in $(seq 1 15); do
-  [ "$(grep -ac 'Presence: In the Menu' "$OUT/joiner.log")" -gt "$MENUS" ] && break
+  [ "$(grep -ac 'Presence: In the Menu' "$OUT/$J.log")" -gt "$MENUS" ] && break
   sleep 1
 done
-[ "$(grep -ac 'Presence: In the Menu' "$OUT/joiner.log")" -gt "$MENUS" ] ||
+[ "$(grep -ac 'Presence: In the Menu' "$OUT/$J.log")" -gt "$MENUS" ] ||
   fail "the joiner never got back to the menu"
-alive $PA host; alive $PB joiner
+alive $PA $H; alive $PB $J
 fresh_menu_state
-nav_join "$B" "$CODE" joiner
+nav_join "$B" "$CODE" $J
 sleep 2
-grep -a "\[lobby\] joining room" "$OUT/joiner.log" | tail -1 | grep -q "as a rejoin" &&
+grep -a "\[lobby\] joining room" "$OUT/$J.log" | tail -1 | grep -q "as a rejoin" &&
   fail "a join after leaving on purpose was sent as a rejoin"
 for i in $(seq 1 30); do
-  sleep 1; alive $PA host; alive $PB joiner
-  [ "$(grep -ac 'bootstrap adopted' "$OUT/joiner.log")" -ge 3 ] && break
+  sleep 1; alive $PA $H; alive $PB $J
+  [ "$(grep -ac 'bootstrap adopted' "$OUT/$J.log")" -ge 3 ] && break
 done
-[ "$(grep -ac 'bootstrap adopted' "$OUT/joiner.log")" -ge 3 ] ||
+[ "$(grep -ac 'bootstrap adopted' "$OUT/$J.log")" -ge 3 ] ||
   fail "the ordinary join after leaving never connected"
 
 kill_pair $PA $PB
 wait_no_windows
-assert_clean "$OUT/host.log" "$OUT/joiner.log"
+assert_clean "$OUT/host-reclaim.log" "$OUT/joiner-reclaim.log" \
+             "$OUT/host-freeze.log" "$OUT/joiner-freeze.log"
 echo "DROPPED-REJOIN-E2E-OK"
