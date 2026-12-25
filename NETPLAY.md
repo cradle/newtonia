@@ -960,6 +960,65 @@ this player was verified. Replaced, before merging, a first version that
 kept the relay socket open all game as a watcher: it did not reconnect,
 and a newcomer who joined while it was down was never checked.
 
+**Platform profiles for the other players (2026-12-23).** A console
+platform can require that every other player of that platform met in the
+game is reachable on the platform's own profile screen, wherever the game
+lists players, and whether or not the game shows the platform's name for
+them (Xbox certification's gamercard rule; this game shows such a player
+as "PLAYER 2 - XBOX"). The policy seam grew two calls for it:
+`net_peer_profile_available(who)` (cheap, asked every frame a list draws)
+and `net_peer_show_profile(who)`. The default backend has no profiles, so
+no other build changes; the fork's backend answers for a player the worker
+verified on its own platform and sent the account id for
+(`NetIdentity::platform_account`, which already travels only between such
+players). Where it answers yes, on cursor screens (the consoles):
+
+- the host's waiting-room row for that player has a third action, left of
+  KICK, and opens on it (`< PROFILE >`, then KICK, then BAN); the joiner's
+  waiting screen has a VIEW PROFILE row under HOSTED BY (the cursor opens
+  on it and walks down onto the BACK TO MENU band);
+- the pause menu's PLAYERS list, which only a host had online, opens for a
+  joiner too once someone in the game has a profile: one row per seat in
+  seat order, the profile the only action there, nothing to kick;
+- the game over screen has a PLAYERS row over EXIT TO MENU that opens the
+  same list.
+
+A joiner knows the host through the worker, but another joiner only by the
+name and badge the host relays. So `MSG_PEER_IDENT` now ends with that
+seat's worker joiner id (a length byte and the id, appended after the
+flags, read only when present), and the joiner looks the seat up in what
+the worker itself told it about the room's members
+(`NetRoomMembers::attested_of`). The host's word says who sits where; the
+account still comes only from the worker. Leaderboard rows: LEADERBOARD.md
+"Profile accounts". Hook `NEWTONIA_NET_TEST_PEER_PROFILE` (`1` = everyone,
+`xbox` = a verified player of platform 6 with an account) stands in for a
+backend; `test/e2e/peer_profile.sh` and `board_profile.sh` drive it.
+
+**Platform names for its own players (2026-12-25).** A console platform
+also wants its players shown by their platform name on its own devices,
+and the workers cannot supply one: they prove the account, not a name. Its
+own service can, from the account id the worker already sends between
+verified players of that platform. So the policy seam has
+`net_peer_platform_name(who)` (cheap, asked per row and frame, "" until
+the backend's lookup answers and on every other build) and
+`net_local_platform_name()` for the player's own rows. The name helpers in
+`net_identity.cpp` (`net_identity_name_or`, `net_identity_badge`,
+`net_identity_badge_or`, `net_local_identity_badge`) ask it first, so the
+waiting room rows, HOSTED BY, the HUD rows, the banners, the players list
+and the leaderboard all follow with no screen knowing about it. Nothing
+is stored or sent: the identity keeps its empty name, so bans, the
+anonymous-players rule and `MSG_PEER_IDENT` are unchanged, and a player on
+another platform still sees the role label. The answer still crosses
+`net_sanitize_name`, so a backend must give a name the font draws in full
+or none (the Xbox fork gives the classic gamertag, which is plain ASCII by
+the platform's own definition). A client folds the worker's word about
+each other joiner into that seat's badge identity every tick
+(`GLGame::net_client_fold_seat_attestations`), which is what gives the
+helpers the account for a seat the host only relayed. Hook
+`NEWTONIA_NET_TEST_PLATFORM_NAMES=1`; `test/unit/platform_name_test.cpp`
+and the two profile drivers check it (log lines `platform names shown for
+seats:` and `board: row N named by the platform:`).
+
 **The rejoin door holds a newcomer until the room has checked them
 (2026-10-31, fork NETPLAY_XBOX.md 7e).** The door used to seat a
 newcomer the moment the handshake finished and let the checks run after,

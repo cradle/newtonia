@@ -41,7 +41,10 @@ shard_drivers() {
     # solo-misc for load: lobby-and-lan decides this suite's wall clock,
     # and each driver brings its own FAKE_VERIFY relay, so here they cost
     # only their own ~2 and ~4 minutes.
-    solo-misc)    echo "lan replay_failures video identity_attested identity_tick door_hold_ban door_hold_queue" ;;
+    # peer_profile (its own FAKE_VERIFY relay, ~3.5 min) and board_profile
+    # (its own board worker, ~1.5 min) ride here for the same reason.
+    solo-misc)    echo "lan replay_failures video identity_attested identity_tick door_hold_ban door_hold_queue
+                        peer_profile board_profile" ;;
     # leaderboard.sh alone: it stands up its own board worker and plays six
     # scenarios through it, two of them needing a dedicated worker of their
     # own, and its S1 scoring spray retries until a fresh world actually

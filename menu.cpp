@@ -547,6 +547,10 @@ static int desktop_confirm_pick(float ny) {
   return y > boundary ? 0 : 1;
 }
 
+// The leaderboard's row picker (WATCH REPLAY / VIEW PROFILE / BACK): one
+// stack, one geometry for the draw and the pointer.
+static const int BOARD_PICK_Y0 = 0, BOARD_PICK_PITCH = 60, BOARD_PICK_SZ = 18;
+
 // Nearest step to a stored pref value, for every stepped row (hand-edited
 // INIs land on the closest step). One loop over the row's table — this
 // used to be a hand-rolled copy per table, five by the time the zoom rows
@@ -675,7 +679,9 @@ void Menu::draw() {
   mat4_ortho(ortho, -menu_hw, menu_hw, -menu_hh, menu_hh, -1.0f, 1.0f);
   gles2_set_vp(ortho);
 
-  if (board_mode_) {
+  if (board_mode_ && board_pick_) {
+    board_draw_pick();
+  } else if (board_mode_) {
     bool touch = is_touch_mode();
     Typer::draw_centered(0, menu_screen_heading_y(), "LEADERBOARD",
                          touch ? 30 : 26);
@@ -766,8 +772,10 @@ void Menu::draw() {
         // the online-peer identity display (a lobby stranger's claim
         // still never renders there). Only a nameless row falls back to
         // the role label.
-        std::string name = net_sanitize_name(r.name);
-        bool attested_name = r.verified && !name.empty();
+        // (A row of this device's own platform may be named by the
+        // platform instead: board_row_name.)
+        bool attested_name = false;
+        std::string name = board_row_name(r, &attested_name);
         if (name.empty()) name = "PLAYER";
         // Fit the glyph budget with the suffixes charged first: the tick
         // and " - YOU" must always survive, so the NAME truncates.
@@ -1747,6 +1755,10 @@ void Menu::nav_input(unsigned char key, PadId src) {
     if (MenuSelect::is_back(key) || confirm) stats_mode_ = false;
     return;
   }
+  if (board_mode_ && board_pick_) {
+    board_pick_nav(key, confirm);
+    return;
+  }
   if (board_mode_) {
     if (MenuSelect::move(key, board_sel_, board_entry_count())) {
       board_ensure_visible();
@@ -1879,6 +1891,10 @@ bool Menu::back_pressed() {
     stats_mode_ = false;
     return true;
   }
+  if (board_mode_ && board_pick_) {
+    board_pick_ = false;  // one level: back to the list
+    return true;
+  }
   if (board_mode_) {
     close_board();
     return true;
@@ -1969,6 +1985,19 @@ void Menu::touch_tap(float nx, float ny) {
   if ((stats_mode_ || replays_mode_) && storage_moving()) return;
   if (stats_mode_) {
     if (menu_exit_hit().contains(nx, ny)) stats_mode_ = false;
+    return;
+  }
+  if (board_mode_ && board_pick_) {
+    // The picker's stacked rows, by the pitch the draw uses.
+    float py = (1.0f - 2.0f * ny) * Typer::scaled_window_height;
+    for (int i = 0; i < board_pick_count(); i++) {
+      float top = BOARD_PICK_Y0 - i * BOARD_PICK_PITCH + BOARD_PICK_SZ * 0.5f;
+      if (py <= top && py > top - BOARD_PICK_PITCH) {
+        board_pick_sel_ = i;
+        board_pick_confirm();
+        break;
+      }
+    }
     return;
   }
   if (board_mode_) {
@@ -2437,7 +2466,10 @@ void Menu::open_board() {
   board_up_retry_deadline_ = 0;
   board_up_sent_cred_.clear();
   board_fetching_ = false;
+  board_viewer_sent_ = false;  // a new socket: the worker knows nobody yet
+  board_pick_ = false;
   board_mode_ = true;
+  SDL_Log("board: browsing season %s", board_season_.c_str());
   board_request();
 }
 
@@ -2445,6 +2477,7 @@ void Menu::close_board() {
   delete board_net_;
   board_net_ = nullptr;
   board_mode_ = false;
+  board_pick_ = false;
 }
 
 void Menu::board_request() {
@@ -2456,8 +2489,23 @@ void Menu::board_request() {
   board_your_rank_ = 0;
   if (board_sel_ >= board_entry_count()) board_sel_ = 0;
   board_scroll_ = 0;
-  board_net_->top(board_season_, board_players_, 100);  // full board; the
-                                                        // table windows it
+  // Who is asking, once per socket and only where the platform opens a
+  // row's profile by its account (net_policy.h): the worker then adds the
+  // account to this platform's rows. Without a credential yet the list is
+  // asked for plain, and board_poll asks again when one has been minted.
+  uint8_t who_platform = 0;
+  std::string who_name, who_cred;
+  if (net_profile_accounts_wanted() && !board_viewer_sent_) {
+    who_cred = net_board_verify_credential();
+    if (!who_cred.empty()) {
+      const NetIdentity &me = net_local_identity();
+      who_platform = me.platform;
+      who_name = me.name;
+      board_viewer_sent_ = true;
+    }
+  }
+  board_net_->top(board_season_, board_players_, 100,  // full board; the
+                  who_platform, who_name, who_cred);   // table windows it
   // The rank-of footer: only meaningful when the slot's best belongs to
   // the browsed season (the slot already matches the player count).
   if (board_best_score_ > 0 && board_best_season_ == board_season_)
@@ -2670,18 +2718,17 @@ void Menu::board_nav_confirm() {
   int ri = board_sel_ - 2;
   if (ri < (int)board_rows_.size()) {
     const NetBoard::Row &r = board_rows_[ri];
-    // Score-only rows (blob demoted by retention) and rows this build
-    // cannot play back (another version's format — the season browser
-    // makes those reachable) are unselectable: nothing to watch, and the
-    // footer names why. One transfer at a time (guards BOTH a second
-    // fetch AND a fetch racing an in-flight upload).
-    if (r.has_replay && net_board_replay_watchable(r) &&
-        !board_transfer_busy() && board_net_) {
-      board_fetching_ = true;
-      board_net_->fetch(board_season_, r.run_id, Replay::download_path());
-      SDL_Log("board: fetching replay run_id=%s",
-              net_board_sanitize(r.run_id, 24).c_str());
+    // A row whose player has a platform profile to show asks which: the
+    // replay or the profile.
+    if (board_row_can_profile(r)) {
+      board_pick_row_ = r;
+      board_pick_sel_ = 0;
+      board_pick_ = true;
+      SDL_Log("board: asking replay or profile (rank %d, %d choices)", r.rank,
+              board_pick_count());
+      return;
     }
+    board_watch_row(r);
     return;
   }
   if (board_upload_row_shown() && !board_transfer_busy() &&
@@ -2689,8 +2736,141 @@ void Menu::board_nav_confirm() {
     board_start_upload();
 }
 
+// Score-only rows (blob demoted by retention) and rows this build cannot
+// play back (another version's format — the season browser makes those
+// reachable) are unselectable: nothing to watch, and the footer names why.
+// One transfer at a time (guards BOTH a second fetch AND a fetch racing an
+// in-flight upload).
+void Menu::board_watch_row(const NetBoard::Row &r) {
+  if (r.has_replay && net_board_replay_watchable(r) &&
+      !board_transfer_busy() && board_net_) {
+    board_fetching_ = true;
+    board_net_->fetch(board_season_, r.run_id, Replay::download_path());
+    SDL_Log("board: fetching replay run_id=%s",
+            net_board_sanitize(r.run_id, 24).c_str());
+  }
+}
+
+// Who a row is, as the platform's profile seam is asked about it. The
+// platform is attested by admission (the worker takes no unverified score),
+// and the account is there only when the worker sent it to this player.
+NetIdentity Menu::board_row_identity(const NetBoard::Row &r) const {
+  NetIdentity id;
+  id.platform = r.platform;
+  id.platform_trust = NET_TRUST_ATTESTED;
+  id.platform_account = r.account;
+  return id;
+}
+
+bool Menu::board_row_can_profile(const NetBoard::Row &r) const {
+  return !is_touch_mode() &&
+         net_peer_profile_available(board_row_identity(r));
+}
+
+// The name a row draws, and whether a platform vouches for it. A row whose
+// account the worker sent (a player of this device's own platform, to a
+// verified reader) is named by the platform itself where it requires that
+// (net_policy.h net_peer_platform_name: a console's own name for its
+// player, looked up from the verified account). Otherwise the stored name
+// under the netplay identity rule: an ATTESTED name renders as-is; an iOS
+// row's alias is a CLAIM on an ATTESTED account and renders too (decided
+// with Glenn 2026-08-01), bare. "" = no name: the caller's role label.
+std::string Menu::board_row_name(const NetBoard::Row &r, bool *attested) const {
+  std::string name;
+  if (!r.account.empty())
+    name = net_identity_name_or(board_row_identity(r), "", NET_ID_ONLINE);
+  if (!name.empty()) {
+    // Said once per player and name, so a log shows what the list drew.
+    std::string &logged = board_named_[r.account];
+    if (logged != name) {
+      logged = name;
+      SDL_Log("board: row %d named by the platform: %s", r.rank, name.c_str());
+    }
+    *attested = true;
+    return name;
+  }
+  name = net_sanitize_name(r.name);
+  *attested = r.verified && !name.empty();
+  return name;
+}
+
+int Menu::board_pick_count() const {
+  bool watch = board_pick_row_.has_replay &&
+               net_board_replay_watchable(board_pick_row_);
+  return (watch ? 1 : 0) + 2;
+}
+
+Menu::BoardPick Menu::board_pick_at(int i) const {
+  if (board_pick_count() == 2) i++;  // no WATCH REPLAY row
+  return i <= 0 ? BOARD_PICK_WATCH
+                : i == 1 ? BOARD_PICK_PROFILE : BOARD_PICK_BACK;
+}
+
+void Menu::board_pick_nav(unsigned char key, bool confirm) {
+  if (MenuSelect::move(key, board_pick_sel_, board_pick_count())) return;
+  if (MenuSelect::is_back(key)) board_pick_ = false;
+  else if (confirm) board_pick_confirm();
+}
+
+void Menu::board_pick_confirm() {
+  switch (board_pick_at(board_pick_sel_)) {
+    case BOARD_PICK_WATCH:
+      board_pick_ = false;
+      board_watch_row(board_pick_row_);
+      break;
+    case BOARD_PICK_PROFILE:
+      // The picker stays up under the platform's card, for the way back.
+      SDL_Log("board: showing a row's profile (rank %d)", board_pick_row_.rank);
+      net_peer_show_profile(board_row_identity(board_pick_row_));
+      break;
+    case BOARD_PICK_BACK:
+      board_pick_ = false;
+      break;
+  }
+}
+
+void Menu::board_draw_pick() {
+  Typer::draw_centered(0, menu_screen_heading_y(), "LEADERBOARD", 26);
+  // The row being asked about, as the list showed it: rank, name (or the
+  // role label), platform badge and score.
+  const NetBoard::Row &r = board_pick_row_;
+  bool attested_name = false;
+  std::string name = board_row_name(r, &attested_name);
+  if (name.empty()) name = "PLAYER";
+  if (name.size() > 24) name.resize(24);
+  if (attested_name) name += Typer::VERIFIED_TICK;
+  const char *badge = net_platform_label(r.platform);
+  char who[96];
+  snprintf(who, sizeof(who), "#%d   %s%s%s   %u", r.rank, name.c_str(),
+           badge && badge[0] ? " - " : "", badge ? badge : "", r.score);
+  Typer::draw_centered(0, 110, who, 14);
+  for (int i = 0; i < board_pick_count(); i++) {
+    const char *label = "";
+    switch (board_pick_at(i)) {
+      case BOARD_PICK_WATCH:   label = "WATCH REPLAY"; break;
+      case BOARD_PICK_PROFILE: label = "VIEW PROFILE"; break;
+      case BOARD_PICK_BACK:    label = "BACK"; break;
+    }
+    MenuSelect::draw_row(BOARD_PICK_Y0 - i * BOARD_PICK_PITCH, label,
+                         BOARD_PICK_SZ, board_pick_sel_ == i);
+  }
+}
+
 void Menu::board_poll() {
   if (!board_net_) return;
+  // The list went out before this platform had a credential to say who is
+  // asking (board_request): ask again now that one exists. Only the list —
+  // the selection and the rows on screen stay until the answer lands.
+  if (net_profile_accounts_wanted() && !board_viewer_sent_ && !board_error_ &&
+      !net_board_verify_credential_peek().empty()) {
+    std::string cred = net_board_verify_credential();
+    if (!cred.empty()) {
+      const NetIdentity &me = net_local_identity();
+      board_viewer_sent_ = true;
+      board_net_->top(board_season_, board_players_, 100, me.platform,
+                      me.name, cred);
+    }
+  }
   // A pending auto-retry after an "unverified" upload (see the Error
   // handler): poll peek (no re-mint) until a value different from the
   // rejected one appears, then consume + resubmit it once; give up at the
@@ -2728,6 +2908,13 @@ void Menu::board_poll() {
           break;
         board_rows_ = ev.rows;
         board_loading_ = false;
+        {
+          int profiles = 0;
+          for (const NetBoard::Row &r : board_rows_)
+            if (board_row_can_profile(r)) profiles++;
+          SDL_Log("board: %d row(s), %d with a profile to show",
+                  (int)board_rows_.size(), profiles);
+        }
         if (board_sel_ >= board_entry_count())
           board_sel_ = board_entry_count() - 1;
         board_ensure_visible();

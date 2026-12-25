@@ -102,4 +102,62 @@ NetPeerVerdict net_peer_verdict(const NetIdentity &claimed,
 // must not block. The default does nothing but log.
 void net_peer_admitted(const NetIdentity &attested);
 
+// Can the platform show this player's profile, and does it expect the game
+// to offer that wherever the player is listed? `who` is a peer's identity
+// with the worker's attestation folded in (net_apply_attested), so it
+// carries the account id where the worker sent one (net_identity.h
+// platform_account). A console platform requires a way to its own profile
+// card for every player of that platform met in the game, even one the
+// game shows by a role label instead of a name; the Xbox fork's backend
+// answers true for a verified Xbox player whose user id arrived. True adds
+// a PROFILE action beside that player's row on the lists the cursor can
+// reach: the host's waiting room and the joiner's, the players list behind
+// the pause menu and the game over screen, and the leaderboard.
+// Same hot-path rule as the calls above: answered from `who` and cached
+// state, never a service call (the lists ask per row, per frame). The
+// default backend answers false, so no screen changes on any other build.
+bool net_peer_profile_available(const NetIdentity &who);
+
+// Show that player's profile: the platform's own card, drawn by the system
+// over the game. Called from the main thread when the player picks the
+// PROFILE action; must not block, and may do nothing (nobody signed in,
+// the card already open). Only for an identity the call above allowed. The
+// default backend only logs.
+void net_peer_show_profile(const NetIdentity &who);
+
+// True on a platform whose profile of a LEADERBOARD row is reached through
+// that row's platform account. The leaderboard screen then proves who is
+// asking (this platform's verification credential, once per board socket),
+// and the worker adds the account to the rows of the asker's own platform,
+// for a verified asker only (board/src/worker.js, the `top` handler). A row
+// that arrives with one is offered to net_peer_profile_available like any
+// peer. Default false: the list is asked for as it always was, with no
+// credential, and no row carries an account.
+bool net_profile_accounts_wanted();
+
+// The platform's own name for another of its players, where the platform
+// can look one up from the account the worker verified (who.platform_account,
+// net_identity.h) and requires the game to show it. A console platform
+// wants its players named by their platform name on its own devices, and
+// its service will say what that name is for a verified account, which the
+// workers cannot (they prove the account, not a name). Every place that
+// draws a peer's name asks through net_identity_name_or / net_identity_badge
+// (net_identity.h) when no name of the peer's own renders, so the answer
+// shows on the waiting room rows, the HUD rows, the banners, the players
+// list and the leaderboard without those screens knowing about it.
+// The answer must be a name the game's font draws in full, exactly as the
+// platform spells it: net_sanitize_name still runs over it (the boundary
+// every drawn name crosses), so a backend must return "" rather than a name
+// that would lose a character there. "" also means not known yet: the
+// caller draws its role label and asks again on the next frame.
+// Same hot-path rule as the calls above: asked per row, per frame, answered
+// from a cache; the backend starts its lookup out of band. Never sent to a
+// peer or a worker, never stored. The default backend answers "".
+std::string net_peer_platform_name(const NetIdentity &who);
+
+// The same for the player on this device, for their own rows (the HUD's
+// local badge): the name the platform shows them as. Not sent anywhere:
+// net_local_identity() (the wire's name) is unchanged by it. "" = none.
+std::string net_local_platform_name();
+
 #endif /* NET_POLICY_H */

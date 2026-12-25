@@ -113,10 +113,20 @@ jobs:
       - name: One-hand touch gesture layer unit test
         run: bash test/unit/touch_one_hand.sh
 
+      - name: Platform name display unit test
+        run: |
+          g++ -std=c++11 -Wall -I. test/unit/platform_name_test.cpp net_identity.cpp net_policy.cpp -o /tmp/platform_name_test
+          /tmp/platform_name_test
+
       - name: Room members message unit test
         run: |
           g++ -std=c++11 -Wall -I. test/unit/room_members_test.cpp net_room_members.cpp -o /tmp/room_members_test
           /tmp/room_members_test
+
+      - name: Leaderboard client account handling unit test
+        run: |
+          g++ -std=c++11 -Wall -I. -I/usr/include/SDL2 test/unit/board_proto_test.cpp net_board.cpp net_signal.cpp -o /tmp/board_proto_test
+          /tmp/board_proto_test
 
       - name: Stale update gate unit test
         run: |

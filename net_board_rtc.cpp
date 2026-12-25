@@ -82,8 +82,11 @@ class RtcBoard : public NetBoard {
                                            name, cred));
   }
 
-  void top(const std::string &season, int players, int count) override {
-    send_text(NetBoardProto::top_frame(season, players, count));
+  void top(const std::string &season, int players, int count,
+           uint8_t platform, const std::string &name,
+           const std::string &cred) override {
+    send_text(NetBoardProto::top_frame(season, players, count, platform, name,
+                                       cred));
   }
 
   void seasons() override { send_text(NetBoardProto::seasons_frame()); }

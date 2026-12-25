@@ -191,12 +191,27 @@ std::string qualify_frame(const std::string &season, int players,
 
 std::string seasons_frame() { return "{\"t\":\"seasons\"}"; }
 
-std::string top_frame(const std::string &season, int players, int count) {
+std::string top_frame(const std::string &season, int players, int count,
+                      uint8_t platform, const std::string &name,
+                      const std::string &cred) {
   char buf[192];
   snprintf(buf, sizeof(buf),
-           "{\"t\":\"top\",\"season\":\"%s\",\"players\":%d,\"count\":%d}",
+           "{\"t\":\"top\",\"season\":\"%s\",\"players\":%d,\"count\":%d",
            json_escape(season).c_str(), players, count);
-  return buf;
+  std::string out = buf;
+  // Who is asking, the qualify frame's optional triple: absent, the frame
+  // is byte for byte the one older builds send.
+  if (!cred.empty()) {
+    snprintf(buf, sizeof(buf), ",\"platform\":%u,\"name\":\"",
+             (unsigned)platform);
+    out += buf;
+    out += json_escape(name);
+    out += "\",\"cred\":\"";
+    out += json_escape(cred);
+    out += "\"";
+  }
+  out += "}";
+  return out;
 }
 
 std::string rank_of_frame(const std::string &season, int players,
@@ -308,6 +323,22 @@ static bool parse_row(const std::string &obj, NetBoard::Row &row) {
   json_field(obj, "run_id", row.run_id);
   if (json_uint_field(obj, "format", v)) row.format = (uint16_t)v;
   if (json_uint_field(obj, "save_format", v)) row.save_format = (uint16_t)v;
+  // The platform account (see Row::account). It reaches a platform call,
+  // so it is held to letters and digits here whatever the worker sent: a
+  // value with anything else in it is dropped whole, not trimmed into
+  // some other account.
+  std::string account;
+  if (json_field(obj, "account", account) && !account.empty() &&
+      account.size() <= 32) {
+    bool clean = true;
+    for (size_t i = 0; i < account.size(); i++) {
+      const char c = account[i];
+      if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
+            (c >= 'A' && c <= 'Z')))
+        clean = false;
+    }
+    if (clean) row.account = account;
+  }
   return row.rank > 0 && !row.run_id.empty();
 }
 

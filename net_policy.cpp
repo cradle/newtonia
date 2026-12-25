@@ -163,4 +163,64 @@ void net_peer_admitted(const NetIdentity &) {
   NET_LOG("net: platform told peer admitted\n");
 }
 
+// Test hook, inert without the env var: NEWTONIA_NET_TEST_PEER_PROFILE=1
+// offers a profile for every other player and "xbox" only for one the
+// worker attests as an Xbox player with an account id, the rule a console
+// backend applies; showing one logs a line the e2e drivers count
+// (test/e2e/peer_profile.sh). Cached: asked per row, per frame.
+static int test_profile_mode() {
+  static int mode = -1;
+  if (mode < 0) {
+    const char *e = std::getenv("NEWTONIA_NET_TEST_PEER_PROFILE");
+    mode = !e || !e[0] || e[0] == '0' ? 0
+           : std::strcmp(e, "xbox") == 0 ? 2 : 1;
+  }
+  return mode;
+}
+
+bool net_peer_profile_available(const NetIdentity &who) {
+  const int mode = test_profile_mode();
+  if (mode == 1) return true;
+  if (mode == 2)
+    return who.platform == NET_PLATFORM_XBOX &&
+           who.platform_trust == NET_TRUST_ATTESTED &&
+           !who.platform_account.empty();
+  return false;
+}
+
+void net_peer_show_profile(const NetIdentity &who) {
+  if (!net_peer_profile_available(who)) return;
+  NET_LOG("net: platform profile shown (platform %u, account %s)\n",
+          (unsigned)who.platform,
+          who.platform_account.empty() ? "none" : "given");
+}
+
+bool net_profile_accounts_wanted() { return test_profile_mode() != 0; }
+
+// Test hook, inert without the env var: NEWTONIA_NET_TEST_PLATFORM_NAMES=1
+// names every player the worker attests with an account id "TAG " plus the
+// last four characters of that id, the way a console backend answers from
+// its own service, and the local player "LOCAL TAG"
+// (test/e2e/peer_profile.sh, board_profile.sh). Cached like the others.
+static bool test_platform_names() {
+  static int on = -1;
+  if (on < 0) {
+    const char *e = std::getenv("NEWTONIA_NET_TEST_PLATFORM_NAMES");
+    on = e && e[0] && e[0] != '0';
+  }
+  return on == 1;
+}
+
+std::string net_peer_platform_name(const NetIdentity &who) {
+  if (!test_platform_names() || who.platform_trust != NET_TRUST_ATTESTED ||
+      who.platform_account.empty())
+    return std::string();
+  const std::string &a = who.platform_account;
+  return "TAG " + (a.size() > 4 ? a.substr(a.size() - 4) : a);
+}
+
+std::string net_local_platform_name() {
+  return test_platform_names() ? std::string("LOCAL TAG") : std::string();
+}
+
 #endif  // NEWTONIA_NET_POLICY_BACKEND

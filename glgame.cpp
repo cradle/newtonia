@@ -1659,6 +1659,7 @@ void GLGame::pause_nav(unsigned char key, PadId src) {
     case PAUSE_PLAYERS:
       roster_active_ = true;
       roster_selection_ = 0;
+      roster_profile_ = roster_row_can_profile(0);
       break;
     case PAUSE_LAYOUT:
       show_pad_layout(src);
@@ -1723,7 +1724,156 @@ bool GLGame::roster_available() const {
   // half stays a cursor idea (one local touch player by construction).
   if (tutorial_) return false;  // one pilot's lesson: no seats to arrange
   if (is_touch_mode()) return net_mode_ == NetHost;
+  // A third context: a joiner whose platform has a profile to show for
+  // someone here (net_policy.h). Its list has no removals and no inputs to
+  // move, only the players and that action.
+  if (net_mode_ == NetClient) return roster_profiles_offered();
   return net_mode_ == NetOff || net_mode_ == NetHost;
+}
+
+// The ship a list row stands for. A joiner's player list keeps its own
+// ship last whatever its seat, so its rows are taken in seat order here;
+// offline and on the host the list is already in that order.
+GLShip *GLGame::roster_ship_at(int row) const {
+  if (net_mode_ != NetClient) return seat_ship_at(players, row);
+  if (row < 0 || row >= (int)players->size()) return NULL;
+  std::vector<GLShip *> by_seat(players->begin(), players->end());
+  std::stable_sort(by_seat.begin(), by_seat.end(),
+                   [](const GLShip *x, const GLShip *y) {
+                     return x->ship->net_seat < y->ship->net_seat;
+                   });
+  return by_seat[row];
+}
+
+int GLGame::roster_row_seat(int row) const {
+  GLShip *gs = roster_ship_at(row);
+  return gs ? (int)gs->ship->net_seat : 0;
+}
+
+// A seat flown from another machine, on either role.
+bool GLGame::roster_row_is_remote(int row) const {
+  if (net_mode_ != NetHost && net_mode_ != NetClient) return false;
+  GLShip *gs = roster_ship_at(row);
+  return gs && (int)gs->ship->net_seat != net_local_seat();
+}
+
+bool GLGame::roster_row_can_profile(int row) const {
+  if (!roster_row_is_remote(row) || is_touch_mode()) return false;
+  GLShip *gs = roster_ship_at(row);
+  return net_peer_profile_available(
+      net_profile_identity_for_seat(gs->ship->net_seat));
+}
+
+bool GLGame::roster_profiles_offered() const {
+  if (net_mode_ != NetHost && net_mode_ != NetClient) return false;
+  for (int i = 0; i < (int)players->size(); i++)
+    if (roster_row_can_profile(i)) return true;
+  return false;
+}
+
+void GLGame::net_profile_offer_log() {
+  if (net_mode_ != NetHost && net_mode_ != NetClient) return;
+  unsigned mask = 0;
+  for (int i = 0; i < (int)players->size(); i++)
+    if (roster_row_can_profile(i)) mask |= 1u << roster_row_seat(i);
+  if (mask == net_profile_offer_mask_) return;
+  net_profile_offer_mask_ = mask;
+  std::string seats;
+  for (int s = 1; s <= MAX_PLAYERS; s++)
+    if (mask & (1u << s)) seats += " " + std::to_string(s);
+  NET_LOG("net: profile offered for seats:%s\n",
+          seats.empty() ? " none" : seats.c_str());
+}
+
+// A client's badge identities for the OTHER clients come from the host's
+// relay (MSG_PEER_IDENT), which carries no account. Fold in what the worker
+// told this client about the joiner the host says holds each seat, so the
+// name helpers can ask the platform for that player's name
+// (net_policy.h net_peer_platform_name) the way they can for the host.
+// Every tick: the relay overwrites a seat's identity whenever it arrives.
+void GLGame::net_client_fold_seat_attestations() {
+  if (net_mode_ != NetClient) return;
+  for (int seat = 2; seat <= MAX_PLAYERS; seat++) {
+    if (seat == net_local_seat() || net_seat_jids_[seat].empty()) continue;
+    const NetIdentity *att = net_members_.attested_of(net_seat_jids_[seat]);
+    if (att) net_apply_attested(net_seat_identities_[seat], *att);
+  }
+}
+
+// One line whenever the set of seats drawn under a platform's own name
+// changes (test/e2e/peer_profile.sh reads it): the name each remote seat's
+// rows show, for the seats whose name comes from the platform's lookup.
+void GLGame::net_platform_names_log() {
+  if (net_mode_ != NetHost && net_mode_ != NetClient) return;
+  std::string shown;
+  for (int seat = 1; seat <= MAX_PLAYERS; seat++) {
+    if (seat == net_local_seat()) continue;
+    const NetIdentity &id = net_identity_for_seat(seat);
+    if (id.platform_account.empty() || net_peer_platform_name(id).empty())
+      continue;
+    shown += " " + std::to_string(seat) + "=" +
+             net_identity_name_or(id, "", net_id_ctx());
+  }
+  if (shown == net_platform_names_logged_) return;
+  net_platform_names_logged_ = shown;
+  NET_LOG("net: platform names shown for seats:%s\n",
+          shown.empty() ? " none" : shown.c_str());
+}
+
+void GLGame::roster_show_profile(int row) {
+  GLShip *gs = roster_ship_at(row);
+  if (!gs || !roster_row_can_profile(row)) return;
+  NET_LOG("net: showing seat %d's profile\n", (int)gs->ship->net_seat);
+  net_peer_show_profile(net_profile_identity_for_seat(gs->ship->net_seat));
+}
+
+NetIdentity GLGame::net_profile_identity_for_seat(int seat) const {
+  NetIdentity id = net_identity_for_seat(seat);
+  if (net_mode_ == NetHost) {
+    // The raw attestation, where the folded badge identity was just
+    // replaced by a rejoin handshake's claim.
+    NetPeer *p = net_peer_by_seat(seat);
+    if (p) net_apply_attested(id, p->attested);
+  } else if (net_mode_ == NetClient && seat >= 2 && seat <= MAX_PLAYERS &&
+             !net_seat_jids_[seat].empty()) {
+    const NetIdentity *att = net_members_.attested_of(net_seat_jids_[seat]);
+    if (att) net_apply_attested(id, *att);
+  }
+  return id;
+}
+
+// The game over screen offers the players list while someone on it has a
+// profile to show: cursor screens only, and never under the leaderboard's
+// YES/NO prompt or its upload, which own the card.
+bool GLGame::gameover_players_offered() const {
+  if (is_touch_mode() || roster_active_ || board_prompt_active()) return false;
+  if (net_mode_ != NetHost && net_mode_ != NetClient) return false;
+  if (net_card_owns_input()) return false;  // the lost-link card's exits
+  return all_players_out() && roster_profiles_offered();
+}
+
+// Up and down move between PLAYERS and EXIT TO MENU, and confirm on PLAYERS
+// opens the list. Everything else (confirm on EXIT TO MENU, back, the menu
+// key) is left to the exits that were already there. Held through the
+// card's 3 s grace like every other game over input.
+bool GLGame::gameover_nav(unsigned char nav) {
+  if (!gameover_players_offered()) return false;
+  const bool move = MenuSelect::is_up(nav) || MenuSelect::is_down(nav);
+  if (!move && !(gameover_players_sel_ && MenuSelect::is_confirm(nav)))
+    return false;
+  if (game_over_grace_active()) return true;
+  if (move) {
+    gameover_players_sel_ = MenuSelect::is_up(nav);
+    return true;
+  }
+  gameover_players_sel_ = false;  // the list's BACK lands on EXIT TO MENU
+  roster_active_ = true;
+  roster_selection_ = 0;
+  roster_kick_armed_ = -1;
+  roster_ban_ = false;
+  roster_profile_ = roster_row_can_profile(0);
+  NET_LOG("net: players list opened from the game over screen\n");
+  return true;
 }
 
 // The pause screen offers the way into the roster on touch: paused, as
@@ -2061,9 +2211,24 @@ void GLGame::roster_nav(unsigned char key, PadId src) {
     // on a peer whose name the worker never vouched for, the key is their
     // own say-so and they can walk back in under another one. The row
     // draws KICK alone there, and this keeps the state matching the draw.
-    roster_ban_ = MenuSelect::is_right(key) &&
-                  roster_row_can_ban(roster_selection_);
+    // Where the platform has a profile for the pilot the row has a third
+    // action, left of KICK: PROFILE, KICK, BAN, one step per press (the
+    // waiting room's twin, NetLobby::nav_input).
+    if (MenuSelect::is_right(key)) {
+      if (roster_row_profile_picked(roster_selection_)) roster_profile_ = false;
+      else roster_ban_ = roster_row_can_ban(roster_selection_);
+    } else {
+      if (roster_ban_) roster_ban_ = false;
+      else roster_profile_ = roster_row_can_profile(roster_selection_);
+    }
     roster_kick_armed_ = -1;  // changing the action disarms
+    return;
+  }
+  // The profile action has nothing to arm: one confirm shows the card,
+  // and the list stays up under it.
+  if (MenuSelect::is_confirm(key) &&
+      roster_row_profile_picked(roster_selection_)) {
+    roster_show_profile(roster_selection_);
     return;
   }
   if (MenuSelect::is_confirm(key) && roster_row_is_peer(roster_selection_)) {
@@ -2103,6 +2268,8 @@ void GLGame::roster_nav(unsigned char key, PadId src) {
   if (MenuSelect::move(key, roster_selection_, roster_row_count())) {
     roster_kick_armed_ = -1;  // moving off a row disarms it
     roster_ban_ = false;      // ...and the next row opens on the softer one
+    // ...which is the profile, where the row has one.
+    roster_profile_ = roster_row_can_profile(roster_selection_);
     return;
   }
   // Input re-binding is a LOCAL-seat idea: online the seats belong to
@@ -2199,6 +2366,7 @@ bool GLGame::back_pressed() {
     roster_active_ = false;
     roster_kick_armed_ = -1;
     roster_ban_ = false;
+    roster_profile_ = false;
     return true;
   }
   // Online, back is not a quit — same rule as the Esc key and pad BACK:
@@ -6638,6 +6806,16 @@ void GLGame::net_send_seat_identities_to(NetPeer &peer) {
     // reader stops short and a missing byte reads as 0 — no carve-out,
     // the under-render direction.
     Net::put_u8(msg, src->offline_paired ? 1 : 0);  // flags: bit0 LAN-paired
+    // The seat's signalling joiner id, TRAILING again (the same append
+    // rule): what a client matches against the worker's word about the
+    // other joiners (net_room_members.h), so its platform can show that
+    // player's profile. Nothing for a LAN-door seat, or an id past the cap
+    // MSG_ROOM_MEMBERS holds them to.
+    std::string jid = src->jid.empty() ? src->seated_jid : src->jid;
+    if (jid.size() > Net::ROOM_MEMBER_ID_MAX) jid.clear();
+    Net::put_u8(msg, (uint8_t)jid.size());
+    if (!jid.empty())
+      Net::put_bytes(msg, (const uint8_t *)jid.data(), jid.size());
     peer.session->transport()->send_reliable(&msg[0], msg.size());
   }
 }
@@ -8711,9 +8889,22 @@ void GLGame::net_client_poll() {
       // side): absent from an older host's message, and absence means no
       // carve-out — the strict-context default.
       uint8_t flags = r.remaining() ? r.u8() : 0;
+      // ...and the seat's joiner id after it, absent from an older host
+      // (no profile for that seat then, the under-offer direction). A
+      // length that overruns or passes the cap reads as none.
+      std::string seat_jid;
+      if (r.ok && r.remaining()) {
+        uint8_t jl = r.u8();
+        if (r.ok && jl > 0 && jl <= Net::ROOM_MEMBER_ID_MAX &&
+            jl <= r.remaining()) {
+          const uint8_t *jb = r.bytes(jl);
+          if (jb) seat_jid.assign((const char *)jb, jl);
+        }
+      }
       if (!r.ok) continue;
       if (seat < 2 || seat > MAX_PLAYERS || (int)seat == net_local_seat())
         continue;
+      net_seat_jids_[seat] = seat_jid;
       NetIdentity id;
       id.platform = platform;
       id.platform_trust =
@@ -10085,6 +10276,9 @@ void GLGame::tick(int delta) {
 #endif
   }
   update_haptics();
+  net_client_fold_seat_attestations();
+  net_profile_offer_log();
+  net_platform_names_log();
   // Replay recording starts on the first tick — the earliest point that
   // knows the game's mode (the net ctors delegate to the offline ctors and
   // set net_mode_ only afterwards). Offline AND online games record
@@ -13286,6 +13480,15 @@ void GLGame::controller(SDL_Event event) {
     }
   }
 
+  // The game over card's PLAYERS row answers the left stick too. Only its
+  // up and down: the translator also reads the trigger as confirm.
+  if (event.type == SDL_CONTROLLERAXISMOTION && gameover_players_offered() &&
+      pad_may_command(event.caxis.which)) {
+    unsigned char nav = nav_key_from_controller(event);
+    if ((MenuSelect::is_up(nav) || MenuSelect::is_down(nav)) &&
+        gameover_nav(nav))
+      return;
+  }
   if(event.cbutton.type == SDL_CONTROLLERBUTTONDOWN) {
     // Leaderboard prompt on the GAME OVER card: while it owns the card,
     // dpad moves the YES/NO highlight and A/Start confirm, B backs out —
@@ -13295,6 +13498,12 @@ void GLGame::controller(SDL_Event event) {
       char bk = board_pad_key(event);
       if (bk && board_nav(bk)) return;
     }
+    // The game over card's PLAYERS row (see keyboard_up): the dpad moves
+    // between it and EXIT TO MENU, A or START on it opens the list. From a
+    // pad that may end the run only, like the exits below.
+    if (gameover_players_offered() && pad_may_command(event.cbutton.which) &&
+        gameover_nav(nav_key_from_controller(event)))
+      return;
     if (event.cbutton.button == SDL_CONTROLLER_BUTTON_START) {
       bool known_player = false;
       for(auto* glship : *players) {
@@ -14297,7 +14506,13 @@ void GLGame::keyboard_up (unsigned char key, int x, int y) {
     // confirm-close the roster out from under the tap that was just
     // answered. BACK (the band, or Android back) is the way out.
     if (is_touch_mode()) return;
-    if (key == (unsigned char)gk.pause) { toggle_pause(true, true); return; }
+    if (key == (unsigned char)gk.pause) {
+      // At game over there is no pause to leave (toggle_pause refuses),
+      // so the key steps back to the card the list was opened from.
+      if (running && all_players_out()) roster_active_ = false;
+      else toggle_pause(true, true);
+      return;
+    }
     roster_nav(nav_key(key));
     return;
   }
@@ -14397,6 +14612,11 @@ void GLGame::keyboard_up (unsigned char key, int x, int y) {
     }
     return;
   }
+  // Online, the card has a PLAYERS row over EXIT TO MENU while the platform
+  // has a profile to show for someone in the game: up/down move between
+  // the two and confirm on PLAYERS opens the list. Everything else falls
+  // through to the exits below, which are EXIT TO MENU's.
+  if (key != (unsigned char)gk.menu && gameover_nav(nav_key(key))) return;
   // The GAME OVER screen draws the shared EXIT TO MENU row, so it answers
   // like one: confirm or back, never "any key" — a stray press used to eat
   // the score screen. The short delay still stops the last shoot input from

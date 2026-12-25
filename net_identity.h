@@ -206,6 +206,11 @@ std::string net_sanitize_name(const std::string &raw);
 // a field renders when it is ATTESTED, or when it is CLAIMED on an OFFLINE
 // (worker-less) session. Online, an unattested claim renders as "" / the
 // role fallback — never the claimed string.
+// One name comes before the peer's own: the platform's name for a player of
+// this device's platform whose account the worker verified, where the
+// platform supplies one (net_policy.h net_peer_platform_name; "" on every
+// build but a console backend's). The helpers ask for it; the identity
+// itself is never written.
 
 // "GLENN - STEAM" (name + platform), "GLENN" (unknown label), "STEAM"
 // (name filtered to nothing), or "" (nothing renderable — render no badge).
