@@ -26,7 +26,12 @@ SHARDS="solo-replay solo-misc leaderboard lobby-and-lan netplay-core netplay-res
 
 shard_drivers() {
   case "$1" in
-    join-links) echo "join_link_scenarios" ;;
+    # dropped_rejoin's four rounds (about nine minutes together) ride here
+    # for load, not theme: this shard was done in four minutes, and
+    # netplay-resilience and lobby-and-lan, where they belong, are the two
+    # that run past twenty (measured 2026-12-25: 21 and 36).
+    join-links) echo "join_link_scenarios dropped_rejoin dropped_rejoin_reclaim
+                      dropped_rejoin_lobby dropped_rejoin_retry" ;;
     # tutorial.sh (the new-player start screen + tutorial) and
     # invite_ingame.sh are solo and never touch wrangler, so they ride the
     # one shard that skips it.
@@ -61,7 +66,7 @@ shard_drivers() {
     # that decides this job's wall clock (16 min against 12 for this one),
     # and 2m20 of 4-seat flap driver costs nothing here and 2m20 there. It
     # is a loss-and-recovery driver either way.
-    netplay-resilience) echo "rejoin rejoin_auth dropped_rejoin rejoinexit hiccup policy_peer_rejoin blackout invite invite_deadroom
+    netplay-resilience) echo "rejoin rejoin_auth rejoinexit hiccup policy_peer_rejoin blackout invite invite_deadroom
                               hostresume spectate spectate_disconnect revive
                               nseat_rejoin_flap_swap nseat_rejoin_sigdrop
                               nseat_rejoin_sigdrop_token hostsuspend joiner_stall" ;;

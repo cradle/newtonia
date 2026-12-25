@@ -1,6 +1,8 @@
 #include "invites.h"
 
 #include <cctype>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 
@@ -102,6 +104,23 @@ void note_accepted(const char *connect_string) {
   s_focus_request = true;  // raise the window if we're already running
 }
 
+// e2e hook (test/e2e/dropped_rejoin.sh): NEWTONIA_TEST_INVITE_FILE names a
+// file, and when one appears its content is accepted as an invite and the
+// file removed. A platform delivers an invite at any moment, to whatever
+// screen is up; "+connect" on the command line can only do the launch.
+// Inert without the variable.
+static void test_invite_file_poll() {
+  static const char *path = std::getenv("NEWTONIA_TEST_INVITE_FILE");
+  if (!path || !*path) return;
+  std::FILE *f = std::fopen(path, "r");
+  if (!f) return;
+  char buf[64] = {0};
+  if (!std::fgets(buf, sizeof buf, f)) buf[0] = 0;
+  std::fclose(f);
+  std::remove(path);
+  note_accepted(buf);
+}
+
 void restore_held(const std::string &code) {
   if (code.empty()) return;
   std::lock_guard<std::mutex> lock(s_mutex);
@@ -109,6 +128,7 @@ void restore_held(const std::string &code) {
 }
 
 bool poll_accepted_invite(std::string &code_out) {
+  test_invite_file_poll();
   std::lock_guard<std::mutex> lock(s_mutex);
   if (s_pending.empty()) return false;
   code_out = s_pending;
@@ -117,6 +137,7 @@ bool poll_accepted_invite(std::string &code_out) {
 }
 
 bool has_pending() {
+  test_invite_file_poll();
   std::lock_guard<std::mutex> lock(s_mutex);
   return !s_pending.empty();
 }

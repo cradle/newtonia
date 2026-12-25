@@ -730,7 +730,7 @@ GLGame::~GLGame() {
     net_send_event(Net::EV_BYE);
     // A client that says goodbye gives its seat up: the code is an
     // ordinary join from now on (NetLobby::keep_dropped_seat).
-    if (net_mode_ == NetClient) NetLobby::forget_dropped_seat(net_room_code_);
+    if (net_mode_ == NetClient) net_forget_kept_seat();
   }
   for (NetPeer *p : net_peers_) {
     delete p->session;  // closes + deletes the transport
@@ -6830,13 +6830,22 @@ void GLGame::net_client_member_update(int delta) {
   net_leave_for_policy(v == NET_PEER_WAIT ? "no verdict" : "refused");
 }
 
+// A client that says goodbye gives its seat up: the code is an ordinary
+// join from now on (NetLobby::keep_dropped_seat). A game with no room code
+// was reached through the LAN door or by hand-carried codes and can be the
+// very game a seat is kept in, so its goodbye gives up whatever is kept.
+void GLGame::net_forget_kept_seat() {
+  if (net_room_code_.empty()) NetLobby::forget_any_dropped_seat();
+  else NetLobby::forget_dropped_seat(net_room_code_);
+}
+
 // Terminal by the kick's machinery (EV_KICKED): no auto-rejoin, its own
 // card. Not a dead room — once that player is gone, joining again works.
 void GLGame::net_leave_for_policy(const char *why) {
   NET_LOG("net: another player in the room refused by platform policy (%s)"
           " - leaving\n", why);
   net_send_event(Net::EV_BYE);  // the host frees our seat
-  NetLobby::forget_dropped_seat(net_room_code_);
+  net_forget_kept_seat();
   net_policy_left_ = true;
   net_peer_bye_ = true;
   net_peer_make().lost = true;
@@ -6887,6 +6896,7 @@ void GLGame::net_handle_event(uint8_t code, uint32_t arg, NetPeer *from) {
       if (net_mode_ == NetClient && !net_room_code_.empty()) {
         net_peer_bye_ = true;
         NetLobby::mark_room_dead(net_room_code_);
+        NetLobby::forget_dropped_seat(net_room_code_);
         net_room_code_.clear();
         net_rejoin_token_.clear();
         NET_LOG("net: host bye - no rejoin\n");
@@ -6911,6 +6921,7 @@ void GLGame::net_handle_event(uint8_t code, uint32_t arg, NetPeer *from) {
         net_peer_bye_ = true;
         if (!net_room_code_.empty()) {
           NetLobby::mark_room_dead(net_room_code_);
+          NetLobby::forget_dropped_seat(net_room_code_);
           net_room_code_.clear();
         }
         net_rejoin_token_.clear();
@@ -6928,6 +6939,7 @@ void GLGame::net_handle_event(uint8_t code, uint32_t arg, NetPeer *from) {
         net_peer_bye_ = true;
         if (!net_room_code_.empty()) {
           NetLobby::mark_room_dead(net_room_code_);
+          NetLobby::forget_dropped_seat(net_room_code_);
           net_room_code_.clear();
         }
         net_rejoin_token_.clear();
@@ -7692,8 +7704,16 @@ void GLGame::tick_net_client(int delta) {
     // out, not a loss to recover from — stay on the GAME OVER card.
     if ((!net_room_code_.empty() || !net_lan_host_name_.empty()) &&
         !game_over) {
-      if (net_client_rejoin_ms_ <= 0)
+      if (net_client_rejoin_ms_ <= 0) {
         net_client_rejoin_ms_ = NET_CLIENT_REJOIN_DELAY_MS;
+        // Lost, not left: the host still holds our seat. Kept from this
+        // moment, not from the hand-off below, because the card that is
+        // up meanwhile already offers EXIT TO MENU, and a player who
+        // takes it and enters the code again is still coming back to
+        // that seat (NetLobby::keep_dropped_seat).
+        if (!net_room_code_.empty())
+          NetLobby::keep_dropped_seat(net_room_code_, net_rejoin_token_);
+      }
       net_client_rejoin_ms_ -= delta;
       if (net_client_rejoin_ms_ <= 0) {
         if (!net_room_code_.empty()) {

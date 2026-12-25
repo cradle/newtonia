@@ -89,6 +89,13 @@ static bool room_is_dead(const std::string &code) {
     if (s_dead_codes[i] == code) return true;
   return false;
 }
+static void room_not_dead(const std::string &code) {
+  for (size_t i = 0; i < s_dead_codes.size(); i++)
+    if (s_dead_codes[i] == code) {
+      s_dead_codes.erase(s_dead_codes.begin() + i);
+      return;
+    }
+}
 // The room this player was last DROPPED from: the link to its host was
 // lost in a game or a waiting room, and nobody said goodbye. The host
 // still holds that seat for them, so a join of the same code is a rejoin
@@ -99,6 +106,12 @@ static bool room_is_dead(const std::string &code) {
 // 2026-12-25). The token is the newest one the relay gave this seat (none
 // from a relay that predates them); the relay decides what it is worth,
 // so a seat the host has since given away is refused as before.
+// Forgetting it is its own decision, apart from the clipboard's dead list
+// (mark_room_dead): only an end nobody can come back from does it, which
+// is the host's goodbye, a kick, a platform refusal, the relay saying the
+// room is gone, and this player leaving on purpose. A try that merely
+// failed (the host did not answer in time, too many tries, a full count)
+// keeps the seat for the next one.
 static std::string s_dropped_code;
 static std::string s_dropped_token;
 
@@ -286,7 +299,6 @@ static std::string room_code_from_clip(const std::string &text) {
 
 void NetLobby::mark_room_dead(const std::string &code) {
   if (!code.empty() && !room_is_dead(code)) s_dead_codes.push_back(code);
-  forget_dropped_seat(code);  // no seat is held in a room that is gone
 }
 
 void NetLobby::keep_dropped_seat(const std::string &code,
@@ -298,6 +310,11 @@ void NetLobby::keep_dropped_seat(const std::string &code,
 
 void NetLobby::forget_dropped_seat(const std::string &code) {
   if (code.empty() || code != s_dropped_code) return;
+  s_dropped_code.clear();
+  s_dropped_token.clear();
+}
+
+void NetLobby::forget_any_dropped_seat() {
   s_dropped_code.clear();
   s_dropped_token.clear();
 }
@@ -563,6 +580,13 @@ NetLobby::NetLobby(const std::string &rejoin_code, bool relay_rejoin,
   // this ctor and inherit the pre-arm: arriving from the menu it just
   // costs one swallowed first pull, the safe default.
   nav_assume_rt_held();
+  // The game lost its host and sent us to get back in: from here on this
+  // room's code is a rejoin, also when this lobby gives up and the player
+  // enters it again by hand (keep_dropped_seat). Before the early exits
+  // below: the game has already let go of its copy of the code and the
+  // token, and a sign-in that flaps at this moment must not cost the seat.
+  // A cold invite is no such thing, and is told apart by relay_rejoin.
+  if (relay_rejoin) keep_dropped_seat(rejoin_code, rejoin_token);
   // Same policy gate as the interactive JOIN commit (confirm()): this ctor
   // is a join commit too — auto-rejoin and platform invite accepts.
   if (!net_online_play_allowed()) {
@@ -581,11 +605,6 @@ NetLobby::NetLobby(const std::string &rejoin_code, bool relay_rejoin,
   code_entry_ = rejoin_code;
   rejoin_token_ = rejoin_token;
   rejoin_mode_ = true;
-  // The game lost its host and sent us to get back in: from here on this
-  // room's code is a rejoin, also when this lobby gives up and the player
-  // enters it again by hand (keep_dropped_seat). A cold invite is no such
-  // thing, and is told apart by relay_rejoin.
-  if (relay_rejoin) keep_dropped_seat(code_entry_, rejoin_token_);
   // An invite into the room we were dropped from is the same return by
   // another door: it knocks as the rejoin too, and stays a cold invite in
   // everything else (fast failure, no reconnect wait).
@@ -913,6 +932,12 @@ bool NetLobby::reconnect_to_waiting_room(const char *why) {
   if (!fresh) return false;
   NET_LOG("[lobby] lost the host in the waiting room (%s) - joining room %s"
           " again\n", why, code_entry_.c_str());
+  // Dropped from this room as of now, with the token the seat was given
+  // when it was joined. The retries below renew it at each "joined", but
+  // the player can back out before the first one, or the relay can stay
+  // out of reach for the whole budget, and the code entered by hand after
+  // that must still knock as this seat (keep_dropped_seat).
+  keep_dropped_seat(code_entry_, rejoin_token_);
   delete session_;  // closes + deletes the transport it owns
   session_ = nullptr;
   if (transport_) {
@@ -2815,6 +2840,8 @@ void NetLobby::pump_signal(int delta) {
         break;
       case NetSignal::Event::Joined:
         room_code_ = code_entry_;  // acked — also disarms the timeout below
+        NET_LOG("[lobby] the relay took the join (room %s)\n",
+                room_code_.c_str());
         if (!ev.text2.empty()) rejoin_token_ = ev.text2;
         // Each knock is answered with a new token for the seat: the kept
         // one follows, for a reconnect under way (the automatic one, or
@@ -3163,7 +3190,11 @@ void NetLobby::pump_signal(int delta) {
           if (cold_invite_) {
             // A fresh invite: every relay error is terminal — no reconnect
             // wait. cold_invite_failed deletes signal_, so return (we are
-            // inside the while(signal_->poll) loop).
+            // inside the while(signal_->poll) loop). A seat kept in this
+            // room outlives a full count and a rate limit, not a room
+            // that is gone.
+            if (ev.text != "room-full" && ev.text != "rate-limited")
+              forget_dropped_seat(code_entry_);
             cold_invite_failed(ev.text == "room-full"  ? "THAT ROOM IS FULL"
                              : ev.text == "host-closed" ? "THE HOST ENDED THE GAME"
                              : ev.text == "rate-limited" ? "TOO MANY TRIES"
@@ -3183,6 +3214,7 @@ void NetLobby::pump_signal(int delta) {
           } else if (ev.text == "host-closed") {
             // The host deliberately shut the room down — say so.
             mark_room_dead(code_entry_);
+            forget_dropped_seat(code_entry_);
             fail_headline_ = "SERVER SHUT DOWN";
             set_status("THE HOST ENDED THE GAME");
             screen_ = LobbyFailed;
@@ -3190,6 +3222,7 @@ void NetLobby::pump_signal(int delta) {
             // no-such-room / expired / room-full: the room is genuinely
             // gone (host quit or grace elapsed) — retrying cannot help.
             mark_room_dead(code_entry_);
+            forget_dropped_seat(code_entry_);
             set_status("THE ROOM IS GONE - HOST A NEW ONE");
             screen_ = LobbyFailed;
           }
@@ -3217,6 +3250,11 @@ void NetLobby::pump_signal(int delta) {
           // Any of these except rate-limited means the code is dead — stop
           // the clipboard auto-join from walking back into it.
           if (ev.text != "rate-limited") mark_room_dead(code_entry_);
+          // A seat kept in this room goes only with the room: a full
+          // count can be our own old socket still counted, and the next
+          // try must still knock as the seat.
+          if (ev.text != "rate-limited" && ev.text != "room-full")
+            forget_dropped_seat(code_entry_);
           room_code_.clear();
           rejoin_token_.clear();
           code_entry_.clear();
@@ -3457,6 +3495,8 @@ void NetLobby::tick(int delta) {
       }
       fail_headline_ = own_room_probe_ ? "NO ONE IS HOSTING THAT ROOM"
                                        : "THE HOST IS NOT RESPONDING";
+      NET_LOG("[lobby] no host answered the join (%s)\n",
+              own_room_probe_ ? "own-room probe" : "gave up waiting");
       if (own_room_probe_) {
         set_status("THAT LOOKS LIKE YOUR OWN OLD ROOM");
         // The probed room never answered — remember it dead so the
@@ -3663,8 +3703,13 @@ void NetLobby::tick(int delta) {
         // box), or our own kill-orphaned room idling in its reclaim
         // grace. Probe it: join, but give up fast if no host offers —
         // a live room answers in seconds, the orphan never does.
+        // Not the room we were dropped from, though: that match is the
+        // other instance on this machine (we were its guest, so it is not
+        // our orphan), and its host may be away for longer than the probe
+        // waits. That join gets the ordinary wait.
         own_room_probe_ =
-            ok && !code_clip_explicit_ && code == g_prefs.last_hosted_code;
+            ok && !code_clip_explicit_ && code == g_prefs.last_hosted_code &&
+            code != s_dropped_code;
         bool was_explicit = code_clip_explicit_;
         code_clip_explicit_ = false;
         if (ok && code_entry_.empty()) {
@@ -3792,6 +3837,11 @@ void NetLobby::tick(int delta) {
           request_state_change(game);
           return;
         }
+        // A host answered: whatever put this room on the clipboard's dead
+        // list (a full room, an invite that timed out) is over. Left
+        // there, the code would be passed over on the clipboard when the
+        // player is dropped from this room later and comes back for it.
+        room_not_dead(room_code_);
         held_snapshot_.clear();
         peer_verdict_wait_ms_ = 0;
         members_.clear_seated();  // this session's host sends its own list
@@ -3959,6 +4009,7 @@ void NetLobby::tick(int delta) {
           if (code == Net::EV_KICKED) {
             NET_LOG("[lobby] removed from the room by the host\n");
             mark_room_dead(room_code_);  // no auto-rejoin to a room we're out of
+            forget_dropped_seat(room_code_);
             fail_headline_ = "REMOVED FROM THE GAME";
             screen_ = LobbyFailed;
             return;
@@ -3969,6 +4020,7 @@ void NetLobby::tick(int delta) {
             NET_LOG("[lobby] turned away: someone in the room can't play"
                     " with us\n");
             mark_room_dead(room_code_);
+            forget_dropped_seat(room_code_);
             fail_headline_ = "CANNOT PLAY WITH SOMEONE HERE";
             set_status("BLOCKED BY PLATFORM POLICY", 2 * STATUS_SHOW_MS);
             screen_ = LobbyFailed;
@@ -4037,6 +4089,9 @@ void NetLobby::tick(int delta) {
       }
       if (look == NetRoomLookup::Failed || member_v == NET_PEER_REFUSE) {
         NET_LOG("[lobby] another player in the room refused by platform policy\n");
+        // We leave on purpose and the host frees the seat: the code is an
+        // ordinary join from now on (the game's twin: net_leave_for_policy).
+        forget_dropped_seat(room_code_);
         lookup_.stop();
         held_snapshot_.clear();
         delete session_;  // closes the link, so the host frees our seat
@@ -4104,6 +4159,7 @@ void NetLobby::tick(int delta) {
                   pv == NET_PEER_WAIT ? "no verdict" : "refused");
           held_snapshot_.clear();
           mark_room_dead(room_code_);
+          forget_dropped_seat(room_code_);
           lookup_.stop();
           delete session_;  // closes the link, so the host frees our seat
           session_ = nullptr;

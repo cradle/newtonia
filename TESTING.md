@@ -938,19 +938,45 @@ test/e2e/rejoin_auth.sh # W-02 rejoin token + host live-RX PeerJoin guard:
                      #     running and paused, then SIGKILLs the paused peer
                      #     and verifies fast-loss fires past 1400 ms.
 test/e2e/dropped_rejoin.sh # A dropped player who enters the room code by
-                     # hand is rejoining. Two rounds: the host is stopped
-                     # (SIGSTOP), the joiner's automatic rejoin gives up,
-                     # and the same code entered from JOIN must be taken
-                     # by the relay and land back in the same game once
-                     # the host runs again. Round "reclaim" cuts the
-                     # host's relay socket meanwhile (a TCP proxy in front
-                     # of the relay), so the host returns on a new socket
-                     # and reclaims the room with the joiner already
-                     # waiting in it. Round "freeze" leaves the socket
-                     # open, so the relay keeps its last seat count and
-                     # refuses a stranger's knock "room-full". Then the
-                     # joiner leaves on purpose, and the next join of that
-                     # code is an ordinary one. About 5 minutes.
+                     # hand is rejoining. Round "freeze": the host is
+                     # stopped (SIGSTOP) with its relay socket open, so
+                     # the relay keeps its last seat count and refuses a
+                     # stranger's knock "room-full"; the joiner's
+                     # automatic rejoin gives up; an invite to the room
+                     # arrives (NEWTONIA_TEST_INVITE_FILE) and times out
+                     # on the absent host, which must not cost the seat;
+                     # the same code typed at JOIN must be taken by the
+                     # relay and land back in the same game once the host
+                     # runs again. Then the joiner leaves on purpose, and
+                     # the next join of that code is an ordinary one.
+test/e2e/dropped_rejoin_reclaim.sh # the same with ROUND=reclaim: the host's
+                     # relay socket is cut while it is stopped (a TCP
+                     # proxy in front of the relay), so the host returns
+                     # on a new socket and reclaims the room with the
+                     # joiner already waiting in it.
+test/e2e/dropped_rejoin_lobby.sh # ROUND=lobby, the waiting room: a full
+                     # three-seat room that has not started, the host
+                     # stopped, and the relay out of the joiner's reach
+                     # (the proxy, cut), so no reconnect try is answered.
+                     # The joiner backs out of the reconnect; with the
+                     # relay back, the code entered again must knock as
+                     # the seat (a stranger's is refused "room-full") and
+                     # be seated once the host runs again.
+test/e2e/dropped_rejoin_retry.sh # ROUND=retry (needs xclip): tries that
+                     # fail for a passing reason keep the seat. A four-seat
+                     # waiting room, the host stopped, the joiner backed
+                     # out; host and joiner share the preferences file, so
+                     # the code is also "the last room hosted from here".
+                     # (1) The code on the clipboard is joined by itself,
+                     # as a rejoin, and is still waiting after 12 s (an
+                     # own-old-room probe gives up after 8). (2) Three
+                     # held joiner sockets fill the relay's per-room
+                     # limit: the typed code is refused "room-full"; with
+                     # them gone the code typed again still knocks as a
+                     # rejoin and is seated when the host runs. (3) The
+                     # host stops again: the code, put on the clipboard's
+                     # dead list by that refusal and taken off by the
+                     # seating, is joined from the clipboard once more.
 test/e2e/rejoinexit.sh # the auto-rejoin wait screen answers like a menu:
                      # SIGKILL the HOST -> joiner's rejoin lobby -> its
                      # cursored BACK TO MENU row leaves on Enter (round 1)

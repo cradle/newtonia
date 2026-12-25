@@ -1178,6 +1178,7 @@ private:
  private:
   void net_client_member_update(int delta);
   void net_leave_for_policy(const char *why);
+  void net_forget_kept_seat();
   // Host: tell each connected relay joiner which other relay joiners sit
   // with it now (MSG_ROOM_MEMBERS), after the rejoin door seats someone.
   void net_host_send_room_members();
