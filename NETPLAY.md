@@ -975,7 +975,8 @@ players). Where it answers yes, on cursor screens (the consoles):
 
 - the host's waiting-room row for that player has a third action, left of
   KICK, and opens on it (`< PROFILE >`, then KICK, then BAN); the joiner's
-  waiting screen has a VIEW PROFILE row under HOSTED BY;
+  waiting screen has a VIEW PROFILE row under HOSTED BY (the cursor opens
+  on it and walks down onto the BACK TO MENU band);
 - the pause menu's PLAYERS list, which only a host had online, opens for a
   joiner too once someone in the game has a profile: one row per seat in
   seat order, the profile the only action there, nothing to kick;

@@ -147,6 +147,18 @@ wait_log BOB "showing the host's profile" 10 ||
   room_fail "BOB'S CONFIRM DID NOT SHOW THE HOST'S PROFILE" BOB
 wait_log BOB "platform profile shown (platform 6, account given)" 10 ||
   room_fail "BOB'S BACKEND WAS NOT GIVEN THE HOST'S ACCOUNT" BOB
+# The exit band under it is the second row of that screen: the cursor walks
+# down onto it and back (a drawn row the cursor cannot reach looks broken).
+key "$BW" s
+wait_log BOB "\[lobby\] joiner's cursor on BACK TO MENU" 10 ||
+  room_fail "BOB'S CURSOR DID NOT REACH BACK TO MENU" BOB
+shot "$BW" peerprofile-lobby-joiner-back
+key "$BW" w
+wait_log BOB "\[lobby\] joiner's cursor on VIEW PROFILE" 10 ||
+  room_fail "BOB'S CURSOR DID NOT RETURN TO VIEW PROFILE" BOB
+key "$BW" Return
+wait_count BOB "showing the host's profile" 2 10 ||
+  room_fail "BOB'S SECOND CONFIRM DID NOT SHOW THE HOST'S PROFILE" BOB
 shot "$SW" peerprofile-lobby-plain
 key "$SW" Return
 sleep 1

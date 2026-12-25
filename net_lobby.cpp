@@ -1396,7 +1396,12 @@ void NetLobby::confirm() {
       waiting_room_start();
     }
   } else if (joiner_profile_offered()) {
-    // The joiner's waiting screen: its one row is the host's profile.
+    // The joiner's waiting screen: the host's profile, or the exit band
+    // under it, whichever holds the cursor.
+    if (joiner_sel_ == 1) {
+      leave_to_menu();
+      return;
+    }
     NET_LOG("[lobby] showing the host's profile\n");
     net_peer_show_profile(joiner_host_identity());
   } else if (lan_rejoin_browsing() && lan_sel_ >= 0) {
@@ -4918,12 +4923,17 @@ void NetLobby::draw() {
         lines.push_back("HOSTED BY " + badge);
       }
       // The platform's profile card for the host, where it has one and
-      // expects the game to offer it (net_policy.h): the one row on this
-      // screen, so it always holds the cursor and confirm answers it.
+      // expects the game to offer it (net_policy.h). It makes this screen
+      // a two-row ladder with the exit band under it: the cursor opens on
+      // this row (a stray confirm never leaves the room) and walks down
+      // onto BACK TO MENU, since a drawn row the cursor cannot reach looks
+      // broken (kit105, 2026-12-25).
       joiner_profile_line_ = -1;
       if (joiner_profile_offered()) {
         joiner_profile_line_ = (int)lines.size();
-        lines.push_back(Typer::cursored("VIEW PROFILE", true));
+        lines.push_back(Typer::cursored("VIEW PROFILE", joiner_sel_ == 0));
+      } else {
+        joiner_sel_ = 0;  // no ladder: the next one opens on the profile
       }
       lines.push_back("");
       // What the joiner is actually waiting for is the host pressing START —
@@ -5058,7 +5068,10 @@ void NetLobby::draw() {
       // row the cursor cannot reach is a row that looks broken (field,
       // 2026-08-13). Esc still leaves from anywhere on the screen.
       (screen_ == RoomHost && waiting_room() &&
-       host_row_kind(host_row_selected()) == HostRowExit);
+       host_row_kind(host_row_selected()) == HostRowExit) ||
+      // ...and a joiner's waiting screen once it has a row of its own
+      // (VIEW PROFILE): the band is the second row of that ladder.
+      (joiner_profile_offered() && joiner_sel_ == 1);
   // In the touch manage view the band pops one level (back to the room
   // screen) instead of tearing the room down, and the label says so —
   // the AUDIO sub-screen's "BACK TO OPTIONS" convention.
@@ -5273,6 +5286,15 @@ void NetLobby::nav_input(unsigned char key) {
         host_kick_armed_ = -1;  // changing the action disarms
         return;
       }
+    }
+  } else if (joiner_profile_offered()) {
+    // The joiner's waiting screen: VIEW PROFILE, then the exit band.
+    const int was = joiner_sel_;
+    if (MenuSelect::move(key, joiner_sel_, 2)) {
+      if (joiner_sel_ != was)
+        NET_LOG("[lobby] joiner's cursor on %s\n",
+                joiner_sel_ == 1 ? "BACK TO MENU" : "VIEW PROFILE");
+      return;
     }
   }
   switch (key) {
@@ -5764,8 +5786,10 @@ void NetLobby::touch_tap(float nx, float ny) {
       // The joiner's VIEW PROFILE row answers the pointer on the row the
       // draw recorded (list_row_at), as the host's roster rows do.
       if (joiner_profile_offered() && joiner_profile_line_ >= 0 &&
-          list_row_at(ny) == joiner_profile_line_)
+          list_row_at(ny) == joiner_profile_line_) {
+        joiner_sel_ = 0;  // the click picks the row it landed on
         confirm();
+      }
       break;
     default:
       break;  // waiting screens have nothing to tap

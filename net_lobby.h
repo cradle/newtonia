@@ -287,6 +287,8 @@ private:
   NetIdentity joiner_host_identity() const;
   bool joiner_profile_offered() const;
   int joiner_profile_line_ = -1;
+  // That screen's cursor: 0 = VIEW PROFILE, 1 = the BACK TO MENU band.
+  int joiner_sel_ = 0;
   // Which seats (bit n = seat n; bit 1 = the host, on a joiner) the last
   // tick offered a profile for: a change is logged, so a log says what the
   // screen offered without a screenshot.
