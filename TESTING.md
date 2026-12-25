@@ -883,6 +883,30 @@ test/e2e/lan_hidden.sh # LAN-visibility opt-out: preseeds lan_visible=0 in the
                      # and the joiner discovers nothing ("lan host found"
                      # absent) - the host still reaches the manual fallback, so
                      # the missing beacon is the pref, not a stalled flow.
+test/e2e/no_manual_codes.sh # A build without the manual copy and paste codes
+                     # (NEWTONIA_NO_MANUAL_CODES; the driver sets its run-time
+                     # twin NEWTONIA_NET_TEST_NO_MANUAL_CODES=1): with the relay
+                     # on a dead port HOST lands on the failure screen ("host
+                     # failed", never "manual fallback"), TRY AGAIN brings back
+                     # a chooser that can HOST again, and Esc reaches the menu
+                     # (a new "Presence: In the Menu"). While the failure screen
+                     # is up a second no-codes instance on the JOIN screen finds
+                     # no LAN host (the door opened at the commit is shut) and
+                     # never acts on a manual invite on the clipboard. Two
+                     # ordinary instances are the controls: a host in the manual
+                     # fallback, whose beacon that joiner does find and whose
+                     # invite is on the clipboard, and a joiner that reads it.
+test/e2e/room_expired.sh # The room server ends a room that exists ({t:"err",
+                     # reason:"expired"}, its age limit): the host logs "room
+                     # <code> lost (expired)" and shows THE ROOM WAS LOST,
+                     # never the manual codes and, without them, never the
+                     # could-not-reach screen. A stand-in server
+                     # (fake_expiring_relay.mjs, needs node) plays the room
+                     # server; the host runs once as each kind of build. The
+                     # lost room's LAN door shuts with it: a joiner on the
+                     # JOIN screen finds no LAN host while the first host
+                     # sits on that screen, then does find a control host
+                     # (dead relay, manual fallback), so its browse was live.
 test/e2e/lan_anon.sh # ALLOW ANONYMOUS NO closes the LAN door COMPLETELY (a
                      # LAN peer can never be attested; the old exemption let a
                      # banned pilot rename and re-enter over the couch path —
@@ -928,6 +952,53 @@ test/e2e/rejoin_auth.sh # W-02 rejoin token + host live-RX PeerJoin guard:
                      #     exercises the host's live-RX PeerJoin guard both
                      #     running and paused, then SIGKILLs the paused peer
                      #     and verifies fast-loss fires past 1400 ms.
+test/e2e/dropped_rejoin.sh # A dropped player who enters the room code by
+                     # hand is rejoining. Round "freeze": the host is
+                     # stopped (SIGSTOP) with its relay socket open, so
+                     # the relay keeps its last seat count and refuses a
+                     # stranger's knock "room-full"; the joiner's
+                     # automatic rejoin gives up; an invite to the room
+                     # arrives (NEWTONIA_TEST_INVITE_FILE) and times out
+                     # on the absent host, which must not cost the seat;
+                     # the same code typed at JOIN must be taken by the
+                     # relay and land back in the same game once the host
+                     # runs again. Then the joiner leaves on purpose, and
+                     # the next join of that code is an ordinary one.
+test/e2e/dropped_rejoin_reclaim.sh # the same with ROUND=reclaim: the host's
+                     # relay socket is cut while it is stopped (a TCP
+                     # proxy in front of the relay), so the host returns
+                     # on a new socket and reclaims the room with the
+                     # joiner already waiting in it.
+test/e2e/dropped_rejoin_lobby.sh # ROUND=lobby, the waiting room: a full
+                     # three-seat room that has not started, the host
+                     # stopped, and the relay out of the joiner's reach
+                     # (the proxy, cut), so no reconnect try is answered.
+                     # The joiner backs out of the reconnect; with the
+                     # relay back, the code entered again must knock as
+                     # the seat (a stranger's is refused "room-full") and
+                     # be seated once the host runs again.
+test/e2e/dropped_rejoin_retry.sh # ROUND=retry (needs xclip): tries that
+                     # fail for a passing reason keep the seat. A four-seat
+                     # waiting room, the host stopped, the joiner backed
+                     # out; host and joiner share the preferences file, so
+                     # the code is also "the last room hosted from here".
+                     # (1) The code on the clipboard is joined by itself,
+                     # as a rejoin, and is still waiting after 12 s (an
+                     # own-old-room probe gives up after 8). (2) Three
+                     # held joiner sockets fill the relay's per-room
+                     # limit: the typed code is refused "room-full"; with
+                     # them gone the code typed again still knocks as a
+                     # rejoin and is seated when the host runs. (3) The
+                     # host stops again: the code, put on the clipboard's
+                     # dead list by that refusal and taken off by the
+                     # seating, is joined from the clipboard once more.
+test/e2e/dropped_rejoin_refused.sh # ROUND=refused: a refusal that will
+                     # not change ends the seat. The host (hook
+                     # NEWTONIA_NET_TEST_PEER_VERDICT=rejoin-wait) turns
+                     # the dropped joiner's automatic rejoin away inside
+                     # the handshake; the code is then not taken from the
+                     # clipboard, and typed by hand it is an ordinary
+                     # join, not the old seat's rejoin.
 test/e2e/rejoinexit.sh # the auto-rejoin wait screen answers like a menu:
                      # SIGKILL the HOST -> joiner's rejoin lobby -> its
                      # cursored BACK TO MENU row leaves on Enter (round 1)

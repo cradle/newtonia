@@ -26,7 +26,13 @@ SHARDS="solo-replay solo-misc leaderboard lobby-and-lan netplay-core netplay-res
 
 shard_drivers() {
   case "$1" in
-    join-links) echo "join_link_scenarios" ;;
+    # dropped_rejoin's five rounds (about ten minutes together) ride here
+    # for load, not theme: this shard was done in four minutes, and
+    # netplay-resilience and lobby-and-lan, where they belong, are the two
+    # that run past twenty (measured 2026-12-25: 21 and 36).
+    join-links) echo "join_link_scenarios dropped_rejoin dropped_rejoin_reclaim
+                      dropped_rejoin_lobby dropped_rejoin_retry
+                      dropped_rejoin_refused" ;;
     # tutorial.sh (the new-player start screen + tutorial) and
     # invite_ingame.sh are solo and never touch wrangler, so they ride the
     # one shard that skips it.
@@ -54,7 +60,7 @@ shard_drivers() {
                          ownroom mismatch policy policy_signin policy_peer policy_members identity identity_legacy pairstart fly
                          nseat_lobby_kick nseat_lobby_mouse nseat_ban_token lobby_leave lobby_reclaim lobby_joiner_reconnect
                          relay_retry
-                         lan_anon" ;;
+                         lan_anon no_manual_codes room_expired" ;;
     netplay-core) echo "room weapons_net missile_net pickup_switch_net
                         turret_net shock_net shock_hazards_net hazards_net
                         timeslow_net impacts replay_online nseat_pause
