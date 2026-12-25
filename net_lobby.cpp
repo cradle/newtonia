@@ -2438,11 +2438,16 @@ bool NetLobby::host_row_can_ban(int row) const {
 // HELLO claim. Empty = the role label stands alone. One definition for
 // the desktop rows and the touch manage view.
 std::string NetLobby::seated_display_name(const SeatedPeer &sp) const {
-  std::string name = sp.attested.name;
+  // The platform's own name for the account the worker verified comes
+  // first, where this device's platform has one (net_policy.h
+  // net_peer_platform_name): net_identity_name_or asks it, for the capture
+  // and then for the live entry.
+  std::string name = net_identity_name_or(sp.attested, "", NET_ID_ONLINE);
   if (name.empty() && !sp.jid.empty()) {
     std::map<std::string, NetIdentity>::const_iterator it =
         jid_attested_.find(sp.jid);
-    if (it != jid_attested_.end()) name = it->second.name;
+    if (it != jid_attested_.end())
+      name = net_identity_name_or(it->second, "", NET_ID_ONLINE);
   }
   if (name.empty() && sp.jid.empty() && sp.session) {
     name = net_identity_name_or(sp.session->peer_identity(), "",
@@ -3393,6 +3398,31 @@ void NetLobby::profile_offer_log() {
           seats.empty() ? " none" : seats.c_str());
 }
 
+// The same for names: one line whenever the names this screen draws from
+// the platform's own lookup change (net_policy.h net_peer_platform_name),
+// "seat=name" for each: the host's rows for seated players, the joiner's
+// HOSTED BY line for the host.
+void NetLobby::platform_names_log() {
+  std::string shown;
+  if (hosting_) {
+    for (int i = 0; i < (int)seated_.size(); i++) {
+      const NetIdentity id = host_row_profile_identity(i);
+      if (id.platform_account.empty() || net_peer_platform_name(id).empty())
+        continue;
+      shown += " " + std::to_string(seated_[i].seat) + "=" +
+               seated_display_name(seated_[i]);
+    }
+  } else if (screen_ == Connected && session_ && used_worker_) {
+    const NetIdentity id = joiner_host_identity();
+    if (!id.platform_account.empty() && !net_peer_platform_name(id).empty())
+      shown += " 1=" + net_identity_name_or(id, "", NET_ID_ONLINE);
+  }
+  if (shown == platform_names_logged_) return;
+  platform_names_logged_ = shown;
+  NET_LOG("[lobby] platform names shown for seats:%s\n",
+          shown.empty() ? " none" : shown.c_str());
+}
+
 void NetLobby::tick(int delta) {
   if (test_kept_signal && (test_kept_signal_ms -= delta) <= 0) {
     NET_LOG("[lobby] TEST closing the old relay socket\n");
@@ -3407,6 +3437,7 @@ void NetLobby::tick(int delta) {
   if (status_ms_ > 0) status_ms_ -= delta;
   tick_policy_block();
   profile_offer_log();
+  platform_names_log();
   // Leaving the waiting room: the goodbye is on its way, so nothing else
   // runs (a snapshot landing now must not start the game we just left).
   if (leaving_ms_ > 0) {

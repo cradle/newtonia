@@ -772,8 +772,10 @@ void Menu::draw() {
         // the online-peer identity display (a lobby stranger's claim
         // still never renders there). Only a nameless row falls back to
         // the role label.
-        std::string name = net_sanitize_name(r.name);
-        bool attested_name = r.verified && !name.empty();
+        // (A row of this device's own platform may be named by the
+        // platform instead: board_row_name.)
+        bool attested_name = false;
+        std::string name = board_row_name(r, &attested_name);
         if (name.empty()) name = "PLAYER";
         // Fit the glyph budget with the suffixes charged first: the tick
         // and " - YOU" must always survive, so the NAME truncates.
@@ -2765,6 +2767,33 @@ bool Menu::board_row_can_profile(const NetBoard::Row &r) const {
          net_peer_profile_available(board_row_identity(r));
 }
 
+// The name a row draws, and whether a platform vouches for it. A row whose
+// account the worker sent (a player of this device's own platform, to a
+// verified reader) is named by the platform itself where it requires that
+// (net_policy.h net_peer_platform_name: a console's own name for its
+// player, looked up from the verified account). Otherwise the stored name
+// under the netplay identity rule: an ATTESTED name renders as-is; an iOS
+// row's alias is a CLAIM on an ATTESTED account and renders too (decided
+// with Glenn 2026-08-01), bare. "" = no name: the caller's role label.
+std::string Menu::board_row_name(const NetBoard::Row &r, bool *attested) const {
+  std::string name;
+  if (!r.account.empty())
+    name = net_identity_name_or(board_row_identity(r), "", NET_ID_ONLINE);
+  if (!name.empty()) {
+    // Said once per player and name, so a log shows what the list drew.
+    std::string &logged = board_named_[r.account];
+    if (logged != name) {
+      logged = name;
+      SDL_Log("board: row %d named by the platform: %s", r.rank, name.c_str());
+    }
+    *attested = true;
+    return name;
+  }
+  name = net_sanitize_name(r.name);
+  *attested = r.verified && !name.empty();
+  return name;
+}
+
 int Menu::board_pick_count() const {
   bool watch = board_pick_row_.has_replay &&
                net_board_replay_watchable(board_pick_row_);
@@ -2805,8 +2834,8 @@ void Menu::board_draw_pick() {
   // The row being asked about, as the list showed it: rank, name (or the
   // role label), platform badge and score.
   const NetBoard::Row &r = board_pick_row_;
-  std::string name = net_sanitize_name(r.name);
-  bool attested_name = r.verified && !name.empty();
+  bool attested_name = false;
+  std::string name = board_row_name(r, &attested_name);
   if (name.empty()) name = "PLAYER";
   if (name.size() > 24) name.resize(24);
   if (attested_name) name += Typer::VERIFIED_TICK;

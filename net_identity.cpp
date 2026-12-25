@@ -1,4 +1,5 @@
 #include "net_identity.h"
+#include "net_policy.h"
 
 #include <chrono>
 #include <cstdlib>
@@ -377,13 +378,30 @@ std::string compose_badge(const std::string &name, const char *label) {
   if (name.empty()) return label;
   return name + " - " + label;
 }
+
+// The name that draws for a peer, "" for none. First the platform's own
+// name for the account the worker verified, where this device's platform
+// has one (net_policy.h net_peer_platform_name: a console backend's lookup
+// of its own player, which that platform wants as the primary name; "" on
+// every other build, and until the lookup answers). It crosses the same
+// sanitizer as every drawn name. Otherwise the peer's name where that
+// renders.
+std::string shown_name(const NetIdentity &id, NetIdentityCtx ctx) {
+  if (id.platform_trust == NET_TRUST_ATTESTED &&
+      !id.platform_account.empty()) {
+    const std::string name = net_sanitize_name(net_peer_platform_name(id));
+    if (!name.empty()) return name;
+  }
+  if (render_field(id.name_trust, ctx) && !id.name.empty()) return id.name;
+  return std::string();
+}
 }  // namespace
 
 std::string net_identity_badge(const NetIdentity &id, NetIdentityCtx ctx) {
   bool show_plat = render_field(id.platform_trust, ctx);
-  bool show_name = render_field(id.name_trust, ctx) && !id.name.empty();
-  if (!show_plat && !show_name) return "";  // nothing renderable: no badge
-  return compose_badge(show_name ? id.name : std::string(),
+  const std::string name = shown_name(id, ctx);
+  if (!show_plat && name.empty()) return "";  // nothing renderable: no badge
+  return compose_badge(name,
                        show_plat ? net_platform_label(id.platform) : "");
 }
 
@@ -391,11 +409,11 @@ std::string net_identity_badge_or(const NetIdentity &id,
                                   const char *fallback_name,
                                   NetIdentityCtx ctx) {
   bool show_plat = render_field(id.platform_trust, ctx);
-  bool show_name = render_field(id.name_trust, ctx) && !id.name.empty();
+  const std::string name = shown_name(id, ctx);
   // Nothing renders (legacy peer, or an online unattested peer): no badge,
   // no placeholder — the pre-badge UI stays exact.
-  if (!show_plat && !show_name) return "";
-  return compose_badge(show_name ? id.name : std::string(fallback_name),
+  if (!show_plat && name.empty()) return "";
+  return compose_badge(name.empty() ? std::string(fallback_name) : name,
                        show_plat ? net_platform_label(id.platform) : "");
 }
 
@@ -403,15 +421,19 @@ std::string net_local_identity_badge(const char *fallback_name) {
   // Self-display: no render_field gate (see net_identity.h) — the same
   // compose_badge rule as the peer badges, minus the trust checks. The one
   // per-frame caller, hence the throttled lookup (see local_identity_impl).
+  // A build with no name of its own to send asks the platform what it
+  // calls this player (net_policy.h), then falls back to the role label.
   const NetIdentity &id = local_identity_impl(true);
-  return compose_badge(id.name.empty() ? std::string(fallback_name) : id.name,
+  std::string name = id.name;
+  if (name.empty()) name = net_sanitize_name(net_local_platform_name());
+  return compose_badge(name.empty() ? std::string(fallback_name) : name,
                        net_platform_label(id.platform));
 }
 
 std::string net_identity_name_or(const NetIdentity &id, const char *fallback,
                                  NetIdentityCtx ctx) {
-  if (render_field(id.name_trust, ctx) && !id.name.empty()) return id.name;
-  return fallback;  // unattested/withheld: role label wins
+  const std::string name = shown_name(id, ctx);
+  return name.empty() ? std::string(fallback) : name;  // role label wins
 }
 
 bool net_identity_verified(const NetIdentity &id, NetIdentityCtx ctx) {

@@ -292,6 +292,21 @@ up to 32 letters and digits (it reaches a platform call). Runs in
 `linux.yml`; the worker's half is `board/test/profile_account_test.mjs` and
 the two together are `test/e2e/board_profile.sh`.
 
+### Platform name display unit test (no SDL needed)
+
+```sh
+g++ -std=c++11 -Wall -I. test/unit/platform_name_test.cpp net_identity.cpp net_policy.cpp -o /tmp/platform_name_test && /tmp/platform_name_test
+```
+
+The name helpers in `net_identity.cpp` when the platform names its own
+players (`net_policy.h` `net_peer_platform_name`, through the default
+backend's `NEWTONIA_NET_TEST_PLATFORM_NAMES` hook): a verified player with an
+account draws under the platform's name on every helper and ahead of a name
+the worker attested, a player without an account or on a platform nobody
+attested keeps the role label, the stored identity is not written, and the
+local badge takes the platform's name for this device's player. Runs in
+`linux.yml`.
+
 ### Room members message unit test (no SDL needed)
 
 ```sh
@@ -1634,7 +1649,12 @@ test/e2e/peer_profile.sh # a platform profile for the other players
                      # host and on a joiner (another joiner's too, through
                      # the member id MSG_PEER_IDENT carries); the game over
                      # screen's PLAYERS row opens the same list; the plain
-                     # player is offered nobody's anywhere
+                     # player is offered nobody's anywhere. With
+                     # NEWTONIA_NET_TEST_PLATFORM_NAMES=1 the same stand-in
+                     # names those players (net_peer_platform_name): the
+                     # host's row, the joiner's HOSTED BY line and every
+                     # in-game row log the platform's name for them, another
+                     # joiner's included, and never for the plain player
 test/e2e/board_profile.sh # the same for a leaderboard row, against its own
                      # FAKE_VERIFY board worker seeded with one row from the
                      # platform and one from Steam: a verified reader on the
@@ -1642,7 +1662,9 @@ test/e2e/board_profile.sh # the same for a leaderboard row, against its own
                      # profile_account column), a confirm on the row asks
                      # WATCH REPLAY or VIEW PROFILE, and VIEW PROFILE reaches
                      # the backend with the account; a plain desktop reader
-                     # gets two plain rows
+                     # gets two plain rows. The platform's row is drawn
+                     # under the platform's name for that account, the
+                     # Steam row and the plain reader's rows are not
 ```
 
 `NEWTONIA_TEST_SPAWN_PICKUPS=1` (offline, inert without the env var) rings

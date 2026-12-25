@@ -291,7 +291,10 @@ private:
   // tick offered a profile for: a change is logged, so a log says what the
   // screen offered without a screenshot.
   unsigned profile_offer_mask_ = 0;
-  void profile_offer_log();  // the drawn row, for the pointer
+  void profile_offer_log();
+  // The names drawn from the platform's own lookup, logged on change.
+  std::string platform_names_logged_;
+  void platform_names_log();
   void host_kick_selected(bool ban);
   // Remove seated_[idx], telling them why (`event`: EV_KICKED, or
   // EV_ROOM_REFUSED when another player turned them away — `refused_by`

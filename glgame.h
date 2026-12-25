@@ -378,6 +378,12 @@ private:
   // is logged (the lobby's twin, NetLobby::profile_offer_log).
   unsigned net_profile_offer_mask_ = 0;
   void net_profile_offer_log();
+  // Platform names for other players (net_policy.h net_peer_platform_name):
+  // the client's fold that gives the name helpers each seat's account, and
+  // the change log the e2e reads.
+  void net_client_fold_seat_attestations();
+  std::string net_platform_names_logged_;
+  void net_platform_names_log();
   void roster_show_profile(int row);
   // The game over screen's PLAYERS row, above EXIT TO MENU, while
   // roster_profiles_offered(): the pause menu is gone by then, and this is

@@ -2,6 +2,7 @@
 #define MENU_H
 
 #include <SDL.h>
+#include <map>
 #include <string>
 #include <vector>
 #include "state.h"
@@ -109,6 +110,9 @@ private:
   // screens only: no touch platform has a profile to show.
   NetIdentity board_row_identity(const NetBoard::Row &r) const;
   bool board_row_can_profile(const NetBoard::Row &r) const;
+  std::string board_row_name(const NetBoard::Row &r, bool *attested) const;
+  // account -> the platform's name last logged for it (board_row_name).
+  mutable std::map<std::string, std::string> board_named_;
   enum BoardPick { BOARD_PICK_WATCH, BOARD_PICK_PROFILE, BOARD_PICK_BACK };
   int  board_pick_count() const;
   BoardPick board_pick_at(int i) const;

@@ -135,4 +135,29 @@ void net_peer_show_profile(const NetIdentity &who);
 // credential, and no row carries an account.
 bool net_profile_accounts_wanted();
 
+// The platform's own name for another of its players, where the platform
+// can look one up from the account the worker verified (who.platform_account,
+// net_identity.h) and requires the game to show it. A console platform
+// wants its players named by their platform name on its own devices, and
+// its service will say what that name is for a verified account, which the
+// workers cannot (they prove the account, not a name). Every place that
+// draws a peer's name asks through net_identity_name_or / net_identity_badge
+// (net_identity.h) when no name of the peer's own renders, so the answer
+// shows on the waiting room rows, the HUD rows, the banners, the players
+// list and the leaderboard without those screens knowing about it.
+// The answer must be a name the game's font draws in full, exactly as the
+// platform spells it: net_sanitize_name still runs over it (the boundary
+// every drawn name crosses), so a backend must return "" rather than a name
+// that would lose a character there. "" also means not known yet: the
+// caller draws its role label and asks again on the next frame.
+// Same hot-path rule as the calls above: asked per row, per frame, answered
+// from a cache; the backend starts its lookup out of band. Never sent to a
+// peer or a worker, never stored. The default backend answers "".
+std::string net_peer_platform_name(const NetIdentity &who);
+
+// The same for the player on this device, for their own rows (the HUD's
+// local badge): the name the platform shows them as. Not sent anywhere:
+// net_local_identity() (the wire's name) is unchanged by it. "" = none.
+std::string net_local_platform_name();
+
 #endif /* NET_POLICY_H */

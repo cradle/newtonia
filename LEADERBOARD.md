@@ -374,6 +374,12 @@ also keeps the account in the clear, in `profile_account`.
   rules about deleting a closed account's data apply to this column as
   they do to `platform_key`.
 
+- A row that arrives with an account is also drawn under the platform's
+  own name for that account where the platform supplies one
+  (`Menu::board_row_name`, net_policy.h `net_peer_platform_name`), with the
+  verified tick, in place of the stored name. Readers on other platforms
+  see the stored name as before.
+
 Tests: `board/test/profile_account_test.mjs`,
 `test/unit/board_proto_test.cpp`, `test/e2e/board_profile.sh`.
 

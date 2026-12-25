@@ -1785,6 +1785,41 @@ void GLGame::net_profile_offer_log() {
           seats.empty() ? " none" : seats.c_str());
 }
 
+// A client's badge identities for the OTHER clients come from the host's
+// relay (MSG_PEER_IDENT), which carries no account. Fold in what the worker
+// told this client about the joiner the host says holds each seat, so the
+// name helpers can ask the platform for that player's name
+// (net_policy.h net_peer_platform_name) the way they can for the host.
+// Every tick: the relay overwrites a seat's identity whenever it arrives.
+void GLGame::net_client_fold_seat_attestations() {
+  if (net_mode_ != NetClient) return;
+  for (int seat = 2; seat <= MAX_PLAYERS; seat++) {
+    if (seat == net_local_seat() || net_seat_jids_[seat].empty()) continue;
+    const NetIdentity *att = net_members_.attested_of(net_seat_jids_[seat]);
+    if (att) net_apply_attested(net_seat_identities_[seat], *att);
+  }
+}
+
+// One line whenever the set of seats drawn under a platform's own name
+// changes (test/e2e/peer_profile.sh reads it): the name each remote seat's
+// rows show, for the seats whose name comes from the platform's lookup.
+void GLGame::net_platform_names_log() {
+  if (net_mode_ != NetHost && net_mode_ != NetClient) return;
+  std::string shown;
+  for (int seat = 1; seat <= MAX_PLAYERS; seat++) {
+    if (seat == net_local_seat()) continue;
+    const NetIdentity &id = net_identity_for_seat(seat);
+    if (id.platform_account.empty() || net_peer_platform_name(id).empty())
+      continue;
+    shown += " " + std::to_string(seat) + "=" +
+             net_identity_name_or(id, "", net_id_ctx());
+  }
+  if (shown == net_platform_names_logged_) return;
+  net_platform_names_logged_ = shown;
+  NET_LOG("net: platform names shown for seats:%s\n",
+          shown.empty() ? " none" : shown.c_str());
+}
+
 void GLGame::roster_show_profile(int row) {
   GLShip *gs = roster_ship_at(row);
   if (!gs || !roster_row_can_profile(row)) return;
@@ -10241,7 +10276,9 @@ void GLGame::tick(int delta) {
 #endif
   }
   update_haptics();
+  net_client_fold_seat_attestations();
   net_profile_offer_log();
+  net_platform_names_log();
   // Replay recording starts on the first tick — the earliest point that
   // knows the game's mode (the net ctors delegate to the offline ctors and
   // set net_mode_ only afterwards). Offline AND online games record

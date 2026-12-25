@@ -24,6 +24,7 @@ fi
 # the FAKE_VERIFY worker attests (leaderboard.sh).
 export NEWTONIA_BOARD_TEST_CRED=e2e-cred
 export NEWTONIA_NET_TEST_PEER_PROFILE=xbox
+export NEWTONIA_NET_TEST_PLATFORM_NAMES=1
 
 PORT="${BOARD_PROFILE_PORT:-8798}"
 export NEWTONIA_BOARD_URL="ws://127.0.0.1:$PORT/board"
@@ -123,6 +124,10 @@ echo "== a verified reader on the platform is offered the row's profile"
 open_board reader NEWTONIA_NET_TEST_PLATFORM=6 NEWTONIA_NET_NAME=READER
 wait_log reader "board: 2 row(s), 1 with a profile to show" 15 ||
   fail "THE READER WAS NOT GIVEN THE ROW'S ACCOUNT" reader
+wait_log reader "board: row 1 named by the platform: TAG " 10 ||
+  fail "THE ROW WAS NOT NAMED BY THE PLATFORM" reader
+grep -aq "board: row 2 named by the platform" "$OUT/reader.log" &&
+  fail "THE OTHER PLATFORM'S ROW WAS NAMED BY THIS ONE" reader
 key "$W" s; key "$W" s                  # past SOLO/CO-OP and SEASON: rank 1
 shot "$W" boardprofile-list
 key "$W" Return
@@ -151,6 +156,8 @@ wait_log plain "board: 2 row(s), 0 with a profile to show" 15 ||
   fail "A PLAIN READER'S BOARD IS NOT TWO PLAIN ROWS" plain
 grep -aq "board: [0-9]* row(s), [1-9]" "$OUT/plain.log" &&
   fail "A PLAIN READER WAS GIVEN AN ACCOUNT" plain
+grep -aq "named by the platform" "$OUT/plain.log" &&
+  fail "A PLAIN READER'S ROW WAS NAMED BY THE PLATFORM" plain
 shot "$W" boardprofile-plain
 close_reader
 

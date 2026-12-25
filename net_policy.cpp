@@ -197,4 +197,30 @@ void net_peer_show_profile(const NetIdentity &who) {
 
 bool net_profile_accounts_wanted() { return test_profile_mode() != 0; }
 
+// Test hook, inert without the env var: NEWTONIA_NET_TEST_PLATFORM_NAMES=1
+// names every player the worker attests with an account id "TAG " plus the
+// last four characters of that id, the way a console backend answers from
+// its own service, and the local player "LOCAL TAG"
+// (test/e2e/peer_profile.sh, board_profile.sh). Cached like the others.
+static bool test_platform_names() {
+  static int on = -1;
+  if (on < 0) {
+    const char *e = std::getenv("NEWTONIA_NET_TEST_PLATFORM_NAMES");
+    on = e && e[0] && e[0] != '0';
+  }
+  return on == 1;
+}
+
+std::string net_peer_platform_name(const NetIdentity &who) {
+  if (!test_platform_names() || who.platform_trust != NET_TRUST_ATTESTED ||
+      who.platform_account.empty())
+    return std::string();
+  const std::string &a = who.platform_account;
+  return "TAG " + (a.size() > 4 ? a.substr(a.size() - 4) : a);
+}
+
+std::string net_local_platform_name() {
+  return test_platform_names() ? std::string("LOCAL TAG") : std::string();
+}
+
 #endif  // NEWTONIA_NET_POLICY_BACKEND

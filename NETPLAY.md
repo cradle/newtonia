@@ -993,6 +993,31 @@ account still comes only from the worker. Leaderboard rows: LEADERBOARD.md
 `xbox` = a verified player of platform 6 with an account) stands in for a
 backend; `test/e2e/peer_profile.sh` and `board_profile.sh` drive it.
 
+**Platform names for its own players (2026-12-25).** A console platform
+also wants its players shown by their platform name on its own devices,
+and the workers cannot supply one: they prove the account, not a name. Its
+own service can, from the account id the worker already sends between
+verified players of that platform. So the policy seam has
+`net_peer_platform_name(who)` (cheap, asked per row and frame, "" until
+the backend's lookup answers and on every other build) and
+`net_local_platform_name()` for the player's own rows. The name helpers in
+`net_identity.cpp` (`net_identity_name_or`, `net_identity_badge`,
+`net_identity_badge_or`, `net_local_identity_badge`) ask it first, so the
+waiting room rows, HOSTED BY, the HUD rows, the banners, the players list
+and the leaderboard all follow with no screen knowing about it. Nothing
+is stored or sent: the identity keeps its empty name, so bans, the
+anonymous-players rule and `MSG_PEER_IDENT` are unchanged, and a player on
+another platform still sees the role label. The answer still crosses
+`net_sanitize_name`, so a backend must give a name the font draws in full
+or none (the Xbox fork gives the classic gamertag, which is plain ASCII by
+the platform's own definition). A client folds the worker's word about
+each other joiner into that seat's badge identity every tick
+(`GLGame::net_client_fold_seat_attestations`), which is what gives the
+helpers the account for a seat the host only relayed. Hook
+`NEWTONIA_NET_TEST_PLATFORM_NAMES=1`; `test/unit/platform_name_test.cpp`
+and the two profile drivers check it (log lines `platform names shown for
+seats:` and `board: row N named by the platform:`).
+
 **The rejoin door holds a newcomer until the room has checked them
 (2026-10-31, fork NETPLAY_XBOX.md 7e).** The door used to seat a
 newcomer the moment the handshake finished and let the checks run after,

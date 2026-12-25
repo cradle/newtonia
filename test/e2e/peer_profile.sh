@@ -51,6 +51,10 @@ done
 relay_check
 export NEWTONIA_NET_TEST_SEATS=4   # open until the fourth player is seated
 export NEWTONIA_NET_TEST_PEER_PROFILE=xbox
+# The same stand-in names the players it knows an account for, as a console
+# backend names its own players from its service ("TAG " + the account's
+# last four characters).
+export NEWTONIA_NET_TEST_PLATFORM_NAMES=1
 
 VERIFIED="NEWTONIA_NET_TEST_PLATFORM=6"
 
@@ -109,6 +113,10 @@ wait_log host "\[lobby\] profile offered for seats: 2$" 20 ||
   room_fail "THE HOST WAS NEVER OFFERED BOB'S PROFILE" host
 grep -aq "\[lobby\] profile offered for seats:.* 3" "$OUT/host.log" &&
   room_fail "THE HOST WAS OFFERED STEVE'S PROFILE" host
+wait_log host "\[lobby\] platform names shown for seats: 2=TAG " 20 ||
+  room_fail "THE HOST'S WAITING ROOM DOES NOT NAME BOB" host
+grep -aq "\[lobby\] platform names shown for seats:.* 3=" "$OUT/host.log" &&
+  room_fail "THE HOST'S WAITING ROOM NAMES STEVE FROM THE PLATFORM" host
 shot "$HW" peerprofile-lobby-host
 # Up from START GAME: STEVE's row, then BOB's, which opens on PROFILE.
 key "$HW" w; key "$HW" w
@@ -131,6 +139,8 @@ key "$HW" s; key "$HW" s   # back down to START GAME
 echo "== waiting room: BOB is offered the host's profile, STEVE nobody's"
 wait_log BOB "\[lobby\] profile offered for seats: 1$" 20 ||
   room_fail "BOB WAS NEVER OFFERED THE HOST'S PROFILE" BOB
+wait_log BOB "\[lobby\] platform names shown for seats: 1=TAG " 20 ||
+  room_fail "BOB'S WAITING ROOM DOES NOT NAME THE HOST" BOB
 shot "$BW" peerprofile-lobby-joiner
 key "$BW" Return
 wait_log BOB "showing the host's profile" 10 ||
@@ -140,7 +150,7 @@ wait_log BOB "platform profile shown (platform 6, account given)" 10 ||
 shot "$SW" peerprofile-lobby-plain
 key "$SW" Return
 sleep 1
-grep -aq "profile offered for seats: [1-4]\|showing the host's profile\|platform profile shown" "$OUT/STEVE.log" &&
+grep -aq "profile offered for seats: [1-4]\|showing the host's profile\|platform profile shown\|platform names shown for seats: [1-4]" "$OUT/STEVE.log" &&
   room_fail "STEVE WAS OFFERED A PROFILE" STEVE
 room_alive
 
@@ -152,6 +162,18 @@ wait_log host "starting with 3 peer" 40 || room_fail "THE HOST DID NOT START" ho
 for n in BOB STEVE CAROL; do
   wait_log $n "bootstrap adopted" 30 || room_fail "$n NEVER ENTERED" $n
 done
+
+echo "== in the game: whose rows carry the platform's name"
+wait_log host "net: platform names shown for seats: 2=TAG [^=]* 4=TAG " 20 ||
+  room_fail "THE HOST'S GAME DOES NOT NAME BOB AND CAROL" host
+wait_log BOB "net: platform names shown for seats: 1=TAG [^=]* 4=TAG " 20 ||
+  room_fail "BOB'S GAME DOES NOT NAME THE HOST AND CAROL" BOB
+wait_log CAROL "net: platform names shown for seats: 1=TAG [^=]* 2=TAG " 20 ||
+  room_fail "CAROL'S GAME DOES NOT NAME THE HOST AND BOB" CAROL
+grep -aq "platform names shown for seats: [1-4]" "$OUT/STEVE.log" &&
+  room_fail "STEVE'S GAME NAMES A PLAYER FROM THE PLATFORM" STEVE
+grep -aq "platform names shown for seats:.* 3=" "$OUT/host.log" "$OUT/BOB.log" "$OUT/CAROL.log" &&
+  room_fail "STEVE WAS NAMED FROM THE PLATFORM"
 
 echo "== in the game: who is offered whose profile"
 wait_log host "net: profile offered for seats: 2 4$" 20 ||
