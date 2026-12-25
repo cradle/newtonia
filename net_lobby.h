@@ -370,8 +370,25 @@ private:
 public:
   // A room known to be dead (host said BYE, or the relay reported it
   // closed/gone): the clipboard auto-join refuses it for the rest of this
-  // run — typing it manually still works.
+  // run — typing it manually still works. A room this player then gets
+  // into (a host answered the join) comes off the list again.
   static void mark_room_dead(const std::string &code);
+  // The room this player was last dropped from, and the relay's newest
+  // rejoin token for their seat in it: a join of that code by hand knocks
+  // as a rejoin (net_lobby.cpp, s_dropped_code). Kept by the reconnect
+  // paths. Forgotten only at an end nobody comes back from: the host's
+  // goodbye, a kick, a platform refusal, the relay saying the room is
+  // gone, the player leaving on purpose. mark_room_dead does not forget
+  // it: a try that only failed (no answer in time, a full count) keeps
+  // the seat. An empty or other code forgets nothing.
+  static void keep_dropped_seat(const std::string &code,
+                                const std::string &token);
+  static void forget_dropped_seat(const std::string &code);
+  // For a goodbye to a game that has no room code of its own (joined
+  // through the LAN door or by hand-carried codes): it can be the very
+  // game the seat was kept in, reached by another door, so the goodbye
+  // gives up whatever seat is kept.
+  static void forget_any_dropped_seat();
 
   // Kick bans, for the host process's lifetime (FOURPLAYER.md O3). Keyed on
   // the pilot's IDENTITY — name + platform — because a jid is minted per
