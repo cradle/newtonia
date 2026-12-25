@@ -61,7 +61,7 @@ shard_drivers() {
     # that decides this job's wall clock (16 min against 12 for this one),
     # and 2m20 of 4-seat flap driver costs nothing here and 2m20 there. It
     # is a loss-and-recovery driver either way.
-    netplay-resilience) echo "rejoin rejoin_auth rejoinexit hiccup policy_peer_rejoin blackout invite invite_deadroom
+    netplay-resilience) echo "rejoin rejoin_auth dropped_rejoin rejoinexit hiccup policy_peer_rejoin blackout invite invite_deadroom
                               hostresume spectate spectate_disconnect revive
                               nseat_rejoin_flap_swap nseat_rejoin_sigdrop
                               nseat_rejoin_sigdrop_token hostsuspend joiner_stall" ;;

@@ -372,6 +372,14 @@ public:
   // closed/gone): the clipboard auto-join refuses it for the rest of this
   // run — typing it manually still works.
   static void mark_room_dead(const std::string &code);
+  // The room this player was last dropped from, and the relay's newest
+  // rejoin token for their seat in it: a join of that code by hand knocks
+  // as a rejoin (net_lobby.cpp, s_dropped_code). Kept by the reconnect
+  // paths; forgotten when the room is dead to us (mark_room_dead) or the
+  // player leaves it on purpose. An empty or other code forgets nothing.
+  static void keep_dropped_seat(const std::string &code,
+                                const std::string &token);
+  static void forget_dropped_seat(const std::string &code);
 
   // Kick bans, for the host process's lifetime (FOURPLAYER.md O3). Keyed on
   // the pilot's IDENTITY — name + platform — because a jid is minted per

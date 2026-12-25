@@ -89,6 +89,18 @@ static bool room_is_dead(const std::string &code) {
     if (s_dead_codes[i] == code) return true;
   return false;
 }
+// The room this player was last DROPPED from: the link to its host was
+// lost in a game or a waiting room, and nobody said goodbye. The host
+// still holds that seat for them, so a join of the same code is a rejoin
+// whichever screen it comes from. The automatic reconnect always knocked
+// as one; a code typed after it gave up knocked as a newcomer, and while
+// the host itself was unreachable the relay answered from the host's last
+// seat count, in which this very seat was taken: THAT ROOM IS FULL (field,
+// 2026-12-25). The token is the newest one the relay gave this seat (none
+// from a relay that predates them); the relay decides what it is worth,
+// so a seat the host has since given away is refused as before.
+static std::string s_dropped_code;
+static std::string s_dropped_token;
 
 // TURN test hook, process-wide: a "0" typed before the room code (0 is
 // not in the code alphabet) toggles relay-only joins — the one-phone
@@ -274,6 +286,20 @@ static std::string room_code_from_clip(const std::string &text) {
 
 void NetLobby::mark_room_dead(const std::string &code) {
   if (!code.empty() && !room_is_dead(code)) s_dead_codes.push_back(code);
+  forget_dropped_seat(code);  // no seat is held in a room that is gone
+}
+
+void NetLobby::keep_dropped_seat(const std::string &code,
+                                 const std::string &token) {
+  if (code.empty()) return;
+  s_dropped_code = code;
+  s_dropped_token = token;
+}
+
+void NetLobby::forget_dropped_seat(const std::string &code) {
+  if (code.empty() || code != s_dropped_code) return;
+  s_dropped_code.clear();
+  s_dropped_token.clear();
 }
 
 // Kick bans (see the header). One process-wide list so the lobby and the
@@ -555,13 +581,27 @@ NetLobby::NetLobby(const std::string &rejoin_code, bool relay_rejoin,
   code_entry_ = rejoin_code;
   rejoin_token_ = rejoin_token;
   rejoin_mode_ = true;
+  // The game lost its host and sent us to get back in: from here on this
+  // room's code is a rejoin, also when this lobby gives up and the player
+  // enters it again by hand (keep_dropped_seat). A cold invite is no such
+  // thing, and is told apart by relay_rejoin.
+  if (relay_rejoin) keep_dropped_seat(code_entry_, rejoin_token_);
+  // An invite into the room we were dropped from is the same return by
+  // another door: it knocks as the rejoin too, and stays a cold invite in
+  // everything else (fast failure, no reconnect wait).
+  const bool dropped = !relay_rejoin && code_entry_ == s_dropped_code;
+  if (dropped) {
+    rejoin_token_ = s_dropped_token;
+    NET_LOG("[lobby] invite to room %s (dropped from it - as a rejoin)\n",
+            code_entry_.c_str());
+  }
   // A backgrounded host that hasn't resumed within a minute usually isn't
   // coming back soon (the room's reclaim grace is 2 min, but waiting it
   // out reads as a hang — the joiner can TRY AGAIN from the fail screen).
   rejoin_budget_ms_ = 60000;
   transport_->set_trickle(true);  // room flow: live relay carries candidates
   transport_->set_force_relay(s_join_force_relay);  // keep a TURN test relayed
-  signal_->connect_join(net_signal_url(), code_entry_, relay_rejoin,
+  signal_->connect_join(net_signal_url(), code_entry_, relay_rejoin || dropped,
                         rejoin_token_);
   signal_wait_ms_ = 0;
   screen_ = RoomJoining;
@@ -1122,7 +1162,11 @@ void NetLobby::reset_to_choose() {
   signal_wait_ms_ = 0;
   paste_pending_ = false;
   connect_wait_ms_ = 0;
-  rejoin_mode_ = false;  // a manual retry is a fresh join, not a rejoin
+  // A manual retry is a fresh join, not a rejoin: it fails fast and on the
+  // typed join's screens. What it tells the relay is another matter, and
+  // the code of the room we were dropped from still knocks as a rejoin
+  // (keep_dropped_seat).
+  rejoin_mode_ = false;
   seat_reconnect_ = false;
   old_proofs_.clear();
   rejoin_retry_ms_ = 0;
@@ -1152,6 +1196,7 @@ void NetLobby::leave_to_menu() {
     Net::put_u32(msg, 0);
     session_->transport()->send_reliable(&msg[0], msg.size());
     NET_LOG("[lobby] leaving the waiting room - told the host\n");
+    forget_dropped_seat(room_code_);  // left on purpose: the seat is given up
     leaving_ms_ = LEAVE_DRAIN_MS;
     return;
   }
@@ -1276,8 +1321,16 @@ void NetLobby::confirm() {
       relay_retry_used_ = false;  // each typed join gets its one retry
       connect_retry_used_ = false;
       rejoin_token_.clear();
-      NET_LOG("[lobby] joining room %s\n", code_entry_.c_str());
-      signal_->connect_join(net_signal_url(), code_entry_, false);
+      // The room we were dropped from: knock as the rejoin it is, with the
+      // seat's token, so the relay does not count our own seat against us
+      // (keep_dropped_seat). Everything else about the join stays a typed
+      // one: its wait, its retry and its failure screens.
+      const bool dropped = code_entry_ == s_dropped_code;
+      if (dropped) rejoin_token_ = s_dropped_token;
+      NET_LOG("[lobby] joining room %s%s\n", code_entry_.c_str(),
+              dropped ? " (dropped from it - as a rejoin)" : "");
+      signal_->connect_join(net_signal_url(), code_entry_, dropped,
+                            rejoin_token_);
       signal_wait_ms_ = 0;
       screen_ = RoomJoining;
     } else {
@@ -2763,6 +2816,12 @@ void NetLobby::pump_signal(int delta) {
       case NetSignal::Event::Joined:
         room_code_ = code_entry_;  // acked — also disarms the timeout below
         if (!ev.text2.empty()) rejoin_token_ = ev.text2;
+        // Each knock is answered with a new token for the seat: the kept
+        // one follows, for a reconnect under way (the automatic one, or
+        // the waiting room's) and for a typed return to the same room.
+        if ((rejoin_mode_ && !cold_invite_ && !lan_rejoin_) ||
+            code_entry_ == s_dropped_code)
+          keep_dropped_seat(code_entry_, rejoin_token_);
         used_worker_ = true;       // a worker is in the session (ONLINE-strict)
         members_.clear();          // the worker re-describes this room's joiners
         send_local_identity();     // announce ourselves for the worker to attest

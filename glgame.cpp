@@ -726,8 +726,12 @@ GLGame::~GLGame() {
   // also detected via the channel-close path). B5: one lost seat must not
   // deny the healthy peers their goodbye — net_send_event skips
   // session-less peers itself.
-  if (net_session() && !net_all_peers_lost())
+  if (net_session() && !net_all_peers_lost()) {
     net_send_event(Net::EV_BYE);
+    // A client that says goodbye gives its seat up: the code is an
+    // ordinary join from now on (NetLobby::keep_dropped_seat).
+    if (net_mode_ == NetClient) NetLobby::forget_dropped_seat(net_room_code_);
+  }
   for (NetPeer *p : net_peers_) {
     delete p->session;  // closes + deletes the transport
     delete p;
@@ -6832,6 +6836,7 @@ void GLGame::net_leave_for_policy(const char *why) {
   NET_LOG("net: another player in the room refused by platform policy (%s)"
           " - leaving\n", why);
   net_send_event(Net::EV_BYE);  // the host frees our seat
+  NetLobby::forget_dropped_seat(net_room_code_);
   net_policy_left_ = true;
   net_peer_bye_ = true;
   net_peer_make().lost = true;
