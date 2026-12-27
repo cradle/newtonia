@@ -256,6 +256,20 @@ real month-to-date TURN egress (read from the GraphQL Analytics API,
 minting pauses (STUN-only; direct pairs unaffected) until the UTC month
 rolls over. Log line on `wrangler tail`: `turn budget tripped`.
 
+Neither Cloudflare call on the way to credentials may hold a room up: the
+budget reading and the mint each get 2.5 s (`TURN_UPSTREAM_TIMEOUT_MS`), the
+mint a second try. Past that the reading keeps its last verdict and the mint
+yields no TURN, so the room opens STUN-only for that connection. A 5xx from
+the mint counts as a failed try and gets the second one; a 4xx is a refusal
+and does not. Log lines: `turn budget reading failed: ...` (no answer),
+`turn budget reading refused: http N`, `turn mint try N failed: ...` (no
+answer, or a 5xx), `turn mint refused: http N` (4xx), `turn mint answer held
+no servers`. `turn creds minted` is logged only once the credentials have
+been read. Known limit: a relay-only host (`ro=1`) whose room opens without
+TURN can pair with nobody for that room's life, as under `TURN_OFF` or a
+tripped budget; if `turn mint try 2 failed` ever shows for such a host, it
+has to host again.
+
 Setup (without these the budget can't be measured and minting stays open —
 it is a cost cap, not an auth gate; the per-IP mint limits still apply):
 
@@ -270,8 +284,9 @@ npx wrangler secret put TURN_BUDGET_GB
 npx wrangler deploy
 ```
 
-Unit tests: `node test/turn_budget_test.mjs` (mocked GraphQL; covers the
-trip, the cache window, API-failure verdict-holding, and the month query).
+Unit tests: `node test/turn_budget_test.mjs` (mocked GraphQL and mint; covers
+the trip, the cache window, API-failure verdict-holding, the month query, and
+a reading or a mint that never answers).
 
 Bluntest option, if you'd rather remove the worker entirely: `npx wrangler
 delete` (clients hit the 12 s signal timeout, then fall back to manual
