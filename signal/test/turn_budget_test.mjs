@@ -2,13 +2,17 @@
 // when the account's measured month-to-date egress crosses the budget, stay
 // open when analytics is unconfigured/unreadable (cost cap, not auth gate),
 // hold the last verdict across API failures, and query the current UTC
-// month for our key.
+// month for our key. Neither Cloudflare call (the budget reading, the mint)
+// may hold a room up: one that never answers counts as failed once its
+// limit has passed.
 // Run: node test/turn_budget_test.mjs
 import {
   turn_budget_gb,
   turn_egress_month_bytes,
   turn_budget_ok,
   turn_budget_cache_reset,
+  turn_ice_servers,
+  within_ms,
 } from "../src/worker.js";
 
 let failures = 0;
@@ -94,6 +98,147 @@ const T0 = 1_000_000_000_000;
   const env = { ...ENV, TURN_BUDGET_GB: "50" };
   const at60 = async () => graphql_response([60e9]);
   eq("custom 50 GB budget trips at 60 GB", await turn_budget_ok(env, at60, T0), false);
+}
+
+// ---- a call that never answers ----
+// What production did on 2026-12-27: the service neither answered nor
+// failed, and with no limit the host's request waited until the game gave
+// up. `never` is that service; it resolves only when aborted, like fetch.
+const LIMIT = 40; // ms, in place of the worker's 2500
+function never(calls) {
+  return (url, opts) => new Promise((_, reject) => {
+    calls.push(opts);
+    if (opts && opts.signal)
+      opts.signal.addEventListener("abort", () => reject(new Error("aborted")));
+  });
+}
+async function timed(work) {
+  const t0 = Date.now();
+  const value = await work();
+  return { value, ms: Date.now() - t0 };
+}
+function quiet(work) {   // the worker logs each failed call; keep the run readable
+  const log = console.log;
+  console.log = () => {};
+  return work().finally(() => { console.log = log; });
+}
+
+{
+  const r = await timed(() => within_ms(LIMIT, async () => "done"));
+  eq("within_ms passes an answer through", r.value, "done");
+  let threw = "";
+  const t0 = Date.now();
+  try { await within_ms(LIMIT, () => new Promise(() => {})); }
+  catch (e) { threw = e.message; }
+  eq("within_ms rejects work that ignores its signal",
+     threw, `no answer in ${LIMIT} ms`);
+  eq("... at the limit, not later", Date.now() - t0 < 1000, true);
+}
+{
+  const calls = [];
+  const r = await quiet(() => timed(
+      () => turn_egress_month_bytes(ENV, never(calls), new Date(), LIMIT)));
+  eq("a reading that never answers reads null", r.value, null);
+  eq("... at the limit", r.ms < 1000, true);
+  eq("... and its fetch was given the abort signal",
+     calls.length === 1 && calls[0].signal.aborted, true);
+  // Headers arrive, the body never does.
+  const stalled = async () => ({ ok: true, json: () => new Promise(() => {}) });
+  const b = await quiet(() => timed(
+      () => turn_egress_month_bytes(ENV, stalled, new Date(), LIMIT)));
+  eq("a body that stalls reads null", b.value, null);
+  eq("... at the limit", b.ms < 1000, true);
+}
+{
+  turn_budget_cache_reset();
+  const calls = [];
+  const hung = never(calls);
+  // Two hosts arrive together while the reading is out: one asks, the
+  // other goes by the last reading at once.
+  const first = quiet(() => timed(() => turn_budget_ok(ENV, hung, T0, LIMIT)));
+  const second = await timed(() => turn_budget_ok(ENV, hung, T0 + 5, LIMIT));
+  eq("a host arriving during a reading does not ask again", calls.length, 1);
+  eq("... and is not held up", second.ms < LIMIT, true);
+  eq("... and stays open (never measured)", second.value, true);
+  const r = await first;
+  eq("the host that asked stays open past the limit", r.value, true);
+  eq("... at the limit", r.ms < 1000, true);
+  // Inside the retry minute nobody asks; after it the next host does.
+  await turn_budget_ok(ENV, hung, T0 + 30 * 1000, LIMIT);
+  eq("no new reading inside the retry minute", calls.length, 1);
+  const under = async () => graphql_response([100e9]);
+  eq("a good reading after the retry minute is taken",
+     await turn_budget_ok(ENV, under, T0 + 61 * 1000, LIMIT), true);
+}
+{
+  // A tripped budget stays tripped through a reading that never answers.
+  turn_budget_cache_reset();
+  const over = async () => graphql_response([950e9]);
+  eq("over budget trips", await turn_budget_ok(ENV, over, T0, LIMIT), false);
+  const r = await quiet(() => timed(
+      () => turn_budget_ok(ENV, never([]), T0 + 16 * 60 * 1000, LIMIT)));
+  eq("a hung reading keeps the tripped verdict", r.value, false);
+}
+
+// ---- the mint ----
+// No analytics secrets: the budget stays open without a reading, so only
+// the mint's own call is made.
+const MINT_ENV = { TURN_KEY_ID: "key456", TURN_API_TOKEN: "turntok" };
+function mint_response() {
+  return {
+    ok: true,
+    json: async () => ({ iceServers: {
+      urls: ["stun:stun.example:3478", "turn:turn.example:3478"],
+      username: "u", credential: "c",
+    } }),
+  };
+}
+{
+  turn_budget_cache_reset();
+  let captured = null;
+  const ok = async (url, opts) => { captured = { url, opts }; return mint_response(); };
+  const ice = await quiet(() => turn_ice_servers(MINT_ENV, ok, LIMIT));
+  eq("mint returns one entry per url", ice.length, 2);
+  eq("... carrying the credential",
+     ice[1].urls === "turn:turn.example:3478" && ice[1].username === "u" &&
+     ice[1].credential === "c", true);
+  eq("mint posts to our key", captured.url,
+     "https://rtc.live.cloudflare.com/v1/turn/keys/key456/credentials/generate");
+  eq("mint is given an abort signal", captured.opts.signal instanceof AbortSignal, true);
+}
+{
+  turn_budget_cache_reset();
+  const calls = [];
+  const r = await quiet(() => timed(
+      () => turn_ice_servers(MINT_ENV, never(calls), LIMIT)));
+  eq("a mint that never answers yields no TURN", r.value.length, 0);
+  eq("... after two tries", calls.length, 2);
+  eq("... each cut off at its limit", r.ms >= 2 * LIMIT - 5 && r.ms < 1000, true);
+}
+{
+  // One hung call, then the service answers: the second try gets TURN.
+  turn_budget_cache_reset();
+  const calls = [];
+  const hung = never(calls);
+  const flaky = (url, opts) =>
+      calls.length === 0 ? hung(url, opts) : (calls.push(opts), mint_response());
+  const ice = await quiet(() => turn_ice_servers(MINT_ENV, flaky, LIMIT));
+  eq("a second try after one hung call gets TURN", ice.length, 2);
+  eq("... in two calls", calls.length, 2);
+}
+{
+  // An answer that is a refusal is an answer: no second try.
+  turn_budget_cache_reset();
+  let n = 0;
+  const refused = async () => { n++; return { ok: false }; };
+  const ice = await quiet(() => turn_ice_servers(MINT_ENV, refused, LIMIT));
+  eq("a refused mint yields no TURN", ice.length, 0);
+  eq("... without a second try", n, 1);
+}
+{
+  eq("TURN_OFF mints nothing and calls nothing",
+     (await turn_ice_servers({ ...MINT_ENV, TURN_OFF: "1" },
+                             async () => { throw new Error("called"); })).length, 0);
 }
 
 process.exit(failures ? 1 : 0);

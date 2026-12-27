@@ -262,6 +262,38 @@ const TURN_BUDGET_GB_DEFAULT = 900;
 const TURN_BUDGET_RECHECK_MS = 15 * 60 * 1000;
 const TURN_BUDGET_RETRY_MS = 60 * 1000;
 
+// Neither Cloudflare call on the way to TURN credentials (the budget
+// reading here, the mint in turn_ice_servers) may hold a room up. Both are
+// awaited before every host's room and every join that gets TURN, and a
+// fetch has no time limit of its own: when a service neither answered nor
+// failed, the worker waited until the game gave up (12 s) and the player
+// got no room at all, only the manual codes, or COULD NOT REACH THE ROOM
+// SERVER on a build without them (production, 2026-12-27: four of five
+// hosts inside six minutes; also 2026-12-21 and twice on 2026-12-24).
+// Past the limit each call counts as failed, which already had an answer:
+// the budget keeps its last reading and the mint yields no TURN, so the
+// room opens without the relay candidates instead of not opening. The mint
+// gets a second try; the reading and both tries back to back (7.5 s) stay
+// inside the game's 12 s.
+const TURN_UPSTREAM_TIMEOUT_MS = 2500;
+const TURN_MINT_TRIES = 2;
+
+// Runs work(signal) and rejects once `ms` have passed. The signal aborts a
+// fetch that honours it; the race also covers one that does not, and a
+// body that stalls after its headers arrived.
+export function within_ms(ms, work) {
+  const ctl = new AbortController();
+  let timer;
+  const limit = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      ctl.abort();
+      reject(new Error(`no answer in ${ms} ms`));
+    }, ms);
+  });
+  return Promise.race([work(ctl.signal), limit])
+      .finally(() => clearTimeout(timer));
+}
+
 export function turn_budget_gb(env) {
   const v = Number(env.TURN_BUDGET_GB);
   return Number.isFinite(v) && v > 0 ? v : TURN_BUDGET_GB_DEFAULT;
@@ -270,8 +302,9 @@ export function turn_budget_gb(env) {
 // Month-to-date TURN egress in bytes via the GraphQL Analytics API
 // (callsTurnUsageAdaptiveGroups, summed over the current UTC month for our
 // key). Returns null when unconfigured, unreachable, or unparseable.
-export async function turn_egress_month_bytes(env, fetcher = fetch,
-                                              now = new Date()) {
+export async function turn_egress_month_bytes(
+    env, fetcher = fetch, now = new Date(),
+    timeout_ms = TURN_UPSTREAM_TIMEOUT_MS) {
   if (!env.CF_ACCOUNT_ID || !env.CF_ANALYTICS_TOKEN || !env.TURN_KEY_ID)
     return null;
   const y = now.getUTCFullYear();
@@ -285,25 +318,31 @@ export async function turn_egress_month_bytes(env, fetcher = fetch,
       keyId: "${env.TURN_KEY_ID}", date_geq: "${from}", date_leq: "${to}"
     }) { sum { egressBytes } } } } }`;
   try {
-    const resp = await fetcher("https://api.cloudflare.com/client/v4/graphql", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${env.CF_ANALYTICS_TOKEN}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ query }),
+    return await within_ms(timeout_ms, async (signal) => {
+      const resp = await fetcher("https://api.cloudflare.com/client/v4/graphql", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${env.CF_ANALYTICS_TOKEN}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ query }),
+        signal,
+      });
+      if (!resp.ok) return null;
+      const data = await resp.json();
+      const accounts = data && data.data && data.data.viewer &&
+                       data.data.viewer.accounts;
+      const groups = accounts && accounts[0] &&
+                     accounts[0].callsTurnUsageAdaptiveGroups;
+      if (!Array.isArray(groups)) return null;
+      let bytes = 0;
+      for (const g of groups) bytes += Number(g && g.sum && g.sum.egressBytes) || 0;
+      return bytes;
     });
-    if (!resp.ok) return null;
-    const data = await resp.json();
-    const accounts = data && data.data && data.data.viewer &&
-                     data.data.viewer.accounts;
-    const groups = accounts && accounts[0] &&
-                   accounts[0].callsTurnUsageAdaptiveGroups;
-    if (!Array.isArray(groups)) return null;
-    let bytes = 0;
-    for (const g of groups) bytes += Number(g && g.sum && g.sum.egressBytes) || 0;
-    return bytes;
   } catch (e) {
+    // Visible in `npx wrangler tail`: says WHICH of the two calls did not
+    // answer (the mint logs its own line).
+    console.log(`turn budget reading failed: ${e && e.message}`);
     return null;
   }
 }
@@ -317,15 +356,17 @@ export function turn_budget_cache_reset() {   // tests only
 }
 
 export async function turn_budget_ok(env, fetcher = fetch,
-                                     now_ms = Date.now()) {
+                                     now_ms = Date.now(),
+                                     timeout_ms = TURN_UPSTREAM_TIMEOUT_MS) {
   if (now_ms - turn_budget_cache.at > TURN_BUDGET_RECHECK_MS) {
-    const bytes = await turn_egress_month_bytes(env, fetcher);
-    if (bytes !== null) {
-      turn_budget_cache = { bytes, at: now_ms };
-    } else {
-      // Keep the last reading; retry soon rather than in a full window.
-      turn_budget_cache.at = now_ms - TURN_BUDGET_RECHECK_MS + TURN_BUDGET_RETRY_MS;
-    }
+    // Keep the last reading and retry soon rather than in a full window.
+    // Marked BEFORE the wait: requests that arrive while this reading is
+    // still out, or after its request was cancelled part way, go by the
+    // last reading instead of each waiting on the same slow call.
+    turn_budget_cache.at = now_ms - TURN_BUDGET_RECHECK_MS + TURN_BUDGET_RETRY_MS;
+    const bytes = await turn_egress_month_bytes(env, fetcher, new Date(),
+                                                timeout_ms);
+    if (bytes !== null) turn_budget_cache = { bytes, at: now_ms };
   }
   if (turn_budget_cache.bytes === null) return true; // never measured: stay open
   return turn_budget_cache.bytes < turn_budget_gb(env) * 1e9;
@@ -349,7 +390,8 @@ export function join_should_mint(st, rejoin) {
 // Short-lived Cloudflare Calls TURN credentials, minted per connection.
 // Configured via secrets (wrangler secret put TURN_KEY_ID / TURN_API_TOKEN);
 // without them this returns [] and the game stays STUN-only.
-async function turn_ice_servers(env) {
+export async function turn_ice_servers(
+    env, fetcher = fetch, timeout_ms = TURN_UPSTREAM_TIMEOUT_MS) {
   // TURN kill switch: `wrangler secret put TURN_OFF` cuts the metered relay
   // bandwidth (STUN-only) while signaling keeps working. Delete to restore.
   if (env.TURN_OFF) return [];
@@ -366,47 +408,61 @@ async function turn_ice_servers(env) {
     console.log("turn budget tripped — minting paused (STUN-only)");
     return [];
   }
-  try {
-    const resp = await fetch(
-        `https://rtc.live.cloudflare.com/v1/turn/keys/${env.TURN_KEY_ID}/credentials/generate`,
-        {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${env.TURN_API_TOKEN}`,
-            "Content-Type": "application/json",
-          },
-          // TTL must OUTLIVE the session, not just connection setup: TURN
-          // allocations stay alive through periodic Refresh requests, and
-          // refreshes authenticate with this credential — when it expires,
-          // a relayed session dies within one allocation lifetime
-          // (~15-25 min at the old 15-min TTL; the auto-pause/rejoin
-          // machinery healed it, but as a mystery hiccup for exactly the
-          // players on the worst networks). Neither peer can renew
-          // mid-session: libdatachannel has no ICE restart, so renewal
-          // would mean a full make-before-break transport swap. 4 h
-          // covers any plausible sitting; the harvested-credential risk
-          // this lengthens is already bounded by per-IP mint rate limits
-          // (and an issuance budget, when added). Cloudflare's cap: 48 h.
-          // `wrangler secret put TURN_TTL` overrides (seconds, clamped to
-          // Cloudflare's 48 h cap) — for expiry testing with a tiny TTL;
-          // delete the secret to restore the default.
-          body: JSON.stringify({ ttl: turn_ttl(env) }),
-        });
-    // Visible in `npx wrangler tail` — the only way to confirm a TURN_TTL
-    // override actually took effect for a given mint (the credential
-    // itself never exposes its expiry to the game).
-    console.log(`turn creds minted, ttl=${turn_ttl(env)}s`);
-    if (!resp.ok) return [];
-    const data = await resp.json();
-    const s = data.iceServers;
-    if (!s || !s.urls) return [];
-    const urls = Array.isArray(s.urls) ? s.urls : [s.urls];
-    return urls.map((u) => ({
-      urls: u, username: s.username, credential: s.credential,
-    }));
-  } catch (e) {
-    return [];
+  // A try that fails or runs past its limit gets one more: the hangs seen
+  // in production were single calls, with the next one answering in a
+  // second (see TURN_UPSTREAM_TIMEOUT_MS). After that the room opens
+  // without TURN for this connection.
+  for (let attempt = 1; attempt <= TURN_MINT_TRIES; attempt++) {
+    try {
+      return await within_ms(timeout_ms,
+                             (signal) => turn_mint_once(env, fetcher, signal));
+    } catch (e) {
+      // Visible in `npx wrangler tail`: WHICH call did not answer.
+      console.log(`turn mint try ${attempt} failed: ${e && e.message}`);
+    }
   }
+  return [];
+}
+
+async function turn_mint_once(env, fetcher, signal) {
+  const resp = await fetcher(
+      `https://rtc.live.cloudflare.com/v1/turn/keys/${env.TURN_KEY_ID}/credentials/generate`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${env.TURN_API_TOKEN}`,
+          "Content-Type": "application/json",
+        },
+        // TTL must OUTLIVE the session, not just connection setup: TURN
+        // allocations stay alive through periodic Refresh requests, and
+        // refreshes authenticate with this credential — when it expires,
+        // a relayed session dies within one allocation lifetime
+        // (~15-25 min at the old 15-min TTL; the auto-pause/rejoin
+        // machinery healed it, but as a mystery hiccup for exactly the
+        // players on the worst networks). Neither peer can renew
+        // mid-session: libdatachannel has no ICE restart, so renewal
+        // would mean a full make-before-break transport swap. 4 h
+        // covers any plausible sitting; the harvested-credential risk
+        // this lengthens is already bounded by per-IP mint rate limits
+        // (and an issuance budget, when added). Cloudflare's cap: 48 h.
+        // `wrangler secret put TURN_TTL` overrides (seconds, clamped to
+        // Cloudflare's 48 h cap) — for expiry testing with a tiny TTL;
+        // delete the secret to restore the default.
+        body: JSON.stringify({ ttl: turn_ttl(env) }),
+        signal,
+      });
+  // Visible in `npx wrangler tail` — the only way to confirm a TURN_TTL
+  // override actually took effect for a given mint (the credential
+  // itself never exposes its expiry to the game).
+  console.log(`turn creds minted, ttl=${turn_ttl(env)}s`);
+  if (!resp.ok) return [];
+  const data = await resp.json();
+  const s = data.iceServers;
+  if (!s || !s.urls) return [];
+  const urls = Array.isArray(s.urls) ? s.urls : [s.urls];
+  return urls.map((u) => ({
+    urls: u, username: s.username, credential: s.credential,
+  }));
 }
 
 // One cheap Limiter-DO round-trip per /ws request: it both counts and
