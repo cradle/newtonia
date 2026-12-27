@@ -235,6 +235,143 @@ function mint_response() {
   eq("a refused mint yields no TURN", ice.length, 0);
   eq("... without a second try", n, 1);
 }
+// ---- what the mint logs, and which answers get a second try ----
+// `wrangler tail` is how a burst gets read afterwards, so the lines must
+// say what happened: "minted" only for credentials actually read, a status
+// for a refusal, and a failed try for a 5xx or a body that stalls.
+async function logged(work) {
+  const log = console.log;
+  const lines = [];
+  console.log = (...a) => { lines.push(a.join(" ")); };
+  try { return { value: await work(), lines }; }
+  finally { console.log = log; }
+}
+const has = (lines, text) => lines.some((l) => l.includes(text));
+{
+  turn_budget_cache_reset();
+  const r = await logged(() => turn_ice_servers(
+      MINT_ENV, async () => mint_response(), LIMIT));
+  eq("a mint that is read logs minted", has(r.lines, "turn creds minted"), true);
+}
+{
+  // 4xx: the service refused us. One call, the status in the log, and no
+  // "minted" line.
+  turn_budget_cache_reset();
+  let n = 0;
+  const r = await logged(() => turn_ice_servers(
+      MINT_ENV, async () => { n++; return { ok: false, status: 401 }; }, LIMIT));
+  eq("a 401 yields no TURN", r.value.length, 0);
+  eq("... in one call", n, 1);
+  eq("... logged with its status", has(r.lines, "turn mint refused: http 401"), true);
+  eq("... and not logged as minted", has(r.lines, "turn creds minted"), false);
+}
+{
+  // 5xx: the service failed. That is worth the second try.
+  turn_budget_cache_reset();
+  let n = 0;
+  const flaky = async () =>
+      ++n === 1 ? { ok: false, status: 503 } : mint_response();
+  const r = await logged(() => turn_ice_servers(MINT_ENV, flaky, LIMIT));
+  eq("a 503 then an answer gets TURN", r.value.length, 2);
+  eq("... in two calls", n, 2);
+  eq("... the 503 logged as a failed try",
+     has(r.lines, "turn mint try 1 failed: http 503"), true);
+}
+{
+  turn_budget_cache_reset();
+  let n = 0;
+  const r = await logged(() => turn_ice_servers(
+      MINT_ENV, async () => { n++; return { ok: false, status: 502 }; }, LIMIT));
+  eq("two 502s yield no TURN", r.value.length, 0);
+  eq("... after two tries", n, 2);
+  eq("... and nothing logged as minted", has(r.lines, "turn creds minted"), false);
+}
+{
+  // Headers arrive, the body never does: a failed try, not a mint.
+  turn_budget_cache_reset();
+  let n = 0;
+  const stalled = async () => {
+    n++;
+    return { ok: true, status: 200, json: () => new Promise(() => {}) };
+  };
+  const r = await logged(() => turn_ice_servers(MINT_ENV, stalled, LIMIT));
+  eq("a mint whose body stalls yields no TURN", r.value.length, 0);
+  eq("... after two tries", n, 2);
+  eq("... logged as failed tries",
+     has(r.lines, `turn mint try 2 failed: no answer in ${LIMIT} ms`), true);
+  eq("... and never logged as minted", has(r.lines, "turn creds minted"), false);
+}
+{
+  turn_budget_cache_reset();
+  const r = await logged(() => turn_ice_servers(
+      MINT_ENV, async () => ({ ok: true, status: 200, json: async () => ({}) }),
+      LIMIT));
+  eq("an answer with no servers yields no TURN", r.value.length, 0);
+  eq("... and is not logged as minted", has(r.lines, "turn creds minted"), false);
+}
+{
+  turn_budget_cache_reset();
+  const r = await logged(() => turn_egress_month_bytes(
+      ENV, async () => ({ ok: false, status: 429 })));
+  eq("a refused budget reading reads null", r.value, null);
+  eq("... logged with its status",
+     has(r.lines, "turn budget reading refused: http 429"), true);
+}
+
+// ---- the whole path: the budget reading, then the mint ----
+// With the analytics secrets set, turn_ice_servers makes both calls, and
+// both go through the caller's fetcher and limit.
+const FULL_ENV = { ...ENV, TURN_API_TOKEN: "turntok" };
+const is_reading = (url) => url.includes("/graphql");
+{
+  // The worst case: the reading and both mint tries never answer. Three
+  // calls, three limits, then a room without TURN.
+  turn_budget_cache_reset();
+  const urls = [];
+  const dead = (url, opts) => { urls.push(url); return never([])(url, opts); };
+  const r = await quiet(() => timed(() => turn_ice_servers(FULL_ENV, dead, LIMIT)));
+  eq("nothing answering yields no TURN", r.value.length, 0);
+  eq("... one reading and two mint tries",
+     urls.length === 3 && is_reading(urls[0]) && !is_reading(urls[1]) &&
+     !is_reading(urls[2]), true);
+  eq("... inside three limits", r.ms >= 3 * LIMIT - 5 && r.ms < 1000, true);
+}
+{
+  // A hung reading does not cost the mint: the budget stays open.
+  turn_budget_cache_reset();
+  const urls = [];
+  const half = (url, opts) => {
+    urls.push(url);
+    return is_reading(url) ? never([])(url, opts) : mint_response();
+  };
+  const ice = await quiet(() => turn_ice_servers(FULL_ENV, half, LIMIT));
+  eq("a hung reading still mints", ice.length, 2);
+  eq("... in two calls", urls.length, 2);
+}
+{
+  // Over budget: the reading is the only call, and nothing is minted.
+  turn_budget_cache_reset();
+  const urls = [];
+  const over = async (url) => {
+    urls.push(url);
+    return is_reading(url) ? graphql_response([950e9]) : mint_response();
+  };
+  const r = await logged(() => turn_ice_servers(FULL_ENV, over, LIMIT));
+  eq("over budget mints nothing", r.value.length, 0);
+  eq("... and never calls the mint", urls.length === 1 && is_reading(urls[0]), true);
+  eq("... and says so", has(r.lines, "turn budget tripped"), true);
+}
+{
+  turn_budget_cache_reset();
+  const urls = [];
+  const under = async (url) => {
+    urls.push(url);
+    return is_reading(url) ? graphql_response([100e9]) : mint_response();
+  };
+  const ice = await quiet(() => turn_ice_servers(FULL_ENV, under, LIMIT));
+  eq("under budget mints", ice.length, 2);
+  eq("... after one reading and one mint", urls.length, 2);
+}
 {
   eq("TURN_OFF mints nothing and calls nothing",
      (await turn_ice_servers({ ...MINT_ENV, TURN_OFF: "1" },

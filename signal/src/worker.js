@@ -328,7 +328,12 @@ export async function turn_egress_month_bytes(
         body: JSON.stringify({ query }),
         signal,
       });
-      if (!resp.ok) return null;
+      if (!resp.ok) {
+        // An answer that is a refusal: logged with its status, so a tail
+        // shows it apart from a call that did not answer.
+        console.log(`turn budget reading refused: http ${resp.status}`);
+        return null;
+      }
       const data = await resp.json();
       const accounts = data && data.data && data.data.viewer &&
                        data.data.viewer.accounts;
@@ -404,14 +409,16 @@ export async function turn_ice_servers(
   if (!env.TURN_KEY_ID || !env.TURN_API_TOKEN) return [];
   // Automatic monthly budget (see turn_budget_ok above): past the cap the
   // free account must not mint. Same STUN-only degradation as TURN_OFF.
-  if (!(await turn_budget_ok(env))) {
+  if (!(await turn_budget_ok(env, fetcher, Date.now(), timeout_ms))) {
     console.log("turn budget tripped — minting paused (STUN-only)");
     return [];
   }
   // A try that fails or runs past its limit gets one more: the hangs seen
   // in production were single calls, with the next one answering in a
-  // second (see TURN_UPSTREAM_TIMEOUT_MS). After that the room opens
-  // without TURN for this connection.
+  // second (see TURN_UPSTREAM_TIMEOUT_MS). A 5xx answer counts as a failed
+  // try (turn_mint_once throws on it); a 4xx is the service refusing us and
+  // gets no second try. After that the room opens without TURN for this
+  // connection.
   for (let attempt = 1; attempt <= TURN_MINT_TRIES; attempt++) {
     try {
       return await within_ms(timeout_ms,
@@ -451,14 +458,27 @@ async function turn_mint_once(env, fetcher, signal) {
         body: JSON.stringify({ ttl: turn_ttl(env) }),
         signal,
       });
+  // A server-side failure (502/503/504 ...) is worth the second try; the
+  // caller logs it as a failed try with this status.
+  if (resp.status >= 500) throw new Error(`http ${resp.status}`);
+  if (!resp.ok) {
+    // 4xx: our key, token or request was refused. Asking again changes
+    // nothing, so this is the answer.
+    console.log(`turn mint refused: http ${resp.status}`);
+    return [];
+  }
+  const data = await resp.json();
+  const s = data && data.iceServers;
+  if (!s || !s.urls) {
+    console.log("turn mint answer held no servers");
+    return [];
+  }
   // Visible in `npx wrangler tail` — the only way to confirm a TURN_TTL
   // override actually took effect for a given mint (the credential
-  // itself never exposes its expiry to the game).
+  // itself never exposes its expiry to the game). Logged only once the
+  // whole answer has been read: a body that stalls after its headers is a
+  // failed try, not a mint.
   console.log(`turn creds minted, ttl=${turn_ttl(env)}s`);
-  if (!resp.ok) return [];
-  const data = await resp.json();
-  const s = data.iceServers;
-  if (!s || !s.urls) return [];
   const urls = Array.isArray(s.urls) ? s.urls : [s.urls];
   return urls.map((u) => ({
     urls: u, username: s.username, credential: s.credential,

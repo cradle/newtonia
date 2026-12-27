@@ -259,8 +259,16 @@ rolls over. Log line on `wrangler tail`: `turn budget tripped`.
 Neither Cloudflare call on the way to credentials may hold a room up: the
 budget reading and the mint each get 2.5 s (`TURN_UPSTREAM_TIMEOUT_MS`), the
 mint a second try. Past that the reading keeps its last verdict and the mint
-yields no TURN, so the room opens STUN-only for that connection. Log lines:
-`turn budget reading failed: ...`, `turn mint try N failed: ...`.
+yields no TURN, so the room opens STUN-only for that connection. A 5xx from
+the mint counts as a failed try and gets the second one; a 4xx is a refusal
+and does not. Log lines: `turn budget reading failed: ...` (no answer),
+`turn budget reading refused: http N`, `turn mint try N failed: ...` (no
+answer, or a 5xx), `turn mint refused: http N` (4xx), `turn mint answer held
+no servers`. `turn creds minted` is logged only once the credentials have
+been read. Known limit: a relay-only host (`ro=1`) whose room opens without
+TURN can pair with nobody for that room's life, as under `TURN_OFF` or a
+tripped budget; if `turn mint try 2 failed` ever shows for such a host, it
+has to host again.
 
 Setup (without these the budget can't be measured and minting stays open —
 it is a cost cap, not an auth gate; the per-IP mint limits still apply):
