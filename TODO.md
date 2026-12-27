@@ -41,6 +41,27 @@ Emulator, then opt in under Play Console > Test and release > Advanced
 settings > Form factors > Google Play Games on PC, which starts Google's
 PC review. Possible later polish: mouse-wheel zoom.
 
+## Manual invite codes on a touch screen: no way to paste or copy (post-release)
+
+**Problem.** When the room server gives a host no room, the game falls back
+to the manual codes (`NetLobby::fall_back_to_manual`). Those screens are
+written for a keyboard: `V - PASTE THEIR REPLY`, `C - COPY THE INVITE
+AGAIN`, `V - PASTE THE INVITE CODE`, `C - COPY THE REPLY AGAIN`. Paste runs
+only from the `v` key and the pad's paste button (`start_paste`), copy again
+only from `c`, and `NetLobby::touch_tap` has nothing for `HostWaitAnswer`,
+`JoinWaitOffer` or the manual `WaitConnect` ("waiting screens have nothing
+to tap"). So on a phone a host who lands there can go no further: there is
+no C or V to press (Glenn, Android, 2026-12-27, while the production room
+server was not answering hosts).
+
+**To decide and do.** Either give those three screens tap bands on touch
+(PASTE and COPY AGAIN, plus the share sheet for the invite, the way the room
+code screen has `kShareBand`), or leave the manual codes out on touch and
+show COULD NOT REACH THE ROOM SERVER with a retry, as a build with
+`NEWTONIA_NO_MANUAL_CODES` does. The web build on a phone has the same
+screens. Whichever it is, the drawn lines must name what the player can
+actually press.
+
 ## Android cloud saves for old Play Games profiles: server saves (deferred)
 
 **Problem.** A Play Games profile for Newtonia made before Saved Games was
