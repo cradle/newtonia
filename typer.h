@@ -55,6 +55,12 @@ public:
   // neighbours in a hint are spaces, which the ring's overhang fills.
   // Another CONTROL byte, so like the tick a peer name can never carry one.
   static const char BUTTON_MARK = '\x06';
+  // A pad button label ready to go into a hint line: a face button (one
+  // letter, or a PlayStation shape) gets BUTTON_MARK in front, so it draws
+  // circled like the physical button; a word (LB, START, VIEW BUTTON) and
+  // the unbound marker come back unchanged. Every hint that names a pad
+  // button goes through this, so no screen spells a bare "B".
+  static std::string button_text(const char *label);
   static const int original_window_width, original_window_height;
   static float scaled_window_width, scaled_window_height;
   static int window_width, window_height;

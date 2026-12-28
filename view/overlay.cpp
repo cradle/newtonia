@@ -233,8 +233,8 @@ void Overlay::replay_hud(const GLGame *glgame) {
       // secondary position, which is the same B on every layout that
       // hasn't split them) leaves.
       snprintf(text, sizeof(text), "%s PAUSE   %s MENU",
-               pad_action_label_any(PAD_ACT_PAUSE),
-               pad_action_label_any(PAD_ACT_SECONDARY));
+               Typer::button_text(pad_action_label_any(PAD_ACT_PAUSE)).c_str(),
+               Typer::button_text(pad_action_label_any(PAD_ACT_SECONDARY)).c_str());
     } else {
       const GeneralKeys &gk = g_prefs.general_keys;
       snprintf(text, sizeof(text), "%c PAUSE   %c/%c SPEED   ESC MENU",
@@ -1522,9 +1522,8 @@ void Overlay::board_prompt(const GLGame *glgame) {
     if (touch) {
       cancel = "LEAVE TO CANCEL";
     } else if (has_ctrl) {
-      const char *b = pad_action_label_any(PAD_ACT_BACK);
-      cancel = (pad_label_is_face(b) ? std::string(1, Typer::BUTTON_MARK)
-                                     : std::string()) + b + " TO CANCEL";
+      cancel = Typer::button_text(pad_action_label_any(PAD_ACT_BACK)) +
+               " TO CANCEL";
     }
     Typer::draw_centered(0, -40, cancel.c_str(), 11);
     return;
@@ -1656,7 +1655,7 @@ void Overlay::title_text(const GLGame *glgame, const GLShip *glship) {
           // whichever the free pad's layout binds.
           snprintf(join_hint, sizeof(join_hint),
                    "player %d press %s to join", next_seat,
-                   pad_action_label_any(pad_action_or(PAD_NONE, PAD_ACT_PAUSE, PAD_ACT_FIRE)));
+                   Typer::button_text(pad_action_label_any(pad_action_or(PAD_NONE, PAD_ACT_PAUSE, PAD_ACT_FIRE))).c_str());
           Typer::draw_centered(0, top_y, join_hint, 8 * hud_grow(glgame));
         }
 #ifndef _GAMING_XBOX
@@ -1763,7 +1762,8 @@ void Overlay::title_text(const GLGame *glgame, const GLShip *glship) {
       if(strcmp(bl, "LB") == 0)
         snprintf(hint, sizeof(hint), "boost with left bumper");
       else
-        snprintf(hint, sizeof(hint), "boost with %s", bl);
+        snprintf(hint, sizeof(hint), "boost with %s",
+                 Typer::button_text(bl).c_str());
     } else {
       int bk = glship->boost_key.primary();
       if(keyboard_seen() && bk >= 33 && bk <= 126)
@@ -1783,7 +1783,7 @@ void Overlay::title_text(const GLGame *glgame, const GLShip *glship) {
     // Start resumes directly; Confirm answers the RESUME row every pause
     // opens on — name whichever this seat's layout binds.
     snprintf(pad_unpause, sizeof(pad_unpause), "press %s to resume",
-             glship->pad_hint(pad_action_or(glship->controller_id(), PAD_ACT_START, PAD_ACT_CONFIRM)));
+             Typer::button_text(glship->pad_hint(pad_action_or(glship->controller_id(), PAD_ACT_START, PAD_ACT_CONFIRM))).c_str());
     const char* unpause = glship->awaiting_pad()   ? "reconnect controller to resume"
                         : glship->has_controller() ? pad_unpause
                                                    : "press p to resume";

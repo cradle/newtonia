@@ -1329,7 +1329,7 @@ void Menu::draw() {
           // Start dismisses it, and so does Confirm — name whichever the
           // layout binds (pad_action_or).
           snprintf(pad_prompt, sizeof(pad_prompt), "press %s",
-                   pad_action_label_any(pad_action_or(PAD_NONE, PAD_ACT_START, PAD_ACT_CONFIRM)));
+                   Typer::button_text(pad_action_label_any(pad_action_or(PAD_NONE, PAD_ACT_START, PAD_ACT_CONFIRM))).c_str());
           Typer::draw_centered(0, title_bot - gap, has_ctrl ? pad_prompt : "press enter", sz);
         }
       }
@@ -1396,15 +1396,13 @@ void Menu::draw() {
 #if defined(_GAMING_XBOX) || defined(NEWTONIA_GDK_CONSOLE)
           if (!keyboard_seen()) has_ctrl = true;
 #endif
-          // A face button is circled like the physical one (the mark
-          // takes no column: Typer::BUTTON_MARK).
-          const char *back =
-              has_ctrl ? pad_action_label_any(PAD_ACT_BACK) : "esc";
-          const char mark[2] = {
-              has_ctrl && pad_label_is_face(back) ? Typer::BUTTON_MARK : '\0',
-              '\0'};
-          snprintf(note, sizeof(note), "%s - %s%s to play offline",
-                   CloudSync::save_hold_notice(), mark, back);
+          // A face button is circled like the physical one
+          // (Typer::button_text).
+          const std::string back =
+              has_ctrl ? Typer::button_text(pad_action_label_any(PAD_ACT_BACK))
+                       : std::string("esc");
+          snprintf(note, sizeof(note), "%s - %s to play offline",
+                   CloudSync::save_hold_notice(), back.c_str());
         }
         Typer::draw_centered(0, row_y - h - (gap - 2 * nsz) / 2.0f, note, nsz);
       } else if (new_player_)

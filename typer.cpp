@@ -196,6 +196,12 @@ void Typer::draw_centered_verified(float x, float y, const char *text,
          y, suffix, size, time);
 }
 
+std::string Typer::button_text(const char *label) {
+  if (!label) return std::string();
+  if (pad_label_is_face(label)) return std::string(1, BUTTON_MARK) + label;
+  return label;
+}
+
 void Typer::draw(float x, float y, const char * text, float size, int time) {
   if (!meshes_initialized) init_meshes();
   // Inline buttons: draw the line with each marked character blanked (so
