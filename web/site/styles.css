@@ -400,6 +400,15 @@ kbd {
   border-top: 1px solid var(--line);
 }
 .footer p { margin: 0.2rem 0; }
+.footer .footer-links {
+  margin-top: 1rem;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.4rem 1.6rem;
+}
+.footer-links a { color: var(--muted); text-decoration: underline; text-underline-offset: 0.2em; }
+.footer-links a:hover, .footer-links a:focus-visible { color: var(--acc-bright); }
 
 @media (max-width: 560px) {
   .nav-links { gap: 0.9rem; }
