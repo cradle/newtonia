@@ -549,9 +549,7 @@ bool Tutorial::touch_tap(GLGame &g, float nx, float ny) {
 // card draws it (Typer::BUTTON_MARK); a word (LB, START, LEFT STICK)
 // stays plain text, as it does there.
 static std::string pad_label(const GLShip *gs, PadAction a) {
-  const char *s = gs->pad_hint(a);
-  if (pad_label_is_face(s)) return std::string(1, Typer::BUTTON_MARK) + s;
-  return s;
+  return Typer::button_text(gs->pad_hint(a));
 }
 
 std::string Tutorial::label(const GLGame &g, int action) const {

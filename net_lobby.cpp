@@ -4724,13 +4724,13 @@ void NetLobby::draw() {
           char keys[96];
           if (floating_kb_available_)
             snprintf(keys, sizeof(keys), "%s - PASTE   %s - KEYBOARD",
-                     pad_action_label_any(PAD_ACT_PASTE),
-                     pad_action_label_any(PAD_ACT_KEYBOARD));
+                     Typer::button_text(pad_action_label_any(PAD_ACT_PASTE)).c_str(),
+                     Typer::button_text(pad_action_label_any(PAD_ACT_KEYBOARD)).c_str());
           else
             snprintf(keys, sizeof(keys), "%s - TYPE   %s - DELETE   %s - PASTE",
-                     pad_action_label_any(PAD_ACT_CONFIRM),
-                     pad_action_label_any(PAD_ACT_BACK),
-                     pad_action_label_any(PAD_ACT_PASTE));
+                     Typer::button_text(pad_action_label_any(PAD_ACT_CONFIRM)).c_str(),
+                     Typer::button_text(pad_action_label_any(PAD_ACT_BACK)).c_str(),
+                     Typer::button_text(pad_action_label_any(PAD_ACT_PASTE)).c_str());
           Typer::draw_centered(0, -48, keys, sz);
         }
         if (grid) {
@@ -4779,7 +4779,7 @@ void NetLobby::draw() {
             char join[64];
             snprintf(join, sizeof(join), "UP/DOWN AND %s TO JOIN",
                      controller_seen_
-                         ? pad_action_label_any(PAD_ACT_CONFIRM)
+                         ? Typer::button_text(pad_action_label_any(PAD_ACT_CONFIRM)).c_str()
                          : "ENTER");
             Typer::draw_centered(0, -174.0f - (float)show * 46.0f, join, 10);
           }
@@ -4952,9 +4952,9 @@ void NetLobby::draw() {
       if (is_touch_mode()) {
         lines.push_back(sign_in ? "TAP TO SIGN IN" : "TAP TO TRY AGAIN");
       } else {
-        lines.push_back(std::string(controller_seen_
-                                        ? pad_action_label_any(PAD_ACT_CONFIRM)
-                                        : "ENTER") +
+        lines.push_back((controller_seen_
+                             ? Typer::button_text(pad_action_label_any(PAD_ACT_CONFIRM))
+                             : std::string("ENTER")) +
                         (sign_in ? " - SIGN IN" : " - TRY AGAIN"));
       }
       break;
