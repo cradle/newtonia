@@ -1019,6 +1019,27 @@ helpers the account for a seat the host only relayed. Hook
 and the two profile drivers check it (log lines `platform names shown for
 seats:` and `board: row N named by the platform:`).
 
+**A platform may hold back other platforms' names and badges on its own
+devices** (2026-12-28). Two more display questions on the policy seam, both
+answered "as always" by the default backend, so no other build changes.
+`net_peer_name_shown(platform, name)` is asked before a player's own name
+draws (a peer's attested name through the helpers in `net_identity.cpp`,
+a leaderboard row's in `Menu::board_row_name`, and so a watched run's
+too): a console's rules can count another network's player names as text
+it must check before its own players read it, and its backend then answers
+from its platform's text filter, false while the check is out and for a
+name the check refused. A row that hears false draws its role label
+(`PLAYER 2`, `PLAYER` on the leaderboard), as a nameless player always
+has, and asks again on the next frame. `net_platform_badge(platform)` is
+the label that DRAWS beside a player (`net_platform_label` stays the one
+for logs): a backend answers "" for the platforms it does not name on its
+devices and its own label for its own players, whom it still has to mark.
+Display only: identities, the wire, bans and the anonymous-players rule
+never see either answer, and the platform's own name for one of its
+players (above) is not asked about. Hook
+`NEWTONIA_NET_TEST_FOREIGN_PLAYERS=hide|filter`;
+`test/unit/foreign_names_test.cpp`.
+
 **The rejoin door holds a newcomer until the room has checked them
 (2026-10-31, fork NETPLAY_XBOX.md 7e).** The door used to seat a
 newcomer the moment the handshake finished and let the checks run after,

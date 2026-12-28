@@ -223,4 +223,43 @@ std::string net_local_platform_name() {
   return test_platform_names() ? std::string("LOCAL TAG") : std::string();
 }
 
+// Test hook, inert without the env var: NEWTONIA_NET_TEST_FOREIGN_PLAYERS
+// answers the two display questions the way a console backend may for
+// players of every platform but this build's own. "hide" shows none of
+// their names; "filter" shows a name only once it has been asked about
+// FILTER_ASKS times (a check that is still out) and never one containing
+// "BAD" (a check that refused it); both draw no badge for their platforms.
+// test/unit/platform_name_test.cpp drives it. Cached like the others.
+static int test_foreign_mode() {
+  static int mode = -1;
+  if (mode < 0) {
+    const char *e = std::getenv("NEWTONIA_NET_TEST_FOREIGN_PLAYERS");
+    mode = !e || !e[0] || e[0] == '0' ? 0
+           : std::strcmp(e, "filter") == 0 ? 2 : 1;
+  }
+  return mode;
+}
+
+static bool test_foreign(uint8_t platform) {
+  static const uint8_t own = net_local_identity().platform;
+  return platform != own;
+}
+
+bool net_peer_name_shown(uint8_t platform, const std::string &name) {
+  const int mode = test_foreign_mode();
+  if (mode == 0 || !test_foreign(platform)) return true;
+  if (mode == 1) return false;
+  if (name.find("BAD") != std::string::npos) return false;
+  static const int FILTER_ASKS = 3;
+  static std::map<std::string, int> asked;
+  int &n = asked[name];
+  if (n < FILTER_ASKS) n++;
+  return n >= FILTER_ASKS;
+}
+
+const char *net_platform_badge(uint8_t platform) {
+  if (test_foreign_mode() != 0 && test_foreign(platform)) return "";
+  return net_platform_label(platform);
+}
+
 #endif  // NEWTONIA_NET_POLICY_BACKEND

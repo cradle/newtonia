@@ -1511,8 +1511,21 @@ void Overlay::board_prompt(const GLGame *glgame) {
     else          snprintf(line, sizeof(line), "UPLOADING");
     Typer::draw_centered(0, 20, line, 18);
     // No keyboard Esc on touch: label the exit band's cancel affordance.
-    Typer::draw_centered(0, -40, touch ? "LEAVE TO CANCEL" : "ESC TO CANCEL",
-                         11);
+    // A pad names its own back button (a console has no Esc to offer),
+    // circled like the physical button where it is a face button.
+    bool has_ctrl = pad_count() > 0;
+#if defined(_GAMING_XBOX) || defined(NEWTONIA_GDK_CONSOLE)
+    if (!keyboard_seen()) has_ctrl = true;
+#endif
+    std::string cancel = "ESC TO CANCEL";
+    if (touch) {
+      cancel = "LEAVE TO CANCEL";
+    } else if (has_ctrl) {
+      const char *b = pad_action_label_any(PAD_ACT_BACK);
+      cancel = (pad_label_is_face(b) ? std::string(1, Typer::BUTTON_MARK)
+                                     : std::string()) + b + " TO CANCEL";
+    }
+    Typer::draw_centered(0, -40, cancel.c_str(), 11);
     return;
   }
   // Terminal phases (and the check, which can be left like them): a status

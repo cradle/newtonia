@@ -160,4 +160,31 @@ std::string net_peer_platform_name(const NetIdentity &who);
 // net_local_identity() (the wire's name) is unchanged by it. "" = none.
 std::string net_local_platform_name();
 
+// May this device draw `name`, the name a player of `platform` goes by on
+// that platform: a peer's attested name, a leaderboard row's, a recorded
+// run's? A platform's rules can count another network's player names as
+// text it has to check before its own players see it, and a console
+// backend then answers from its platform's text filter (the Xbox fork asks
+// its string verification service). False draws that row's role label
+// ("PLAYER 2", "PLAYER" on the leaderboard), exactly as a nameless player
+// has always drawn, and false is also the answer while a check is still
+// out: the caller asks again on the next frame.
+// `name` is the string that would be drawn, already through
+// net_sanitize_name. Display only: the identity, the wire, bans and the
+// anonymous-players rule never see the answer, and the platform's own name
+// for one of its players (net_peer_platform_name above) is not asked about.
+// Same hot-path rule as the calls above: per row, per frame, answered from
+// a cache, the check itself started out of band. The default backend
+// answers true.
+bool net_peer_name_shown(uint8_t platform, const std::string &name);
+
+// The badge this device draws beside a player for their platform: the
+// label (net_identity.h net_platform_label), or "" for none. A platform
+// may not want other platforms named on its own devices while still
+// requiring its own players to be marked; its backend then answers its own
+// label for its own tag and "" for the rest, and those rows draw the name
+// alone. Logs keep net_platform_label. A string literal, never freed. The
+// default backend answers net_platform_label(platform).
+const char *net_platform_badge(uint8_t platform);
+
 #endif /* NET_POLICY_H */

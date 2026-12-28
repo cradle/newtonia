@@ -392,7 +392,12 @@ std::string shown_name(const NetIdentity &id, NetIdentityCtx ctx) {
     const std::string name = net_sanitize_name(net_peer_platform_name(id));
     if (!name.empty()) return name;
   }
-  if (render_field(id.name_trust, ctx) && !id.name.empty()) return id.name;
+  // The peer's own name, unless this device's platform holds it back
+  // (net_policy.h net_peer_name_shown: another network's name that its
+  // text filter refused, or has not answered about yet).
+  if (render_field(id.name_trust, ctx) && !id.name.empty() &&
+      net_peer_name_shown(id.platform, id.name))
+    return id.name;
   return std::string();
 }
 }  // namespace
@@ -402,7 +407,7 @@ std::string net_identity_badge(const NetIdentity &id, NetIdentityCtx ctx) {
   const std::string name = shown_name(id, ctx);
   if (!show_plat && name.empty()) return "";  // nothing renderable: no badge
   return compose_badge(name,
-                       show_plat ? net_platform_label(id.platform) : "");
+                       show_plat ? net_platform_badge(id.platform) : "");
 }
 
 std::string net_identity_badge_or(const NetIdentity &id,
@@ -414,7 +419,7 @@ std::string net_identity_badge_or(const NetIdentity &id,
   // no placeholder — the pre-badge UI stays exact.
   if (!show_plat && name.empty()) return "";
   return compose_badge(name.empty() ? std::string(fallback_name) : name,
-                       show_plat ? net_platform_label(id.platform) : "");
+                       show_plat ? net_platform_badge(id.platform) : "");
 }
 
 std::string net_local_identity_badge(const char *fallback_name) {
@@ -427,7 +432,7 @@ std::string net_local_identity_badge(const char *fallback_name) {
   std::string name = id.name;
   if (name.empty()) name = net_sanitize_name(net_local_platform_name());
   return compose_badge(name.empty() ? std::string(fallback_name) : name,
-                       net_platform_label(id.platform));
+                       net_platform_badge(id.platform));
 }
 
 std::string net_identity_name_or(const NetIdentity &id, const char *fallback,

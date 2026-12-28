@@ -307,6 +307,22 @@ attested keeps the role label, the stored identity is not written, and the
 local badge takes the platform's name for this device's player. Runs in
 `linux.yml`.
 
+### Other platforms' names and badges unit test (no SDL needed)
+
+```sh
+g++ -std=c++11 -Wall -I. test/unit/foreign_names_test.cpp net_identity.cpp net_policy.cpp -o /tmp/foreign_names_test && /tmp/foreign_names_test hide && /tmp/foreign_names_test filter && /tmp/foreign_names_test off
+```
+
+The two display questions a platform backend may answer for players of
+other platforms (`net_policy.h` `net_peer_name_shown` and
+`net_platform_badge`, through the default backend's
+`NEWTONIA_NET_TEST_FOREIGN_PLAYERS` hook, with the build standing in for a
+console by `NEWTONIA_NET_TEST_PLATFORM=6`): no badge for another platform
+while this one keeps its own; a held-back name draws the role label on
+every helper; under `filter` a name appears once its check has answered and
+a refused one never does; `off` draws what every build always drew; and
+the stored identity is not written either way. Runs in `linux.yml`.
+
 ### Room members message unit test (no SDL needed)
 
 ```sh
