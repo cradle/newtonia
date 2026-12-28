@@ -35,6 +35,13 @@ static void expect(const std::string &got, const char *want, const char *what) {
   failures++;
 }
 
+static void expect_tick(const NetIdentity &id, bool want, const char *what) {
+  if (net_identity_verified(id, NET_ID_ONLINE) == want) return;
+  std::printf("FAIL %s: verified tick %s, want %s\n", what,
+              want ? "missing" : "drawn", want ? "drawn" : "none");
+  failures++;
+}
+
 static NetIdentity player(uint8_t platform, const char *name) {
   NetIdentity id;
   id.platform = platform;
@@ -66,6 +73,10 @@ int main(int argc, char **argv) {
     expect(net_identity_badge_or(nameless, "PLAYER 4", NET_ID_ONLINE),
            "PLAYER 4 - IOS", "off nameless badge");
     expect(net_platform_badge(NET_PLATFORM_WEB), "WEB", "off label");
+    // The tick is where it always was: on any row with an attested field.
+    expect_tick(steam, true, "off: named row ticks");
+    expect_tick(nameless, true, "off: badge-only row ticks");
+    expect_tick(NetIdentity(), false, "off: nothing attested, no tick");
   } else {
     // Another platform is never named by its badge; this one still is.
     expect(net_platform_badge(NET_PLATFORM_STEAM), "", "foreign badge");
@@ -81,6 +92,11 @@ int main(int argc, char **argv) {
            "foreign nameless badge");
     // The log label is not the drawn one.
     expect(net_platform_label(NET_PLATFORM_STEAM), "STEAM", "log label");
+    // The verified tick vouches for what the row draws. This platform's
+    // own row draws its attested badge and keeps the tick; a row left with
+    // the role label alone has nothing attested on it and gets none.
+    expect_tick(own, true, "own row keeps its tick");
+    expect_tick(nameless, false, "role label alone: no tick");
   }
 
   if (std::strcmp(mode, "hide") == 0) {
@@ -90,6 +106,7 @@ int main(int argc, char **argv) {
     expect(net_identity_badge_or(steam, "PLAYER 2", NET_ID_ONLINE), "PLAYER 2",
            "hidden name, no badge");
     expect(net_identity_badge(steam, NET_ID_ONLINE), "", "hidden: no badge");
+    expect_tick(steam, false, "hidden name: no tick on the role label");
   }
 
   if (std::strcmp(mode, "filter") == 0) {
@@ -104,10 +121,22 @@ int main(int argc, char **argv) {
     expect(net_identity_badge_or(steam, "PLAYER 2", NET_ID_ONLINE), "GLENN",
            "name alone, no badge");
     expect(net_identity_badge(steam, NET_ID_ONLINE), "GLENN", "badge is the name");
-    // A name the check refused never draws, however often it is asked.
+    expect_tick(steam, true, "shown attested name ticks");
+    // A name the check refused never draws, however often it is asked, and
+    // its row never ticks.
     for (int i = 0; i < 6; i++)
       expect(net_identity_name_or(rude, "PLAYER 3", NET_ID_ONLINE), "PLAYER 3",
              "refused name");
+    expect_tick(rude, false, "refused name: no tick");
+    // The tick arrives with the name, not before it: while the check is
+    // out the row is the role label alone.
+    NetIdentity late = player(NET_PLATFORM_WEB, "LATE");
+    expect_tick(late, false, "check still out: no tick");
+    expect(net_identity_badge_or(late, "PLAYER 4", NET_ID_ONLINE), "PLAYER 4",
+           "check still out: role label");
+    expect_tick(late, true, "check answered: tick");
+    expect(net_identity_badge_or(late, "PLAYER 4", NET_ID_ONLINE), "LATE",
+           "check answered: name");
     // The same answers reach a caller that asks the seam directly (the
     // leaderboard's rows).
     if (!net_peer_name_shown(NET_PLATFORM_STEAM, "GLENN") ||

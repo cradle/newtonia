@@ -1034,6 +1034,10 @@ has, and asks again on the next frame. `net_platform_badge(platform)` is
 the label that DRAWS beside a player (`net_platform_label` stays the one
 for logs): a backend answers "" for the platforms it does not name on its
 devices and its own label for its own players, whom it still has to mark.
+The verified tick follows what is drawn (`net_identity_verified`): it
+shows when an attested name shows or an attested platform's badge is
+drawn, so a row left with the role label alone carries no tick, in the
+HUD and the lobby as on the leaderboard.
 Display only: identities, the wire, bans and the anonymous-players rule
 never see either answer, and the platform's own name for one of its
 players (above) is not asked about. Hook

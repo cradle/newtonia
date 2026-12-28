@@ -229,7 +229,7 @@ std::string net_local_platform_name() {
 // their names; "filter" shows a name only once it has been asked about
 // FILTER_ASKS times (a check that is still out) and never one containing
 // "BAD" (a check that refused it); both draw no badge for their platforms.
-// test/unit/platform_name_test.cpp drives it. Cached like the others.
+// test/unit/foreign_names_test.cpp drives it. Cached like the others.
 static int test_foreign_mode() {
   static int mode = -1;
   if (mode < 0) {

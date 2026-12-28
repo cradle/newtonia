@@ -443,7 +443,15 @@ std::string net_identity_name_or(const NetIdentity &id, const char *fallback,
 
 bool net_identity_verified(const NetIdentity &id, NetIdentityCtx ctx) {
   (void)ctx;  // an offline session has nothing attested; see net_identity.h
-  return id.attested();
+  // The tick vouches for what the row DRAWS: an attested name that shows
+  // (asked as an online session, where only an attested name renders), or
+  // an attested platform whose badge is drawn. A row left with the role
+  // label alone, because this device's platform holds the name back and
+  // draws no badge for that platform (net_policy.h), carries no tick:
+  // "PLAYER 2" is ours and nothing on that row is the worker's word.
+  if (!shown_name(id, NET_ID_ONLINE).empty()) return true;
+  return id.platform_trust == NET_TRUST_ATTESTED &&
+         net_platform_badge(id.platform)[0] != '\0';
 }
 
 bool net_identity_anonymous(const NetIdentity &id) {

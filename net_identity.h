@@ -240,7 +240,11 @@ std::string net_identity_name_or(const NetIdentity &id, const char *fallback,
                                  NetIdentityCtx ctx);
 
 // True when a badge for this identity should carry the verified tick: some
-// field is worker-ATTESTED. The one rule for every badge site, so the HUD and
+// field that the row DRAWS is worker-ATTESTED (an attested name that shows,
+// or an attested platform whose badge is drawn). A row that draws neither,
+// because this device's platform holds the name back and draws no badge for
+// that platform (net_policy.h), is the role label alone and carries no tick.
+// The one rule for every badge site, so the HUD and
 // the lobby can't drift apart. An OFFLINE (LAN / manual) session never ticks
 // — its rendered fields are claims, which is the whole distinction the tick
 // exists to draw — and that falls out of attestation being impossible there
