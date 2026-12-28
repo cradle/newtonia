@@ -220,9 +220,26 @@ std::string net_identity_badge(const NetIdentity &id, NetIdentityCtx ctx);
 // fallback instead of a name-less badge: "PLAYER 1 - DESKTOP" (pass
 // "PLAYER 1" when the peer is the host, "PLAYER 2" when it's the client).
 // Still "" when nothing renders (legacy peer, or an online unattested peer).
+//
+// `verified`, when given, is whether the row should carry the verified tick:
+// some field that this call DRAWS is worker-ATTESTED (an attested name that
+// shows, or an attested platform whose badge is drawn). It comes from the
+// same lookup as the text, so the two cannot disagree within a frame; there
+// is deliberately no separate "is it verified" question to ask afterwards.
+// A row that draws neither, because this device's platform holds the name
+// back and draws no badge for that platform (net_policy.h), is the role
+// label alone and carries no tick. The one rule for every badge site, so
+// the HUD and the lobby can't drift apart. An OFFLINE (LAN / manual) session
+// never ticks — its rendered fields are claims, which is the whole
+// distinction the tick exists to draw — and that falls out of attestation
+// being impossible there rather than being a second rule. Note the tick
+// marks the ROW, not a field: Game Center attests the account but not the
+// alias, so an iOS peer renders "PLAYER 2 - IOS" with a tick vouching for
+// the platform badge, the role label being ours and never a claim.
 std::string net_identity_badge_or(const NetIdentity &id,
                                   const char *fallback_name,
-                                  NetIdentityCtx ctx);
+                                  NetIdentityCtx ctx,
+                                  bool *verified = nullptr);
 
 // The LOCAL player's own badge ("GLENN - STEAM"), for self-display — the HUD
 // row above the peer badge. Deliberately NOT trust-gated: net_local_identity()
@@ -238,17 +255,6 @@ std::string net_local_identity_badge(const char *fallback_name);
 // DISCONNECTED"), so the DISCONNECTED and RECONNECTED texts can't drift.
 std::string net_identity_name_or(const NetIdentity &id, const char *fallback,
                                  NetIdentityCtx ctx);
-
-// True when a badge for this identity should carry the verified tick: some
-// field is worker-ATTESTED. The one rule for every badge site, so the HUD and
-// the lobby can't drift apart. An OFFLINE (LAN / manual) session never ticks
-// — its rendered fields are claims, which is the whole distinction the tick
-// exists to draw — and that falls out of attestation being impossible there
-// rather than being a second rule. Note the tick marks the ROW, not a field:
-// Game Center attests the account but not the alias, so an iOS peer renders
-// "PLAYER 2 - IOS" with a tick vouching for the platform badge, the role
-// label being ours and never a claim.
-bool net_identity_verified(const NetIdentity &id, NetIdentityCtx ctx);
 
 // ANONYMOUS: nobody vouched for who this is. True unless the signalling
 // worker attested the NAME itself — a merely CLAIMED name is a self-report

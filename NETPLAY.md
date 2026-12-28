@@ -719,7 +719,7 @@ lobby (`attested_peer_`, threaded into `GLGame` via `net_set_worker_session` +
    positive one. `Typer::VERIFIED_TICK` is a checkmark in the Typer set,
    drawn by `Typer::draw_centered_verified` after the badge on both badge
    sites (the HUD peer row in `Overlay::net_badges`, lobby `HOSTED BY`),
-   gated by `net_identity_verified()` so the rule lives in one place.
+   set by `net_identity_badge_or()` beside the text, so the rule lives in one place.
    (`net_badges` also draws the LOCAL player's own badge one row above the
    peer's — `net_local_identity_badge()`, trust-free by design since it
    never crossed a wire — with no tick: the worker attests each side to the
@@ -1018,6 +1018,33 @@ helpers the account for a seat the host only relayed. Hook
 `NEWTONIA_NET_TEST_PLATFORM_NAMES=1`; `test/unit/platform_name_test.cpp`
 and the two profile drivers check it (log lines `platform names shown for
 seats:` and `board: row N named by the platform:`).
+
+**A platform may hold back other platforms' names and badges on its own
+devices** (2026-12-28). Two more display questions on the policy seam, both
+answered "as always" by the default backend, so no other build changes.
+`net_peer_name_shown(platform, name)` is asked before a player's own name
+draws (a peer's attested name through the helpers in `net_identity.cpp`,
+a leaderboard row's in `Menu::board_row_name`, and so a watched run's
+too): a console's rules can count another network's player names as text
+it must check before its own players read it, and its backend then answers
+from its platform's text filter, false while the check is out and for a
+name the check refused. A row that hears false draws its role label
+(`PLAYER 2`, `PLAYER` on the leaderboard), as a nameless player always
+has, and asks again on the next frame. `net_platform_badge(platform)` is
+the label that DRAWS beside a player (`net_platform_label` stays the one
+for logs): a backend answers "" for the platforms it does not name on its
+devices and its own label for its own players, whom it still has to mark.
+The verified tick follows what is drawn: `net_identity_badge_or` hands it
+back with the text, from the one lookup that chose the text, and it is set
+when an attested name shows or an attested platform's badge is drawn. So a
+row left with the role label alone carries no tick, in the HUD and the
+lobby as on the leaderboard, and a check that answers between two lookups
+cannot tick a row that still reads `PLAYER 2`.
+Display only: identities, the wire, bans and the anonymous-players rule
+never see either answer, and the platform's own name for one of its
+players (above) is not asked about. Hook
+`NEWTONIA_NET_TEST_FOREIGN_PLAYERS=hide|filter`;
+`test/unit/foreign_names_test.cpp`.
 
 **The rejoin door holds a newcomer until the room has checked them
 (2026-10-31, fork NETPLAY_XBOX.md 7e).** The door used to seat a

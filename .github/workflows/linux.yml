@@ -118,6 +118,13 @@ jobs:
           g++ -std=c++11 -Wall -I. test/unit/platform_name_test.cpp net_identity.cpp net_policy.cpp -o /tmp/platform_name_test
           /tmp/platform_name_test
 
+      - name: Other platforms' names and badges unit test
+        run: |
+          g++ -std=c++11 -Wall -I. test/unit/foreign_names_test.cpp net_identity.cpp net_policy.cpp -o /tmp/foreign_names_test
+          /tmp/foreign_names_test hide
+          /tmp/foreign_names_test filter
+          /tmp/foreign_names_test off
+
       - name: Room members message unit test
         run: |
           g++ -std=c++11 -Wall -I. test/unit/room_members_test.cpp net_room_members.cpp -o /tmp/room_members_test

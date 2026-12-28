@@ -814,7 +814,7 @@ void Menu::draw() {
         // Platform badge (STEAM/WEB/IOS/ANDROID) so rows from different
         // platforms — and the verified vs claimed distinction above — are
         // visible, not collapsed into an anonymous name.
-        const char *badge = net_platform_label(r.platform);
+        const char *badge = net_platform_badge(r.platform);
         Typer::draw(RANK_X, y, rank_buf, SZ_RANK);
         Typer::draw(NAME_X, y, name.c_str(), SZ_NAME);
         Typer::draw(SCORE_X, y, score_buf, SZ_SCORE);
@@ -1396,9 +1396,15 @@ void Menu::draw() {
 #if defined(_GAMING_XBOX) || defined(NEWTONIA_GDK_CONSOLE)
           if (!keyboard_seen()) has_ctrl = true;
 #endif
-          snprintf(note, sizeof(note), "%s - %s to play offline",
-                   CloudSync::save_hold_notice(),
-                   has_ctrl ? pad_action_label_any(PAD_ACT_BACK) : "esc");
+          // A face button is circled like the physical one (the mark
+          // takes no column: Typer::BUTTON_MARK).
+          const char *back =
+              has_ctrl ? pad_action_label_any(PAD_ACT_BACK) : "esc";
+          const char mark[2] = {
+              has_ctrl && pad_label_is_face(back) ? Typer::BUTTON_MARK : '\0',
+              '\0'};
+          snprintf(note, sizeof(note), "%s - %s%s to play offline",
+                   CloudSync::save_hold_notice(), mark, back);
         }
         Typer::draw_centered(0, row_y - h - (gap - 2 * nsz) / 2.0f, note, nsz);
       } else if (new_player_)
@@ -2790,6 +2796,9 @@ std::string Menu::board_row_name(const NetBoard::Row &r, bool *attested) const {
     return name;
   }
   name = net_sanitize_name(r.name);
+  // Another network's name this device's platform holds back draws as the
+  // role label, like a nameless row (net_policy.h net_peer_name_shown).
+  if (!name.empty() && !net_peer_name_shown(r.platform, name)) name.clear();
   *attested = r.verified && !name.empty();
   return name;
 }
@@ -2839,7 +2848,7 @@ void Menu::board_draw_pick() {
   if (name.empty()) name = "PLAYER";
   if (name.size() > 24) name.resize(24);
   if (attested_name) name += Typer::VERIFIED_TICK;
-  const char *badge = net_platform_label(r.platform);
+  const char *badge = net_platform_badge(r.platform);
   char who[96];
   snprintf(who, sizeof(who), "#%d   %s%s%s   %u", r.rank, name.c_str(),
            badge && badge[0] ? " - " : "", badge ? badge : "", r.score);
