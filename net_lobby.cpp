@@ -4915,8 +4915,8 @@ void NetLobby::draw() {
         NetIdentity host_id = session_->peer_identity();  // claimed (WELCOME)
         net_apply_attested(host_id, attested_peer_);       // worker overlay
         NetIdentityCtx ctx = used_worker_ ? NET_ID_ONLINE : NET_ID_OFFLINE;
-        badge = net_identity_badge_or(host_id, "PLAYER 1", ctx);
-        badge_verified = net_identity_verified(host_id, ctx);
+        badge = net_identity_badge_or(host_id, "PLAYER 1", ctx,
+                                      &badge_verified);
       }
       if (!badge.empty()) {
         if (badge_verified) verified_line = (int)lines.size();

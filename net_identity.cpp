@@ -386,18 +386,28 @@ std::string compose_badge(const std::string &name, const char *label) {
 // every other build, and until the lookup answers). It crosses the same
 // sanitizer as every drawn name. Otherwise the peer's name where that
 // renders.
-std::string shown_name(const NetIdentity &id, NetIdentityCtx ctx) {
+// `attested`, when given, says whether the name returned is one the worker
+// vouched for (the platform's name for a verified account, or the peer's
+// attested name) and not a claim that an offline session lets through.
+std::string shown_name(const NetIdentity &id, NetIdentityCtx ctx,
+                       bool *attested = nullptr) {
+  if (attested) *attested = false;
   if (id.platform_trust == NET_TRUST_ATTESTED &&
       !id.platform_account.empty()) {
     const std::string name = net_sanitize_name(net_peer_platform_name(id));
-    if (!name.empty()) return name;
+    if (!name.empty()) {
+      if (attested) *attested = true;
+      return name;
+    }
   }
   // The peer's own name, unless this device's platform holds it back
   // (net_policy.h net_peer_name_shown: another network's name that its
   // text filter refused, or has not answered about yet).
   if (render_field(id.name_trust, ctx) && !id.name.empty() &&
-      net_peer_name_shown(id.platform, id.name))
+      net_peer_name_shown(id.platform, id.name)) {
+    if (attested) *attested = id.name_trust == NET_TRUST_ATTESTED;
     return id.name;
+  }
   return std::string();
 }
 }  // namespace
@@ -412,14 +422,27 @@ std::string net_identity_badge(const NetIdentity &id, NetIdentityCtx ctx) {
 
 std::string net_identity_badge_or(const NetIdentity &id,
                                   const char *fallback_name,
-                                  NetIdentityCtx ctx) {
+                                  NetIdentityCtx ctx, bool *verified) {
   bool show_plat = render_field(id.platform_trust, ctx);
-  const std::string name = shown_name(id, ctx);
+  bool name_attested = false;
+  const std::string name = shown_name(id, ctx, &name_attested);
+  const char *label = show_plat ? net_platform_badge(id.platform) : "";
+  // The tick vouches for what THIS call draws, from the one lookup that
+  // chose the text: an attested name that shows, or an attested platform
+  // whose badge is drawn. A row left with the role label alone, because
+  // this device's platform holds the name back and draws no badge for
+  // that platform (net_policy.h), carries no tick: "PLAYER 2" is ours and
+  // nothing on that row is the worker's word. A second lookup for the
+  // tick could hear a different answer from a name check that landed in
+  // between, and tick a row that still reads "PLAYER 2".
+  if (verified)
+    *verified = name_attested ||
+                (id.platform_trust == NET_TRUST_ATTESTED && label[0] != '\0');
   // Nothing renders (legacy peer, or an online unattested peer): no badge,
   // no placeholder — the pre-badge UI stays exact.
   if (!show_plat && name.empty()) return "";
   return compose_badge(name.empty() ? std::string(fallback_name) : name,
-                       show_plat ? net_platform_badge(id.platform) : "");
+                       label);
 }
 
 std::string net_local_identity_badge(const char *fallback_name) {
@@ -439,19 +462,6 @@ std::string net_identity_name_or(const NetIdentity &id, const char *fallback,
                                  NetIdentityCtx ctx) {
   const std::string name = shown_name(id, ctx);
   return name.empty() ? std::string(fallback) : name;  // role label wins
-}
-
-bool net_identity_verified(const NetIdentity &id, NetIdentityCtx ctx) {
-  (void)ctx;  // an offline session has nothing attested; see net_identity.h
-  // The tick vouches for what the row DRAWS: an attested name that shows
-  // (asked as an online session, where only an attested name renders), or
-  // an attested platform whose badge is drawn. A row left with the role
-  // label alone, because this device's platform holds the name back and
-  // draws no badge for that platform (net_policy.h), carries no tick:
-  // "PLAYER 2" is ours and nothing on that row is the worker's word.
-  if (!shown_name(id, NET_ID_ONLINE).empty()) return true;
-  return id.platform_trust == NET_TRUST_ATTESTED &&
-         net_platform_badge(id.platform)[0] != '\0';
 }
 
 bool net_identity_anonymous(const NetIdentity &id) {

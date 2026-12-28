@@ -719,7 +719,7 @@ lobby (`attested_peer_`, threaded into `GLGame` via `net_set_worker_session` +
    positive one. `Typer::VERIFIED_TICK` is a checkmark in the Typer set,
    drawn by `Typer::draw_centered_verified` after the badge on both badge
    sites (the HUD peer row in `Overlay::net_badges`, lobby `HOSTED BY`),
-   gated by `net_identity_verified()` so the rule lives in one place.
+   set by `net_identity_badge_or()` beside the text, so the rule lives in one place.
    (`net_badges` also draws the LOCAL player's own badge one row above the
    peer's — `net_local_identity_badge()`, trust-free by design since it
    never crossed a wire — with no tick: the worker attests each side to the
@@ -1034,10 +1034,12 @@ has, and asks again on the next frame. `net_platform_badge(platform)` is
 the label that DRAWS beside a player (`net_platform_label` stays the one
 for logs): a backend answers "" for the platforms it does not name on its
 devices and its own label for its own players, whom it still has to mark.
-The verified tick follows what is drawn (`net_identity_verified`): it
-shows when an attested name shows or an attested platform's badge is
-drawn, so a row left with the role label alone carries no tick, in the
-HUD and the lobby as on the leaderboard.
+The verified tick follows what is drawn: `net_identity_badge_or` hands it
+back with the text, from the one lookup that chose the text, and it is set
+when an attested name shows or an attested platform's badge is drawn. So a
+row left with the role label alone carries no tick, in the HUD and the
+lobby as on the leaderboard, and a check that answers between two lookups
+cannot tick a row that still reads `PLAYER 2`.
 Display only: identities, the wire, bans and the anonymous-players rule
 never see either answer, and the platform's own name for one of its
 players (above) is not asked about. Hook

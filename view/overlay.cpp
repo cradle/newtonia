@@ -1358,9 +1358,10 @@ void Overlay::net_badges(const GLGame *glgame, const GLShip *glship) {
   // known, and no fallback rows.
   if (glgame->net_mode_ != GLGame::NetHost &&
       glgame->net_mode_ != GLGame::NetClient) {
+    bool verified = false;
     std::string badge = net_identity_badge_or(
         glgame->net_peer_identity(), glgame->net_peer_fallback().c_str(),
-        glgame->net_id_ctx());
+        glgame->net_id_ctx(), &verified);
     if (badge.empty()) return;
     const GLShip *peer = glgame->remote_player();
     char peer_score[16];
@@ -1369,11 +1370,8 @@ void Overlay::net_badges(const GLGame *glgame, const GLShip *glship) {
       snprintf(peer_score, sizeof peer_score, ": %d", peer->ship->score);
       peer_suffix = peer_score;
     }
-    Typer::draw_centered_verified(
-        0, y, badge.c_str(), 11,
-        net_identity_verified(glgame->net_peer_identity(),
-                              glgame->net_id_ctx()),
-        0, peer_suffix);
+    Typer::draw_centered_verified(0, y, badge.c_str(), 11, verified, 0,
+                                  peer_suffix);
     return;
   }
   // Live play: one row per occupied seat, P1 on top — the SAME order on
@@ -1429,10 +1427,13 @@ void Overlay::net_badges(const GLGame *glgame, const GLShip *glship) {
       // a room that also holds relay peers (net_id_ctx_for_seat).
       NetIdentityCtx ctx = glgame->net_id_ctx_for_seat(seat);
       const NetIdentity &id = glgame->net_identity_for_seat(seat);
-      std::string badge = net_identity_badge_or(id, fallback.c_str(), ctx);
+      // The tick comes from the call that chose the text (net_identity.h).
+      bool verified = false;
+      std::string badge =
+          net_identity_badge_or(id, fallback.c_str(), ctx, &verified);
       if (badge.empty()) badge = fallback;
-      Typer::draw_centered_verified(0, row_y, badge.c_str(), 11,
-                                    net_identity_verified(id, ctx), 0, score);
+      Typer::draw_centered_verified(0, row_y, badge.c_str(), 11, verified, 0,
+                                    score);
     }
     row_y -= 38.0f;
   }

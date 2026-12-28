@@ -35,10 +35,17 @@ static void expect(const std::string &got, const char *want, const char *what) {
   failures++;
 }
 
-static void expect_tick(const NetIdentity &id, bool want, const char *what) {
-  if (net_identity_verified(id, NET_ID_ONLINE) == want) return;
-  std::printf("FAIL %s: verified tick %s, want %s\n", what,
-              want ? "missing" : "drawn", want ? "drawn" : "none");
+// A row as the HUD and the lobby draw it: the text and the verified tick
+// from ONE call, which is one question to the backend.
+static void expect_row(const NetIdentity &id, const char *fallback,
+                       const char *want_text, bool want_tick,
+                       const char *what) {
+  bool tick = !want_tick;
+  const std::string text =
+      net_identity_badge_or(id, fallback, NET_ID_ONLINE, &tick);
+  if (text == want_text && tick == want_tick) return;
+  std::printf("FAIL %s: got \"%s\"%s, want \"%s\"%s\n", what, text.c_str(),
+              tick ? " + tick" : "", want_text, want_tick ? " + tick" : "");
   failures++;
 }
 
@@ -74,9 +81,11 @@ int main(int argc, char **argv) {
            "PLAYER 4 - IOS", "off nameless badge");
     expect(net_platform_badge(NET_PLATFORM_WEB), "WEB", "off label");
     // The tick is where it always was: on any row with an attested field.
-    expect_tick(steam, true, "off: named row ticks");
-    expect_tick(nameless, true, "off: badge-only row ticks");
-    expect_tick(NetIdentity(), false, "off: nothing attested, no tick");
+    expect_row(steam, "PLAYER 2", "GLENN - STEAM", true, "off: named row ticks");
+    expect_row(nameless, "PLAYER 4", "PLAYER 4 - IOS", true,
+               "off: badge-only row ticks");
+    expect_row(NetIdentity(), "PLAYER 2", "", false,
+               "off: nothing attested, no row, no tick");
   } else {
     // Another platform is never named by its badge; this one still is.
     expect(net_platform_badge(NET_PLATFORM_STEAM), "", "foreign badge");
@@ -95,8 +104,10 @@ int main(int argc, char **argv) {
     // The verified tick vouches for what the row draws. This platform's
     // own row draws its attested badge and keeps the tick; a row left with
     // the role label alone has nothing attested on it and gets none.
-    expect_tick(own, true, "own row keeps its tick");
-    expect_tick(nameless, false, "role label alone: no tick");
+    expect_row(own, "PLAYER 1", "PLAYER 1 - XBOX", true,
+               "own row keeps its tick");
+    expect_row(nameless, "PLAYER 4", "PLAYER 4", false,
+               "role label alone: no tick");
   }
 
   if (std::strcmp(mode, "hide") == 0) {
@@ -106,7 +117,8 @@ int main(int argc, char **argv) {
     expect(net_identity_badge_or(steam, "PLAYER 2", NET_ID_ONLINE), "PLAYER 2",
            "hidden name, no badge");
     expect(net_identity_badge(steam, NET_ID_ONLINE), "", "hidden: no badge");
-    expect_tick(steam, false, "hidden name: no tick on the role label");
+    expect_row(steam, "PLAYER 2", "PLAYER 2", false,
+               "hidden name: no tick on the role label");
   }
 
   if (std::strcmp(mode, "filter") == 0) {
@@ -121,22 +133,26 @@ int main(int argc, char **argv) {
     expect(net_identity_badge_or(steam, "PLAYER 2", NET_ID_ONLINE), "GLENN",
            "name alone, no badge");
     expect(net_identity_badge(steam, NET_ID_ONLINE), "GLENN", "badge is the name");
-    expect_tick(steam, true, "shown attested name ticks");
+    expect_row(steam, "PLAYER 2", "GLENN", true, "shown attested name ticks");
     // A name the check refused never draws, however often it is asked, and
     // its row never ticks.
     for (int i = 0; i < 6; i++)
       expect(net_identity_name_or(rude, "PLAYER 3", NET_ID_ONLINE), "PLAYER 3",
              "refused name");
-    expect_tick(rude, false, "refused name: no tick");
-    // The tick arrives with the name, not before it: while the check is
-    // out the row is the role label alone.
+    expect_row(rude, "PLAYER 3", "PLAYER 3", false, "refused name: no tick");
+    // The tick arrives WITH the name, never a frame ahead of it. In the
+    // HUD's order: a name line asks first (a banner, the roster), then each
+    // frame draws the row. The check answers at the third question, so the
+    // second frame's row is the first to hear yes, and it is also the first
+    // to tick. A tick asked for separately, after the text, would have
+    // heard that yes one frame early, under a row still reading PLAYER 4.
     NetIdentity late = player(NET_PLATFORM_WEB, "LATE");
-    expect_tick(late, false, "check still out: no tick");
-    expect(net_identity_badge_or(late, "PLAYER 4", NET_ID_ONLINE), "PLAYER 4",
-           "check still out: role label");
-    expect_tick(late, true, "check answered: tick");
-    expect(net_identity_badge_or(late, "PLAYER 4", NET_ID_ONLINE), "LATE",
-           "check answered: name");
+    expect(net_identity_name_or(late, "PLAYER 4", NET_ID_ONLINE), "PLAYER 4",
+           "check still out: name line");
+    expect_row(late, "PLAYER 4", "PLAYER 4", false,
+               "check still out: role label, no tick");
+    expect_row(late, "PLAYER 4", "LATE", true,
+               "check answered: name and tick together");
     // The same answers reach a caller that asks the seam directly (the
     // leaderboard's rows).
     if (!net_peer_name_shown(NET_PLATFORM_STEAM, "GLENN") ||
