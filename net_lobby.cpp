@@ -4755,8 +4755,12 @@ void NetLobby::draw() {
             // (Glenn, Deck). The status line moved to the top half for
             // this layout, so the 2-row stack can reach down here
             // freely (bottom ~ -376, clear of the band text at -420).
+            const std::string join =
+                "UP/DOWN AND " +
+                Typer::button_text(pad_action_label_any(PAD_ACT_CONFIRM)) +
+                " TO JOIN";
             Typer::draw_centered(0, -296.0f - (float)show * 32.0f,
-                                 "UP/DOWN AND A TO JOIN", 8);
+                                 join.c_str(), 8);
           }
         } else {
           // LAN host rows clear of the header (y=320) and heading/code
@@ -4834,11 +4838,15 @@ void NetLobby::draw() {
                 MenuSelect::draw_row(lan_desktop_row_band(i, false).y, row,
                                      lan_sel_ == i ? 18 : 14, lan_sel_ == i);
               }
+              const std::string join =
+                  "UP/DOWN AND " +
+                  (controller_seen_
+                       ? Typer::button_text(
+                             pad_action_label_any(PAD_ACT_CONFIRM))
+                       : std::string("ENTER")) +
+                  " TO JOIN";
               Typer::draw_centered(0, -174.0f - (float)show * 46.0f,
-                                   controller_seen_
-                                       ? "UP/DOWN AND A TO JOIN"
-                                       : "UP/DOWN AND ENTER TO JOIN",
-                                   10);
+                                   join.c_str(), 10);
             }
           }
         }
