@@ -776,7 +776,7 @@ sparse code-and-count screen, and the pause roster never opens on touch),
 which left the policy invisible and unsettable there (field, 2026-08-26 —
 a phone host's empty room showed no sign of it): the touch waiting room
 now draws a tap band of the same name under the waiting count
-(`kAnonBand`, tap toggles) — on the EMPTY room only. Once anyone is
+(`room_anon_band`, tap toggles) — on the EMPTY room only. Once anyone is
 seated the count line is the MANAGE band, and stacked under it the two
 targets sat one finger-width apart and read as one (field screenshot,
 2026-08-26), so the policy band moves into the manage view instead
@@ -791,7 +791,7 @@ surfaces were desktop-only, so a phone host could neither SEE who joined
 (the touch waiting room showed only a count) nor remove anyone, before
 or during a game. Now: in the WAITING ROOM, once anyone is seated the
 count line becomes a steady `PLAYERS n/4 - TAP TO MANAGE` band
-(`kManageBand`) opening a full-screen manage view — one block per
+(`room_manage_band`) opening a full-screen manage view — one block per
 seated pilot (name via `NetLobby::seated_display_name`, the same
 attested/late-attestation/LAN-claim ladder the desktop rows use) with
 finger-sized KICK / BAN zones under it (BAN only where a ban would hold,
@@ -807,8 +807,8 @@ session leaves the roster, and closes the view when the last pilot
 does). The bottom band reads BACK and pops the view — the top-of-
 `touch_tap` exit hit-test carves it out, because `leave_to_menu()`
 behind a label that promised a step back would tear down every seated
-peer. MID-GAME, the pause screen offers a `MANAGE PLAYERS` band
-(`roster_manage_band`, above the hoisted badge rows) opening
+peer. MID-GAME, the pause screen offers a `MANAGE PLAYERS` row
+(`touch_pause_row_at`) opening
 `Overlay::seat_roster`'s touch layout: peer blocks on the same shared
 `TapBand::roster_*` geometry (defined ONCE, in tap_band.cpp, so the two
 surfaces cannot drift), the ALLOW ANONYMOUS band, and BACK on the exit

@@ -435,15 +435,30 @@ function createControlAnalytics(query: (key: number) => number, enabled = true) 
   // fingers become plain canvas taps — otherwise, in the two-hand
   // layout, the half of the screen under the zone swallowed every tap
   // and the help card's INPUT METHOD band (the left half) never
-  // answered. Unlike _promptOpen, the circle buttons keep their keys:
-  // the pause button must still resume. Pushed by GLGame::tick.
-  // The same state is "the game is not running" (card_open is
-  // !running there), so it also swaps the pause button's bars for the
-  // play triangle, as the native OSD does (Overlay::touch_controls).
+  // answered. The stick and the action circles are hidden there, as the
+  // native OSD hides them: they answer nothing and lie over the card's
+  // rows. The pause button stays (it must still resume) and swaps its
+  // bars for the play triangle (Overlay::touch_controls). Pushed by
+  // GLGame::tick: 1 = the pause screen, 2 = a card the pause button does
+  // nothing on (the help card, the roster, a finished game), where it
+  // goes too and its corner taps the card like the rest of the screen.
   let _cardOpen = false;
+  let _pauseHidden = false;
+  // Counts the cards opened, so a finger already down when one opens (a
+  // thumb still steering) can be told from a tap on the card: lifting it
+  // is no answer to a row that came up under it (forwardTap below; the
+  // native twin is touch_finger_tap in touch_controls.cpp).
+  let _cardSeq = 0;
   (window as any).setCardOpen = (v: number | boolean): void => {
-    _cardOpen = !!v;
+    const open = !!v;
+    if (open && !_cardOpen) _cardSeq++;
+    _cardOpen = open;
+    _pauseHidden = Number(v) === 2;
     document.querySelector(".touch-pause")?.classList.toggle("paused", _cardOpen);
+    applyCircleButtonVisibility();
+    if (_inMenuMode) return;
+    for (const el of _joyPlaceholderEls) el.style.display = _cardOpen ? "none" : "";
+    if (!_cardOpen) _positionJoyPlaceholder?.();
   };
   // The selected secondary's kind (Save::WeaponEntry::Kind, -1 = none;
   // kept by setWeaponKinds) and — when it is the SHIELD (5) — its own
@@ -460,7 +475,8 @@ function createControlAnalytics(query: (key: number) => number, enabled = true) 
   // the latest joystick base (oneHandArc below), the native OSD's arrangement.
   function applyCircleButtonVisibility(): void {
     for (const el of _circleButtonEls) {
-      const hide = _inMenuMode ||
+      const hide = _inMenuMode || _pauseHidden ||
+          (_cardOpen && !el.classList.contains("touch-pause")) ||
           (_oneHand && el.classList.contains("touch-shoot")) ||
           (!_mineAvailable && el.classList.contains("touch-mine"));
       el.style.display = hide ? "none" : "";
@@ -473,7 +489,7 @@ function createControlAnalytics(query: (key: number) => number, enabled = true) 
     if (isMenu) _resetTouchGestures?.();
     applyCircleButtonVisibility();
     for (const el of _joyPlaceholderEls) {
-      el.style.display = isMenu ? "none" : "";
+      el.style.display = isMenu || _cardOpen ? "none" : "";
     }
     if (!isMenu) {
       _resizeFn?.(); // Ensure buttons are correctly sized when they become visible
@@ -874,8 +890,13 @@ function createControlAnalytics(query: (key: number) => number, enabled = true) 
     // Every one-hand release forwards the tap position to touch_tap —
     // the native entry points do this on every finger-up, and it is what
     // keeps the zoom zones and the game-over/pause EXIT band reachable
-    // when the joystick zone covers the whole screen.
+    // when the joystick zone covers the whole screen. Except a finger
+    // that went down before the card now on screen opened (_cardSeq).
+    const downSeq = new Map<number, number>();
     function forwardTap(t: Touch): void {
+      const seq = downSeq.get(t.identifier);
+      downSeq.delete(t.identifier);
+      if (_cardOpen && seq !== undefined && seq !== _cardSeq) return;
       const r = canvas.getBoundingClientRect();
       (Module as ModuleEx)._web_menu_tap?.(
         (t.clientX - r.left) / r.width, (t.clientY - r.top) / r.height);
@@ -959,7 +980,7 @@ function createControlAnalytics(query: (key: number) => number, enabled = true) 
     // Dim preview of the saved direction during the release-to-rehold
     // window; the preview does not apply input to the ship.
     function showHeldStick(): void {
-      if (_inMenuMode) return;
+      if (_inMenuMode || _cardOpen) return;
       const r = canvas.getBoundingClientRect();
       if (r.width === 0) return;
       const { px, py, rad } = ringHome(r);
@@ -1108,7 +1129,7 @@ function createControlAnalytics(query: (key: number) => number, enabled = true) 
     // Show a faint placeholder at the default position so the user knows
     // where the joystick zone is before touching.
     function positionJoyPlaceholder(): void {
-      if (_inMenuMode) return;
+      if (_inMenuMode || _cardOpen) return;
       if (_oneHand && holdValid && joyFinger === null) {
         showHeldStick();
         return;
@@ -1128,6 +1149,7 @@ function createControlAnalytics(query: (key: number) => number, enabled = true) 
       e.preventDefault();
       for (let i = 0; i < e.changedTouches.length; i++) {
         const t = e.changedTouches[i];
+        downSeq.set(t.identifier, _cardSeq);
         if (_promptOpen || _cardOpen || (_oneHand && inZoomZone(t))) {
           // Live-play zoom zones keep their tap semantics, and so does
           // every finger under a tutorial prompt or a full-screen card:

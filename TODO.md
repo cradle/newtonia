@@ -56,7 +56,7 @@ server was not answering hosts).
 
 **To decide and do.** Either give those three screens tap bands on touch
 (PASTE and COPY AGAIN, plus the share sheet for the invite, the way the room
-code screen has `kShareBand`), or leave the manual codes out on touch and
+code screen has `room_share_band`), or leave the manual codes out on touch and
 show COULD NOT REACH THE ROOM SERVER with a retry, as a build with
 `NEWTONIA_NO_MANUAL_CODES` does. The web build on a phone has the same
 screens. Whichever it is, the drawn lines must name what the player can

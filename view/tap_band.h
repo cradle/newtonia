@@ -33,9 +33,13 @@ struct TapBand {
   void draw(const char *text, int time = 0) const;
   bool contains(float tx, float ty) const;
 
-  // The universal bottom exit strip: drawn by the in-game overlay and
-  // the lobby, hit-tested by GLGame::touch_tap and NetLobby::touch_tap.
-  static const TapBand return_to_menu;
+  // The universal bottom exit strip: drawn by the in-game overlay, the
+  // menu sub-screens and the lobby, hit-tested by the same three. Touch
+  // draws it at a finger-sized 20 (it was the desktop's 13 until
+  // 2026-12-31, the smallest text on every screen it was the only way out
+  // of); its zone still tops out at -370, which every screen above it is
+  // laid out against.
+  static TapBand return_to_menu();
 
   // Replay playback controls (REPLAY.md R3): a three-way strip stacked
   // above the exit band — SLOWER | PAUSE/RESUME | FASTER. Drawn by
@@ -75,9 +79,9 @@ struct TapBand {
   // touch layout — a name line per remote pilot with finger-sized action
   // zones under it — so the geometry lives here, once, feeding both
   // surfaces' draw AND hit-test (the TapBand rule, across two screens).
-  // Blocks 0..2 cover seats 2..4; fixed top-anchored slots, so portrait's
-  // stretched half-height spreads them mid-screen like every other lobby
-  // anchor.
+  // Blocks 0..2 cover seats 2..4. The slots spread with portrait's
+  // stretched half-height (touch_spread), so the zones grow with the screen
+  // instead of bunching in its middle.
   static const int ROSTER_BLOCKS = 3;
   static float roster_row_y(int block);  // the name line's Typer anchor
   // The action zone(s) under a name line. split = the row offers BAN too
@@ -87,7 +91,14 @@ struct TapBand {
   static TapBand roster_action(int block, bool ban_half, bool split);
   // The in-game roster's ALLOW ANONYMOUS PLAYERS band, under the blocks
   // (the lobby's main screen carries its own copy of the policy band).
-  static const TapBand roster_anon;
+  static TapBand roster_anon();
+  static float roster_heading_y();       // the "PLAYERS" title's anchor
+
+  // How far a touch screen's landscape-tuned anchors spread in portrait: 1
+  // in landscape, rising with half of the virtual height's stretch (~1.9 on
+  // a tall phone). Half, like the main menu's row band (menu_half_height):
+  // spreading over all of it was tried there and read as too sparse.
+  static float touch_spread();
 };
 
 // TouchZone — a rectangular in-game tap zone in the normalized (0..1,

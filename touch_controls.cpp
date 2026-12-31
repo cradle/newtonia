@@ -260,7 +260,55 @@ void touch_layout_prefs_changed() {
 #endif
 }
 
+static const int MAX_TRACKED_FINGERS = 16;
+static struct { SDL_FingerID id; bool down, stale, pause_button; } s_fingers[MAX_TRACKED_FINGERS];
+static bool s_tap_stale = false, s_tap_consumed = false;
+static bool s_tap_pause_button = false;
+
+void touch_finger_down(SDL_FingerID id) {
+    int slot = -1;
+    for (int i = 0; i < MAX_TRACKED_FINGERS; i++) {
+        if (s_fingers[i].down && s_fingers[i].id == id) { slot = i; break; }
+        if (!s_fingers[i].down && slot < 0) slot = i;
+    }
+    if (slot < 0) return;  // untracked: its release stays an ordinary tap
+    s_fingers[slot].id = id;
+    s_fingers[slot].down = true;
+    s_fingers[slot].stale = false;
+    s_fingers[slot].pause_button = false;
+}
+
+void touch_finger_on_pause_button(SDL_FingerID id) {
+    for (int i = 0; i < MAX_TRACKED_FINGERS; i++)
+        if (s_fingers[i].down && s_fingers[i].id == id)
+            s_fingers[i].pause_button = true;
+}
+
+void touch_fingers_mark_stale() {
+    for (int i = 0; i < MAX_TRACKED_FINGERS; i++)
+        if (s_fingers[i].down) s_fingers[i].stale = true;
+}
+
+bool touch_tap_stale() { return s_tap_stale; }
+bool touch_tap_on_pause_button() { return s_tap_pause_button; }
+void touch_tap_consume() { s_tap_consumed = true; }
+
+bool touch_finger_tap(StateManager *game, SDL_FingerID id, float nx, float ny) {
+    s_tap_stale = s_tap_consumed = s_tap_pause_button = false;
+    for (int i = 0; i < MAX_TRACKED_FINGERS; i++)
+        if (s_fingers[i].down && s_fingers[i].id == id) {
+            s_fingers[i].down = false;
+            s_tap_stale = s_fingers[i].stale;
+            s_tap_pause_button = s_fingers[i].pause_button;
+        }
+    game->touch_tap(nx, ny);
+    s_tap_stale = s_tap_pause_button = false;
+    return s_tap_consumed;
+}
+
 void touch_controls_reset(StateManager *game) {
+    // Backgrounded: the releases may never arrive.
+    for (int i = 0; i < MAX_TRACKED_FINGERS; i++) s_fingers[i].down = false;
     if(g_touch_controls.joy_active) {
         g_touch_controls.joy_active = false;
         g_touch_controls.joy_nx = 0.0f;

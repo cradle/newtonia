@@ -202,6 +202,32 @@ void touch_controls_relayout();
 // one apply site, so the two writers can't drift on what a change means.
 void touch_layout_prefs_changed();
 
+// ---- Fingers and taps ----
+// A finger-up is a menu tap wherever it lands (StateManager::touch_tap), so
+// a thumb still steering when another finger pauses the game used to be a
+// tap on whatever the pause screen drew under it, once the thumb lifted.
+// That is harmless on an empty stretch and not on EXIT TO MENU, which sits
+// where the thumb rests. The entry points note every finger going down here
+// and send its release through touch_finger_tap; the game marks the fingers
+// down at the moment it stops (touch_fingers_mark_stale, from
+// GLGame::release_player_controls), and GLGame::touch_tap ignores their
+// release while it is paused. web/main.ts does the same for the fingers its
+// HTML controls track (staleUnderCard).
+void touch_finger_down(SDL_FingerID id);
+void touch_fingers_mark_stale();
+// The pause button took this press. The invisible centre pause zone shares
+// the button's release path, so a screen drawn over that zone asks which of
+// the two a tap began on (touch_tap_on_pause_button).
+void touch_finger_on_pause_button(SDL_FingerID id);
+bool touch_tap_on_pause_button();
+bool touch_tap_stale();  // the release being delivered is a stale finger's
+// Delivers the release as a tap. True when a screen answered it in full
+// (touch_tap_consume): the caller must then not also send the key that the
+// spot's zone stands for. Without it the invisible centre pause zone turned
+// a tap on RESUME into resume and, one call later, pause again.
+bool touch_finger_tap(StateManager *game, SDL_FingerID id, float nx, float ny);
+void touch_tap_consume();
+
 // Release all held touch inputs and send corresponding key-up events.
 // Call when the app goes to the background so no inputs get stuck.
 void touch_controls_reset(StateManager *game);

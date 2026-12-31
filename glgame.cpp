@@ -1436,6 +1436,9 @@ void GLGame::maybe_start_intro() {
 void GLGame::release_player_controls() {
   for (auto *glship : *players)
     glship->release_controls();
+  // The fingers holding them are over too: lifting one now is not a tap on
+  // whatever screen took the controls away (touch_controls.h).
+  touch_fingers_mark_stale();
 }
 
 bool GLGame::all_players_out() const {
@@ -1719,7 +1722,7 @@ bool GLGame::roster_available() const {
   // inputs, and on the HOST online it lists the peers with a KICK action.
   // Not on a client (other people's seats aren't theirs to manage). Touch
   // gets the ONLINE half only — the kick UI, opened from the pause
-  // screen's MANAGE PLAYERS band and drawn as tap blocks (the touch pass:
+  // screen's MANAGE PLAYERS row and drawn as tap blocks (the touch pass:
   // a phone host had no way to remove anyone); the offline re-binding
   // half stays a cursor idea (one local touch player by construction).
   if (tutorial_) return false;  // one pilot's lesson: no seats to arrange
@@ -1885,59 +1888,78 @@ bool GLGame::roster_touch_offer() const {
          !roster_open() && !all_players_out() && !net_card_owns_input();
 }
 
-// Above the exit band, which already carries the portrait re-anchor —
-// landscape puts this at -250: ink to -274, clear above the hoisted
-// badge rows (measured ink from ~-305) which sit above the exit band's
-// zone (-370 down). Field-measured against the badge hoist, not derived:
-// the badge stack draws in the per-viewport ortho and its own +255
-// arithmetic, so keep visual air rather than sharing a formula.
-TapBand GLGame::roster_manage_band() const {
-  return TapBand(0.5f, exit_band().y + 170, 12, 16.0f);
-}
-
-// ---- Touch controls help card (see glgame.h) --------------------------
-
-// The pause screen offers the way into the card — the MANAGE band's gates
-// minus the host requirement (every touch pilot has controls), and never
-// in a replay: the playback chrome owns the bottom strip and nobody is
-// flying.
-bool GLGame::touch_help_offer() const {
+// ---- Touch pause screen (see glgame.h) --------------------------------
+// It used to be a small title over a CONTROLS strip, with MANAGE PLAYERS and
+// EXIT TO MENU in small text at the bottom edge and only the play button to
+// resume by (2026-12-31: "it bunches small text together at the bottom").
+// Not under the help card or the roster, not on a finished game, not while
+// the connection-lost card owns input (only its exit band answers), never
+// under a player's key card (Overlay::paused draws nothing then), and never
+// in a replay, whose playback chrome carries its own controls.
+bool GLGame::touch_pause_rows_showing() const {
+  for (const GLShip *gs : *players)
+    if (gs->showing_help()) return false;
   return is_touch_mode() && !running && !touch_help_active_ &&
          !roster_open() && !all_players_out() && !net_card_owns_input() &&
          net_mode_ != NetReplay;
 }
 
-// Directly under the "Paused" title block, NOT stacked over the exit
-// band: the band used to ride exit_band().y + 240 at glyph size 12 with
-// a 16 pad — a 56-unit-tall strip two thirds of the way down the screen
-// in landscape and, in portrait (where the exit band anchors to the
-// bottom), buried between the joystick ring and EXIT TO MENU, a screen
-// away from the title (field, 2026-09-14: "too small", "put it closer to
-// the centre so it's more visible"). A fixed Typer anchor keeps it under
-// the title in BOTH orientations: "press play to resume" (size 8 at -40)
-// descends to -56, and the label hangs a gap under that with its finger
-// zone starting right at the subtitle's descent. Gap and pad are both
-// 44 units in landscape (a 120-unit zone, a tenth of the unstretched
-// 1200 height) and SCALE with the portrait stretch (600/aspect, ~1730
-// on a tall phone): at fixed units the label crowded the subtitle in
-// portrait (field, same day) and the zone shrank to a sliver, so both
-// are held as a fraction of the screen instead. It stays clear of the
-// online host's MANAGE PLAYERS band, which keeps its bottom-anchored
-// slot (landscape: its zone tops out at -234, this one bottoms out at
-// -176; portrait: a screen apart), and of the one-hand ring's rest
-// (portrait: ring top ~0.65h, this zone ends ~0.60h).
-//
-// 2026-12-03 (automotive review): the touch pause text grew — "Paused" 32,
-// the subtitle 14 with its descent at -48 (Overlay::paused) — and this
-// label grew to 20 with a wider gap under the subtitle, 60 units: the
-// zone is [-192, -64] in landscape, still clear of MANAGE PLAYERS' -234.
-TapBand GLGame::controls_band() const {
-  const int size = 20;
-  float stretch = Typer::scaled_window_height / Typer::original_window_height;
-  if (stretch < 1.0f) stretch = 1.0f;  // landscape: exactly the tuned units
-  float gap = 60.0f * stretch, pad = 44.0f * stretch;
-  return TapBand(0.5f, -48.0f - gap, size, pad);
+GLGame::PauseRow GLGame::touch_pause_row_at(int i) const {
+  if (i <= 0) return PAUSE_RESUME;
+  if (i >= touch_pause_row_count() - 1) return PAUSE_EXIT;
+  return i == 1 && roster_touch_offer() ? PAUSE_PLAYERS : PAUSE_CONTROLS;
 }
+
+// The row block, in Typer units: `top` is the first zone's top edge and
+// each zone is `pitch` tall. Landscape (half-height 600) fills from under
+// the title to the bottom text; portrait's stretched height widens the
+// pitch only so far, since rows a third of a screen apart stop reading as
+// one list, and centres the block in what is left. Online the badge rows
+// (Overlay::net_badges, one per seat from 130 above the bottom edge, 38
+// apart) hold the bottom, so the block stops above them.
+void GLGame::touch_pause_geometry(float *top, float *pitch) const {
+  float vh = Typer::scaled_window_height;
+  float surplus = vh > 600.0f ? vh - 600.0f : 0.0f;
+  float band_top = 190.0f + 0.475f * surplus;
+  float band_bottom = -470.0f - 0.35f * surplus;
+  if (net_active()) {
+    int seats = (int)players->size();
+    float badges = -vh + 130.0f + 38.0f * (seats > 0 ? seats - 1 : 0);
+    if (band_bottom < badges + 15.0f) band_bottom = badges + 15.0f;
+  }
+  int n = touch_pause_row_count();
+  float p = (band_top - band_bottom) / n;
+  float cap = 220.0f + 0.1f * surplus;
+  if (p > cap) p = cap;
+  *pitch = p;
+  *top = 0.5f * (band_top + band_bottom) + 0.5f * p * n;
+}
+
+// Full-bleed across the middle 70%: the sides belong to the play button's
+// hit circle, whose edge comes in to 0.85 of the width at 4:3.
+TapBand GLGame::touch_pause_row(int i) const {
+  float top, pitch;
+  touch_pause_geometry(&top, &pitch);
+  float surplus = Typer::scaled_window_height - 600.0f;
+  int size = 32 + (surplus > 0.0f ? (int)(surplus * 0.005f) : 0);
+  if (size > 38) size = 38;
+  float centre = top - pitch * (i + 0.5f);
+  return TapBand(0.5f, centre + size, size, 0.5f * pitch - size, false, false,
+                 0.15f, 0.85f);
+}
+
+// Hung over the block: glyphs descend 2x the size, then a gap.
+void GLGame::touch_pause_title(float *y, float *size) const {
+  float top, pitch;
+  touch_pause_geometry(&top, &pitch);
+  float surplus = Typer::scaled_window_height - 600.0f;
+  if (surplus < 0.0f) surplus = 0.0f;
+  *size = 34.0f + 0.022f * surplus;
+  if (*size > 60.0f) *size = 60.0f;
+  *y = top + 2.0f * *size + 17.0f + 0.03f * surplus;
+}
+
+// ---- Touch controls help card (see glgame.h) --------------------------
 
 void GLGame::touch_help_open(bool resume_on_close) {
   touch_help_active_ = true;
@@ -10231,13 +10253,19 @@ void GLGame::tick(int delta) {
     // A full-screen card over a stopped game (help card, roster, pause):
     // the HTML joystick zone forwards its fingers as taps so the card's
     // bands answer on that half too (web/main.ts setCardOpen).
-    static bool web_card_pushed = false, web_card_last = false;
-    bool card_open = touch_help_active_ || roster_open() || !running;
+    // Only the pause screen can be resumed by the play button. A finished
+    // game has nothing to resume, and the help card and the roster swallow
+    // its 'p', so there the button goes too (2).
+    static bool web_card_pushed = false;
+    static int web_card_last = 0;
+    int card_open =
+        all_players_out() || touch_help_active_ || roster_open() ? 2
+        : !running ? 1 : 0;
     if (!web_card_pushed || web_card_last != card_open) {
       web_card_pushed = true;
       web_card_last = card_open;
       EM_ASM({ if (window.setCardOpen) window.setCardOpen($0); },
-             card_open ? 1 : 0);
+             card_open);
     }
     // One-hand tap-fire gate for the HTML OSD's gesture layer, on change
     // only like the flags above. No push from ~GLGame: back in the menu
@@ -13659,14 +13687,17 @@ TapBand GLGame::ff_toggle_band() const {
 // just above the bottom text rows (badge rows at vhb+130 and vhb+168,
 // SPECTATING at vhb+130, friendly-fire at vhb+55) instead: label and tap
 // region sit between that text and the controls, touching neither — and
-// whenever this band is actually shown the badge rows hoist to
-// vhb+255/vhb+293 (Overlay::net_badges via exit_band_showing), clear
-// above it in both orientations.
+// whenever this band is actually shown the badge rows hoist clear above it
+// (Overlay::net_badges via exit_band_showing) in both orientations.
+// Near-square screens (5:4, an unfolded foldable) stretch the height only a
+// little, and there the re-anchored zone, topping out 345 above the bottom
+// edge, would sit HIGHER than the shared band's -370, over the roster's
+// policy row. So it takes over only from the height where the two meet.
 TapBand GLGame::exit_band() const {
-  if (Typer::scaled_window_height <= Typer::original_window_height)
-    return TapBand::return_to_menu;
+  if (Typer::scaled_window_height < 370.0f + 345.0f)
+    return TapBand::return_to_menu();
   float vhb = -Typer::scaled_window_height / num_y_viewports();
-  return TapBand(0.5f, vhb + 215, 13, 35.0f);
+  return TapBand(0.5f, vhb + 285, 24, 60.0f);
 }
 
 // Live play only: not paused, not on a GAME OVER / exit-band screen, not
@@ -13687,6 +13718,7 @@ bool GLGame::touch_zoom_active() const {
 bool GLGame::exit_band_showing() const {
   if (!is_touch_mode()) return false;
   if (net_mode_ == NetReplay) return false;  // replay chrome owns its bands
+  if (touch_pause_rows_showing()) return false;  // the exit is a row there
   bool all_over = !players->empty();
   for (auto *gs : *players)
     if (gs->ship->is_alive() || gs->ship->lives > 0) { all_over = false; break; }
@@ -13700,12 +13732,21 @@ bool GLGame::exit_band_showing() const {
 
 void GLGame::touch_tap(float nx, float ny) {
   if (!is_touch_mode()) return;
+  // A finger that was flying the ship when the game stopped, lifting now.
+  // If it went down in the centre pause zone, its 'p' must not resume.
+  if (!running && touch_tap_stale()) {
+    touch_tap_consume();
+    return;
+  }
   // The touch controls help card owns every tap while it is up: its two
   // option bands (Overlay::touch_help_*_band — the geometry the card
   // draws) cycle INPUT METHOD / HANDEDNESS in place, and any other tap
   // closes it — back to play if it auto-paused the game, back to the
   // pause screen otherwise.
   if (touch_help_active_) {
+    // The tap that closes the card is spent: the centre pause zone's 'p'
+    // would resume straight past the pause screen it goes back to.
+    touch_tap_consume();
     if (Overlay::touch_help_input_band().contains(nx, ny))
       touch_help_cycle_input();
     else if (Overlay::touch_help_hand_band().contains(nx, ny))
@@ -13754,7 +13795,7 @@ void GLGame::touch_tap(float nx, float ny) {
       roster_ban_ = false;
       return;
     }
-    if (TapBand::roster_anon.contains(nx, ny)) {
+    if (TapBand::roster_anon().contains(nx, ny)) {
       roster_toggle_anonymous();
       return;
     }
@@ -13786,16 +13827,37 @@ void GLGame::touch_tap(float nx, float ny) {
     roster_ban_ = false;
     return;
   }
-  // The pause screen's MANAGE PLAYERS band — the way into the roster.
-  if (roster_touch_offer() && roster_manage_band().contains(nx, ny)) {
-    roster_active_ = true;
-    roster_kick_armed_ = -1;
-    roster_ban_ = false;
-    return;
-  }
-  // The pause screen's CONTROLS band — the touch controls help card.
-  if (touch_help_offer() && controls_band().contains(nx, ny)) {
-    touch_help_open(false);
+  // The pause screen's rows own every tap while they are up; one that
+  // misses them all, or slides off a row before it lifts, does nothing.
+  // The two-hand layout's invisible centre pause zone lies under them and
+  // its 'p' must not follow; a press that began on the play button still
+  // resumes, through the entry points' own 'p'.
+  if (touch_pause_rows_showing()) {
+    int row = -1;
+    for (int i = 0; i < touch_pause_row_count() && row < 0; i++)
+      if (touch_pause_row(i).contains(nx, ny)) row = i;
+    if (row >= 0 || !touch_tap_on_pause_button()) touch_tap_consume();
+    if (row < 0) return;
+    switch (touch_pause_row_at(row)) {
+      case PAUSE_RESUME:
+        toggle_pause(true, true);
+        break;
+      case PAUSE_PLAYERS:
+        roster_active_ = true;
+        roster_kick_armed_ = -1;
+        roster_ban_ = false;
+        break;
+      case PAUSE_CONTROLS:
+        touch_help_open(false);
+        break;
+      default:  // EXIT TO MENU
+        // Same one-frame guard as the exit band below: a committed
+        // auto-rejoin hand-off must not be overwritten.
+        if (net_handed_to_lobby_) return;
+        save_progress();
+        request_state_change(new Menu());
+        break;
+    }
     return;
   }
   // In-game touch zoom zones: "+" above "-" on the right edge
@@ -13845,7 +13907,7 @@ void GLGame::touch_tap(float nx, float ny) {
     }
     // The exit band always exits (nothing in a replay needs protecting
     // from an accidental tap).
-    if (TapBand::return_to_menu.lifted(lift).contains(nx, ny))
+    if (TapBand::return_to_menu().lifted(lift).contains(nx, ny))
       request_state_change(new Menu());
     return;
   }

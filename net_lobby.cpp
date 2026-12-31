@@ -142,34 +142,37 @@ static int test_relay_fail_once() {
 
 // Lobby tap bands — one definition each for the drawn label AND the
 // touch hit-test (view/tap_band.h). The bottom EXIT TO MENU strip is
-// the shared TapBand::return_to_menu.
+// the shared TapBand::return_to_menu, hung lower in portrait by the same
+// spread as the rows above it (0 in landscape): on its landscape anchor its
+// zone took a tall phone's whole bottom 40%, and the menu's sub-screens
+// already re-anchor theirs exactly this way (menu_band_lift).
+static TapBand lobby_exit_band() {
+  TapBand band = TapBand::return_to_menu();
+  if (!is_touch_mode()) return band;
+  return band.lifted(-Typer::original_window_height *
+                     (TapBand::touch_spread() - 1.0f));
+}
 // CodeEntry: the soft keyboard buries the bottom exit strip, so the way
 // out lives top-right beside the hoisted header.
 const TapBand kBackBand(0.85f, 480, 22, 6.0f, /*to_top=*/true, false, 0.72f);
-// RoomHost: the "TAP TO SHARE" line, padded to finger height.
-const TapBand kShareBand(0.5f, -80, 18, 42.0f);
-// RoomHost waiting room (B7 touch pass): TAP TO START, between the room
-// code (anchor 220, 48-size glyphs reach ~124) and the share band's
-// padded top (-38; this band's padded box stops at -36 — they must not
-// overlap or a start tap could share instead). Only drawn — and only
-// tappable — once a peer is seated, the touch twin of the desktop
-// "ENTER - START GAME" row.
-const TapBand kStartBand(0.5f, 40, 22, 32.0f);
-// RoomHost waiting room: the ALLOW ANONYMOUS PLAYERS toggle, the touch
-// spelling of the desktop roster's policy row. In the gap between the
-// count/manage line (anchor -220) and the touch status line's clamped
-// spot (-320, ink from -320 down): ink stays clear of both, and the tap
-// box only overlaps the status INK, which is not a button. The exit
-// band's zone starts at -370. Pad 16, not 20: the manage band above
-// reaches down to -262, and the two zones must not overlap.
-const TapBand kAnonBand(0.5f, -280, 13, 16.0f);
-// RoomHost waiting room with peers seated: the count line's spot becomes
-// the steady MANAGE band ("PLAYERS 2/4 - TAP TO MANAGE") opening the
-// touch roster — the desktop peer rows' stand-in (FOURPLAYER.md O3 touch
-// pass: a touch host could neither SEE who joined nor remove anyone).
-// Zone [-262, -206]: clear of the share band above (-158) and the anon
-// band below (-264).
-const TapBand kManageBand(0.5f, -220, 14, 14.0f);
+// RoomHost on touch: three rows spread evenly under the room code, each
+// tap zone meeting the next (contains() is asked top row first). Alone:
+// TAP TO SHARE / the waiting count (text) / the ALLOW ANONYMOUS PLAYERS
+// toggle, the desktop roster's policy row. With pilots seated: TAP TO START
+// (the desktop START GAME row) / TAP TO SHARE / the count line as the
+// MANAGE band opening the touch roster, where the policy row moves too.
+// They used to be five small bands crammed between the code and the exit
+// strip. Landscape zones run 175..-305, over the status line's spot at
+// -320; portrait multiplies by TapBand::touch_spread like the roster.
+static TapBand room_row(int row, int size) {
+  float k = TapBand::touch_spread();
+  float centre = (175.0f - 160.0f * (row + 0.5f)) * k;
+  return TapBand(0.5f, centre + size, size, 80.0f * k - size);
+}
+static TapBand room_start_band() { return room_row(0, 34); }
+static TapBand room_share_band(bool seated) { return room_row(seated ? 1 : 0, 30); }
+static TapBand room_manage_band() { return room_row(2, 22); }
+static TapBand room_anon_band() { return room_row(2, 20); }
 // CodeEntry LAN host bands (touch): above the soft keyboard (max 3).
 // Filled BOTTOM-UP — one host uses only the lowest band, sitting in
 // the free space just above the keyboard, well clear of the code
@@ -4368,7 +4371,13 @@ void NetLobby::draw() {
 
   // Touch: hoist the header toward the top edge — the soft keyboard eats
   // the bottom half on the code-entry screen, so vertical space is scarce.
-  Typer::draw_centered(0, is_touch_mode() ? 480 : 320, "ONLINE CO-OP", 40);
+  // The chooser and the room screen have no keyboard and spread down the
+  // whole screen, so there it spreads with them.
+  bool spread_screen = is_touch_mode() &&
+                       (screen_ == Choose || screen_ == RoomHost);
+  float spread = spread_screen ? TapBand::touch_spread() : 1.0f;
+  Typer::draw_centered(0, is_touch_mode() ? 480.0f * spread : 320.0f,
+                       "ONLINE CO-OP", 40);
 
   const int sz = 18, line = 52;
   int y = 120;
@@ -4391,8 +4400,8 @@ void NetLobby::draw() {
       if (is_touch_mode()) {
         // The tap targets are the screen halves (see touch_tap): spread
         // the labels apart and skip the "> " cursor — a desktop cue.
-        Typer::draw_centered(0, 180, "HOST", 30);
-        Typer::draw_centered(0, -120, "JOIN", 30);
+        Typer::draw_centered(0, 210 * spread, "HOST", 44);
+        Typer::draw_centered(0, -110 * spread, "JOIN", 44);
         y = -280;
       } else {
         MenuSelect::draw_row(60, "HOST", 26, selection_ == 0);
@@ -4419,7 +4428,7 @@ void NetLobby::draw() {
         char buf[40];
         snprintf(buf, sizeof(buf), "PLAYERS %d/%d", (int)seated_.size() + 1,
                  net_seat_cap());
-        Typer::draw_centered(0, 340, buf, sz);
+        Typer::draw_centered(0, TapBand::roster_heading_y(), buf, 24);
         int block = 0;
         for (const SeatedPeer &sp : seated_) {
           if (block >= TapBand::ROSTER_BLOCKS) break;  // cap 4 = 3 peers
@@ -4430,7 +4439,7 @@ void NetLobby::draw() {
           else
             snprintf(row, sizeof(row), "PLAYER %d - %s", sp.seat,
                      name.c_str());
-          Typer::draw_centered(0, TapBand::roster_row_y(block), row, 15);
+          Typer::draw_centered(0, TapBand::roster_row_y(block), row, 20);
           bool split = host_row_can_ban(block);
           bool armed_row = manage_armed_session_ == sp.session;
           const char *kick = (armed_row && !manage_armed_ban_)
@@ -4451,7 +4460,7 @@ void NetLobby::draw() {
         {
           std::string anon = "ALLOW ANONYMOUS PLAYERS   ";
           anon += g_prefs.allow_anonymous ? "YES" : "NO";
-          TapBand::roster_anon.draw(anon.c_str());
+          TapBand::roster_anon().draw(anon.c_str());
         }
       } else if (is_touch_mode()) {
         // Spread over the full height under the hoisted header — the
@@ -4459,35 +4468,36 @@ void NetLobby::draw() {
         // Sparse on purpose (Glenn): the code + one clipboard/share line
         // say it all, and the LAN line only appears when a joiner is
         // actually mid-exchange.
-        Typer::draw_centered(0, 340, "ROOM CODE", sz);
-        Typer::draw_centered(0, 220, room_code_.c_str(), 48);
-        if (net_share_available()) {
-          kShareBand.draw("TAP TO SHARE");
-        } else {
-          Typer::draw_centered(0, -80, "COPIED TO CLIPBOARD", sz);
-        }
+        bool seated = waiting_room() && !seated_.empty();
+        Typer::draw_centered(0, 375 * spread, "ROOM CODE", 20);
+        Typer::draw_centered(0, 305 * spread, room_code_.c_str(), 54);
+        TapBand share = room_share_band(seated);
+        if (net_share_available())
+          share.draw("TAP TO SHARE");
+        else
+          Typer::draw_centered(0, share.y - 10, "COPIED TO CLIPBOARD", 20);
         if (lan_announce_.running() && lan_announce_.peer_engaged())
-          Typer::draw_centered(0, -180, "A LAN PLAYER IS CONNECTING", 12);
+          Typer::draw_centered(0, -145 * spread + 14,
+                               "A LAN PLAYER IS CONNECTING", 14);
         // The count line blinks while the host waits alone; once anyone
-        // is seated its spot becomes the steady MANAGE band — the way
+        // is seated its row becomes the steady MANAGE band — the way
         // into the roster above (steady like the other bands: a
         // vanishing tap target reads as a dead button mid-blink).
-        if (waiting_room() && !seated_.empty()) {
+        if (seated) {
           char buf[40];
           snprintf(buf, sizeof(buf), "PLAYERS %d/%d - TAP TO MANAGE",
                    (int)seated_.size() + 1, net_seat_cap());
-          kManageBand.draw(buf);
+          room_manage_band().draw(buf);
         } else if (blink) {
-          if (waiting_room()) {
-            char buf[40];
+          char buf[40];
+          if (waiting_room())
             snprintf(buf, sizeof(buf), "WAITING FOR PLAYERS %d/%d",
                      (int)seated_.size() + 1, net_seat_cap());
-            Typer::draw_centered(0, -220, buf, sz);
-          } else {
-            Typer::draw_centered(0, -220, "WAITING FOR PLAYER 2", sz);
-          }
+          else
+            snprintf(buf, sizeof(buf), "WAITING FOR PLAYER 2");
+          Typer::draw_centered(0, room_row(1, 22).y, buf, 22);
         }
-        if (waiting_room() && !seated_.empty()) kStartBand.draw("TAP TO START");
+        if (seated) room_start_band().draw("TAP TO START");
         // The host's admission policy, the desktop roster row's touch
         // twin — up BEFORE anyone arrives, which is exactly when a host
         // would set it (the touch lobby simply had no way to see or set
@@ -4499,7 +4509,7 @@ void NetLobby::draw() {
         if (waiting_room() && seated_.empty()) {
           std::string anon = "ALLOW ANONYMOUS PLAYERS   ";
           anon += g_prefs.allow_anonymous ? "YES" : "NO";
-          kAnonBand.draw(anon.c_str());
+          room_anon_band().draw(anon.c_str());
         }
       } else {
         lines.push_back("ROOM CODE");
@@ -5053,6 +5063,7 @@ void NetLobby::draw() {
       sy = (lines.empty() ? y : y - rows * line_h) - line_h;
       if (sy > -320) sy = -320;
       if (sy < -360) sy = -360;
+      if (spread_screen) sy = (int)(sy * spread);
     }
     Typer::draw_centered(
         0, sy,
@@ -5085,7 +5096,7 @@ void NetLobby::draw() {
   // the AUDIO sub-screen's "BACK TO OPTIONS" convention.
   bool manage_view = is_touch_mode() && host_manage_ && screen_ == RoomHost &&
                      waiting_room() && !room_code_.empty();
-  TapBand::return_to_menu.draw(
+  lobby_exit_band().draw(
       is_touch_mode()
           ? Typer::cursored(manage_view ? "BACK" : "EXIT TO MENU", true)
                 .c_str()
@@ -5540,7 +5551,7 @@ void NetLobby::touch_tap(float nx, float ny) {
   // keeps a MOUSE click honest: the band runs to the bottom edge with a
   // finger's padding, which off touch made the lowest ~19% of the window
   // an exit — clicking below the roster left the room (field, 2026-08-13).
-  if (TapBand::return_to_menu.for_pointer().contains(nx, ny)) {
+  if (lobby_exit_band().for_pointer().contains(nx, ny)) {
     // The touch manage view relabels this band BACK (see the draw): it
     // pops the view, never the room — leave_to_menu() here would tear
     // down every seated peer behind a label that promised a step back.
@@ -5651,7 +5662,7 @@ void NetLobby::touch_tap(float nx, float ny) {
           // The policy band under the blocks (drawn from the same
           // TapBand::roster_anon) — toggling it leaves an armed removal
           // armed, the pause roster's precedent for this exact tap.
-          if (!handled && TapBand::roster_anon.contains(nx, ny)) {
+          if (!handled && TapBand::roster_anon().contains(nx, ny)) {
             toggle_allow_anonymous();
             handled = true;
           }
@@ -5670,14 +5681,14 @@ void NetLobby::touch_tap(float nx, float ny) {
       // click on the code must not start the game (desktop starts on
       // Enter, the drawn "ENTER - START GAME" row).
       if (is_touch_mode() && waiting_room() && !seated_.empty() &&
-          kStartBand.contains(nx, ny)) {
+          room_start_band().contains(nx, ny)) {
         waiting_room_start();
         break;
       }
       // The MANAGE band on the count line's spot — the way into the
       // roster above. Gated like its draw (touch, peers seated, room up).
       if (is_touch_mode() && waiting_room() && !seated_.empty() &&
-          !room_code_.empty() && kManageBand.contains(nx, ny)) {
+          !room_code_.empty() && room_manage_band().contains(nx, ny)) {
         host_manage_ = true;
         manage_disarm();
         break;
@@ -5690,7 +5701,7 @@ void NetLobby::touch_tap(float nx, float ny) {
       // the EMPTY room, matching the draw: with pilots seated the row
       // lives in the manage view instead.
       if (is_touch_mode() && waiting_room() && seated_.empty() &&
-          !room_code_.empty() && kAnonBand.contains(nx, ny)) {
+          !room_code_.empty() && room_anon_band().contains(nx, ny)) {
         toggle_allow_anonymous();
         break;
       }
@@ -5745,7 +5756,8 @@ void NetLobby::touch_tap(float nx, float ny) {
           break;
         }
       }
-      if (kShareBand.contains(nx, ny) && !room_code_.empty() &&
+      if (room_share_band(waiting_room() && !seated_.empty())
+              .contains(nx, ny) && !room_code_.empty() &&
           net_share_available())
         // Share ONE universal link, regardless of the host's platform: the
         // recipient's device resolves it at tap time (invites.h). Installed

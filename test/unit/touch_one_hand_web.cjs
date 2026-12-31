@@ -50,7 +50,7 @@ function harness(width=1000, height=600, hand=0) {
     ResizeObserver: class { observe() {} disconnect() {} },
     _resizeObserver:null, _circleButtonEls:[], _menuOverlay:null,
     _teleportReady:true, setTeleportReady() {},
-    _oneHand:true, _hand:hand, _tapFire:true, _promptOpen:false, _cardOpen:false, _inMenuMode:false, _mineAvailable:false,
+    _oneHand:true, _hand:hand, _tapFire:true, _promptOpen:false, _cardOpen:false, _cardSeq:0, _inMenuMode:false, _mineAvailable:false,
     _secondaryKind:-1, _shieldEngaged:false, _shieldEmpty:false,
     _holdRelease:null, _resetTouchGestures:null,
     _joyPlaceholderEls:[], _positionJoyPlaceholder:null,
@@ -537,6 +537,52 @@ for (const oneHand of [true, false]) {
   h.context._oneHand = false; h.context._tapFire = false;
   h.send('touchstart', 250, 450, 7); h.advance(30); h.send('touchend', 250, 450, 7);
   assert.equal(taps.length, 0);
+}
+// A thumb still steering when the pause screen opens is not a tap on its
+// rows when it lifts; the next finger is, and so is a finger in live play.
+{
+  const h = harness(); const taps = [];
+  h.context.Module._web_menu_tap = (nx, ny) => taps.push([nx, ny]);
+  h.send('touchstart', 500, 480, 7); h.advance(30);
+  h.context._cardOpen = true; h.context._cardSeq++;
+  h.context._tapFire = false; h.context._holdRelease();
+  h.send('touchend', 500, 480, 7);
+  assert.equal(taps.length, 0);
+  h.send('touchstart', 500, 480, 7); h.send('touchend', 500, 480, 7);
+  assert.deepEqual(taps, [[0.5, 0.8]]);
+  h.context._cardOpen = false;
+  h.send('touchstart', 500, 480, 7); h.send('touchend', 500, 480, 7);
+  assert.equal(taps.length, 2);
+}
+// The setCardOpen bridge itself: under a card only the pause button shows,
+// on one it cannot resume (help card, roster, game over) not even that, and each opening counts once.
+{
+  const start = source.indexOf('let _cardOpen = false;');
+  const end = source.indexOf('let _secondaryKind', start);
+  const visStart = source.indexOf('function applyCircleButtonVisibility()');
+  const visEnd = source.indexOf('function setMenuMode(', visStart);
+  assert.ok(start >= 0 && end > start && visStart >= 0 && visEnd > visStart);
+  const button = cls => ({ style: {}, classList: { contains: name => name === cls } });
+  const pause = button('touch-pause'), boost = button('touch-boost'), stick = { style: {} };
+  let placed = 0;
+  const context = { window: {}, document: { querySelector: () => null },
+    _circleButtonEls: [pause, boost], _joyPlaceholderEls: [stick],
+    _positionJoyPlaceholder: () => placed++,
+    _inMenuMode: false, _oneHand: true, _mineAvailable: true };
+  vm.createContext(context);
+  vm.runInContext(source.slice(start, end) + source.slice(visStart, visEnd) +
+                  '\nglobalThis.seq = () => _cardSeq;', context);
+  const shown = () => [pause, boost, stick].map(el => el.style.display !== 'none');
+  context.window.setCardOpen(1);
+  assert.deepEqual(shown(), [true, false, false]);
+  context.window.setCardOpen(1); assert.equal(context.seq(), 1);
+  context.window.setCardOpen(0);
+  assert.deepEqual(shown(), [true, true, true]); assert.equal(placed, 1);
+  context.window.setCardOpen(2);
+  assert.deepEqual(shown(), [false, false, false]); assert.equal(context.seq(), 2);
+  // CONTROLS opens the help card over the pause screen and closes back to it.
+  context.window.setCardOpen(1);
+  assert.deepEqual(shown(), [true, false, false]); assert.equal(context.seq(), 2);
 }
 console.log('touch_one_hand_web: all checks passed');
 

@@ -83,6 +83,7 @@ private:
   // arrived) falls back to its bare role label ("PLAYER 2 : 300") in live
   // play; only replay playback draws no rows.
   static void net_badges(const GLGame *glgame, const GLShip *glship);
+  static float net_badges_y(const GLGame *glgame);
   static void keymap(const GLGame *glgame, const GLShip *glship);
   static void title_text(const GLGame *glgame, const GLShip *glship);
   static void level(const GLGame *glgame, const GLShip *glship);
