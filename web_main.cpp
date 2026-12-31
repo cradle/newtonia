@@ -114,6 +114,7 @@ static void finger_down(SDL_FingerID id, float x, float y) {
     if(!s_pause_active && fx >= 0.75f && y < 0.25f) {
         s_pause_active = true;
         s_pause_finger = id;
+        touch_finger_on_pause_button(id);
         s_game->keyboard('\r', 0, 0);
         return;
     }

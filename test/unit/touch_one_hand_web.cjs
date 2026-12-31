@@ -555,7 +555,7 @@ for (const oneHand of [true, false]) {
   assert.equal(taps.length, 2);
 }
 // The setCardOpen bridge itself: under a card only the pause button shows,
-// on a finished game not even that, and each opening counts once.
+// on one it cannot resume (help card, roster, game over) not even that, and each opening counts once.
 {
   const start = source.indexOf('let _cardOpen = false;');
   const end = source.indexOf('let _secondaryKind', start);
@@ -580,6 +580,9 @@ for (const oneHand of [true, false]) {
   assert.deepEqual(shown(), [true, true, true]); assert.equal(placed, 1);
   context.window.setCardOpen(2);
   assert.deepEqual(shown(), [false, false, false]); assert.equal(context.seq(), 2);
+  // CONTROLS opens the help card over the pause screen and closes back to it.
+  context.window.setCardOpen(1);
+  assert.deepEqual(shown(), [true, false, false]); assert.equal(context.seq(), 2);
 }
 console.log('touch_one_hand_web: all checks passed');
 

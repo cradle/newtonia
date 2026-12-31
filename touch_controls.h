@@ -215,6 +215,11 @@ void touch_layout_prefs_changed();
 // HTML controls track (staleUnderCard).
 void touch_finger_down(SDL_FingerID id);
 void touch_fingers_mark_stale();
+// The pause button took this press. The invisible centre pause zone shares
+// the button's release path, so a screen drawn over that zone asks which of
+// the two a tap began on (touch_tap_on_pause_button).
+void touch_finger_on_pause_button(SDL_FingerID id);
+bool touch_tap_on_pause_button();
 bool touch_tap_stale();  // the release being delivered is a stale finger's
 // Delivers the release as a tap. True when a screen answered it in full
 // (touch_tap_consume): the caller must then not also send the key that the

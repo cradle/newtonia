@@ -439,10 +439,11 @@ function createControlAnalytics(query: (key: number) => number, enabled = true) 
   // native OSD hides them: they answer nothing and lie over the card's
   // rows. The pause button stays (it must still resume) and swaps its
   // bars for the play triangle (Overlay::touch_controls). Pushed by
-  // GLGame::tick: 1 = the game is stopped under a card, 2 = the game is
-  // over, where nothing can be resumed and the pause button goes too.
+  // GLGame::tick: 1 = the pause screen, 2 = a card the pause button does
+  // nothing on (the help card, the roster, a finished game), where it
+  // goes too and its corner taps the card like the rest of the screen.
   let _cardOpen = false;
-  let _gameOverCard = false;
+  let _pauseHidden = false;
   // Counts the cards opened, so a finger already down when one opens (a
   // thumb still steering) can be told from a tap on the card: lifting it
   // is no answer to a row that came up under it (forwardTap below; the
@@ -452,7 +453,7 @@ function createControlAnalytics(query: (key: number) => number, enabled = true) 
     const open = !!v;
     if (open && !_cardOpen) _cardSeq++;
     _cardOpen = open;
-    _gameOverCard = Number(v) === 2;
+    _pauseHidden = Number(v) === 2;
     document.querySelector(".touch-pause")?.classList.toggle("paused", _cardOpen);
     applyCircleButtonVisibility();
     if (_inMenuMode) return;
@@ -474,7 +475,7 @@ function createControlAnalytics(query: (key: number) => number, enabled = true) 
   // the latest joystick base (oneHandArc below), the native OSD's arrangement.
   function applyCircleButtonVisibility(): void {
     for (const el of _circleButtonEls) {
-      const hide = _inMenuMode || _gameOverCard ||
+      const hide = _inMenuMode || _pauseHidden ||
           (_cardOpen && !el.classList.contains("touch-pause")) ||
           (_oneHand && el.classList.contains("touch-shoot")) ||
           (!_mineAvailable && el.classList.contains("touch-mine"));

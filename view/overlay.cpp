@@ -297,7 +297,8 @@ void Overlay::net_overlays(const GLGame *glgame) {
 
   // Not under the touch roster: its PLAYERS heading sits on this line's
   // spot, and the code re-appears the moment the roster closes.
-  if (show_room && !(is_touch_mode() && glgame->roster_open())) {
+  if (show_room && !glgame->touch_help_active() &&
+      !(is_touch_mode() && glgame->roster_open())) {
     std::string room = "ROOM " + glgame->net_room_code_;
     Typer::draw_centered(0, vh * ROOM_LINE_Y, room.c_str(), ROOM_LINE_SZ);
   }
@@ -579,7 +580,7 @@ void Overlay::draw(const GLGame *glgame, const GLShip *glship) {
     respawn_timer(glgame, glship);
   }
   if (!rows_up) spectate(glgame, glship);  // its line is the badge rows' spot
-  if (!roster_up) net_badges(glgame, glship);
+  if (!roster_up && !glgame->touch_help_active()) net_badges(glgame, glship);
   if (!replaying && !roster_up) touch_controls(glgame, glship, touch_paused);
   if (!replaying && !roster_up) touch_zoom(glgame, glship);
   edge_indicators(glgame, glship);
@@ -861,9 +862,10 @@ static const int   TH_OPT_BAND_SIZE = 40;
 static const float TH_OPT_BAND_PAD  = 50.0f;
 static const float TH_OPT_PORTRAIT_SCALE = 1.6f;
 
-// Landscape pins the virtual half-height at 600 whatever the aspect;
-// anything taller is portrait's stretch.
-static bool th_portrait() { return Typer::scaled_window_height > 620.0f; }
+// The virtual half-height is 600 up to 4:3 and 800 at a square. Between the
+// two (5:4, an unfolded foldable) the portrait table would run its prompt
+// against the bottom edge, so it waits for a window taller than it is wide.
+static bool th_portrait() { return Typer::scaled_window_height > 800.0f; }
 static float th_pick(float landscape, float portrait) {
   return th_portrait() ? portrait : landscape;
 }
@@ -1328,9 +1330,8 @@ void Overlay::respawn_timer(const GLGame *glgame, const GLShip *glship) {
   }
 }
 
-void Overlay::net_badges(const GLGame *glgame, const GLShip *glship) {
-  (void)glship;
-  if (!glgame->net_active()) return;
+// The bottom badge row's anchor (net_badges below).
+float Overlay::net_badges_y(const GLGame *glgame) {
   // Bottom rows like the SPECTATING hint, clear of the touch EXIT TO MENU
   // band and the title-safe margin; hoisted whenever that band is up —
   // spectating (the camera is on the peer, exactly when the tag matters
@@ -1344,11 +1345,17 @@ void Overlay::net_badges(const GLGame *glgame, const GLShip *glship) {
   bool hoist = !glgame->touch_pause_rows_showing() &&
                (glgame->is_spectating() || glgame->exit_band_showing());
   float hoisted = vhb + 255.0f;
-  if (is_touch_mode() && Typer::scaled_window_height > 620.0f) {
+  if (is_touch_mode()) {
     TapBand exit = glgame->exit_band();
-    hoisted = exit.y + exit.pad + 25.0f;
+    hoisted = std::max(hoisted, exit.y + exit.pad + 25.0f);
   }
-  float y = hoist ? hoisted : vhb + 130.0f;
+  return hoist ? hoisted : vhb + 130.0f;
+}
+
+void Overlay::net_badges(const GLGame *glgame, const GLShip *glship) {
+  (void)glship;
+  if (!glgame->net_active()) return;
+  float y = net_badges_y(glgame);
   // NetReplay: net_active() is true but the ghosts may be anyone's (a
   // downloaded run) — keep the old single badge row when an identity is
   // known, and no fallback rows.

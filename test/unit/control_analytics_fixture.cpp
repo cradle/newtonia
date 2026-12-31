@@ -87,6 +87,7 @@ static StateManager *s_game = nullptr;
 static struct { bool mine_available = true; } g_touch_controls;
 static bool touch_layout_mirrored() { return false; }
 static void touch_finger_down(SDL_FingerID) {}
+static void touch_finger_on_pause_button(SDL_FingerID) {}
 static bool touch_finger_tap(StateManager *game, SDL_FingerID, float x, float y) {
   game->touch_tap(x, y);
   return false;

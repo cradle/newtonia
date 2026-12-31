@@ -64,9 +64,11 @@ void StateManager::touch_joystick(float nx, float ny) {
 }
 
 static bool s_tap_was_stale = false, s_consume_tap = false;
+static bool s_tap_was_pause_button = false;
 void StateManager::touch_tap(float nx, float ny) {
   s_log.push_back(Ev{'t', nx, ny, 0});
   s_tap_was_stale = touch_tap_stale();
+  s_tap_was_pause_button = touch_tap_on_pause_button();
   if (s_consume_tap) touch_tap_consume();
 }
 
@@ -733,6 +735,17 @@ static void test_stale_and_consumed_taps() {
   CHECK(!s_tap_was_stale);
   s_consume_tap = false;
   CHECK(!touch_finger_tap(SM, 9, .5f, .5f)); // consumption does not linger
+  touch_finger_down(5);             // the play button's press, and no other
+  touch_finger_on_pause_button(5);
+  touch_finger_down(6);
+  touch_finger_tap(SM, 6, .5f, .5f);
+  CHECK(!s_tap_was_pause_button);
+  touch_finger_tap(SM, 5, .5f, .5f);
+  CHECK(s_tap_was_pause_button);
+  CHECK(!touch_tap_on_pause_button());
+  touch_finger_down(5);             // the same id, pressed elsewhere
+  touch_finger_tap(SM, 5, .5f, .5f);
+  CHECK(!s_tap_was_pause_button);
   touch_finger_down(4);
   touch_controls_reset(SM);         // backgrounded: its release never came
   touch_fingers_mark_stale();

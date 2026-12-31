@@ -2,6 +2,7 @@
 // uses -fno-access-control to inspect state without adding production APIs.
 #include "glgame.h"
 #include "tutorial.h"
+#include "view/overlay.h"
 #include "glship.h"
 #include "asteroid.h"
 #include "preferences.h"
@@ -98,6 +99,27 @@ static void check_pause_rows(GLGame &g) {
   }
   assert(title_y < vh * 0.55f);  // under the banner spot
   assert(!g.exit_band_showing());
+}
+static float band_top(const TapBand &b) { return b.y + b.pad; }
+static float band_bottom(const TapBand &b) { return b.y - 2 * b.size - b.pad; }
+// The bottom exit strip against what sits over it, at every height from
+// landscape through near-square (5:4, an unfolded foldable) to a tall phone.
+static void check_exit_band(GLGame &g) {
+  const float vh = Typer::scaled_window_height;
+  TapBand exit = g.exit_band();
+  assert(band_top(exit) <= -370.0f && exit.y - 2 * exit.size > -vh);
+  // The roster's policy row keeps its whole zone (BACK is tested first).
+  assert(band_bottom(TapBand::roster_anon()) >= band_top(exit));
+  // The badge rows' ink clears the zone when the band is up (roster aside).
+  assert(g.exit_band_showing());
+  assert(Overlay::net_badges_y(&g) - 22.0f >= band_top(exit));
+}
+// Runs a press through the tap path as the two-hand entry points arm it:
+// on the play button, or in the invisible centre pause zone.
+static void zone_tap(StateManager &sm, bool button, float nx, float ny) {
+  touch_finger_down(3);
+  if (button) touch_finger_on_pause_button(3);
+  if (!touch_finger_tap(&sm, 3, nx, ny)) sm.keyboard_up('p', 0, 0);
 }
 
 int main(int argc, char **argv) {
@@ -361,17 +383,30 @@ int main(int argc, char **argv) {
         game->toggle_pause(true, true);
         float exit_ny =
             row_ny(game->touch_pause_row(row_of(*game, GLGame::PAUSE_EXIT)));
-        assert(!touch_finger_tap(&sm, 7, 0.5f, exit_ny));
+        // (consumed: from the centre pause zone it would send a 'p')
+        assert(touch_finger_tap(&sm, 7, 0.5f, exit_ny));
         assert(!game->running && !game->get_next_state());
-        // Beside the rows nothing answers; the play button's key resumes.
-        pause_tap(sm, 0.95f, 0.05f);
+        // Beside the rows nothing answers: not a tap on the title from the
+        // centre pause zone, nor a press that slid off a row's side.
+        float title_y, title_size;
+        game->touch_pause_title(&title_y, &title_size);
+        zone_tap(sm, false, 0.5f, 0.5f - (title_y - title_size) /
+                                             (2 * Typer::scaled_window_height));
+        assert(!game->running);
+        zone_tap(sm, false, 0.05f, row_ny(game->touch_pause_row(0)));
+        assert(!game->running && !game->get_next_state());
+        // The play button still resumes.
+        zone_tap(sm, true, 0.875f, 0.12f);
         assert(game->running);
         game->toggle_pause(true, true);
         pause_tap(sm, 0.5f,
                   row_ny(game->touch_pause_row(row_of(*game, GLGame::PAUSE_CONTROLS))));
         assert(game->touch_help_active() && !game->running);
         assert(!game->touch_pause_rows_showing());
-        game->touch_help_close();
+        // A tap closing the card goes back to the pause screen, wherever
+        // it lands: the centre zone's 'p' does not resume past it.
+        zone_tap(sm, false, 0.5f, 0.45f);
+        assert(!game->touch_help_active());
         assert(!game->running && game->touch_pause_rows_showing());
         game->toggle_pause(true, true);
       }
@@ -396,6 +431,32 @@ int main(int argc, char **argv) {
       game->toggle_pause(false, true);
       game->net_mode_ = GLGame::NetOff;
     }
+    // Widths for a virtual half-height of 600 to 1734 at 1000 pixels high.
+    for (int vh = 600; vh <= 1734; vh += vh < 820 ? 5 : 100) {
+      int w = 800000 / vh;
+      Typer::resize(w, 1000);
+      game->resize(w, 1000);
+      assert(std::fabs(Typer::scaled_window_height - vh) < 3.0f);
+      game->net_mode_ = GLGame::NetHost;
+      game->toggle_pause(false, true);
+      check_pause_rows(*game);
+      game->toggle_pause(false, true);
+      int lives[4], n = 0;
+      for (GLShip *gs : *game->players) {  // game over puts the band up
+        lives[n++] = gs->ship->lives;
+        gs->ship->lives = 0;
+        gs->ship->alive = false;
+      }
+      check_exit_band(*game);
+      n = 0;
+      for (GLShip *gs : *game->players) {
+        gs->ship->lives = lives[n++];
+        gs->ship->alive = true;
+      }
+      game->net_mode_ = GLGame::NetOff;
+    }
+    Typer::resize(sizes[0][0], sizes[0][1]);
+    game->resize(sizes[0][0], sizes[0][1]);
     game->toggle_pause(true, true);
     pause_tap(sm, 0.5f,
               row_ny(game->touch_pause_row(row_of(*game, GLGame::PAUSE_EXIT))));

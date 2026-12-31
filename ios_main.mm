@@ -154,6 +154,7 @@ static void finger_down(SDL_FingerID id, float x, float y) {
        tc_dist(px, py, g_touch_controls.pause_cx, g_touch_controls.pause_cy) <= g_touch_controls.pause_hit_radius) {
         g_touch_controls.pause_active = true;
         g_touch_controls.pause_finger = id;
+        touch_finger_on_pause_button(id);
         s_game->keyboard('\r', 0, 0);
         return;
     }
