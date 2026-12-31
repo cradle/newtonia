@@ -63,6 +63,13 @@ void StateManager::touch_joystick(float nx, float ny) {
   s_log.push_back(Ev{'j', nx, ny, 0});
 }
 
+static bool s_tap_was_stale = false, s_consume_tap = false;
+void StateManager::touch_tap(float nx, float ny) {
+  s_log.push_back(Ev{'t', nx, ny, 0});
+  s_tap_was_stale = touch_tap_stale();
+  if (s_consume_tap) touch_tap_consume();
+}
+
 // The stubs never touch a member, so storage that was never constructed
 // is a fine stand-in for the manager (its ctor lives in state_manager.cpp).
 alignas(StateManager) static unsigned char s_sm_storage[sizeof(StateManager)];
@@ -702,7 +709,39 @@ static void test_empty_shield_tap_is_a_press() {
   }
 }
 
+// A finger already down when the game stops is stale on release, once; one
+// pressed afterwards is not. A consumed tap is reported to its caller only.
+static void test_stale_and_consumed_taps() {
+  s_consume_tap = false;
+  touch_controls_reset(SM);
+  touch_finger_down(1);
+  touch_finger_down(2);
+  CHECK(!touch_finger_tap(SM, 2, .5f, .5f));
+  CHECK(!s_tap_was_stale);          // nothing stopped yet
+  touch_fingers_mark_stale();
+  touch_finger_down(3);             // pressed on the screen that opened
+  CHECK(!touch_finger_tap(SM, 3, .5f, .5f));
+  CHECK(!s_tap_was_stale);
+  touch_finger_tap(SM, 1, .5f, .5f);
+  CHECK(s_tap_was_stale);
+  CHECK(!touch_tap_stale());        // only while its release is delivered
+  touch_finger_down(1);             // the same id, pressed again
+  touch_finger_tap(SM, 1, .5f, .5f);
+  CHECK(!s_tap_was_stale);
+  s_consume_tap = true;
+  CHECK(touch_finger_tap(SM, 9, .5f, .5f));  // never seen going down
+  CHECK(!s_tap_was_stale);
+  s_consume_tap = false;
+  CHECK(!touch_finger_tap(SM, 9, .5f, .5f)); // consumption does not linger
+  touch_finger_down(4);
+  touch_controls_reset(SM);         // backgrounded: its release never came
+  touch_fingers_mark_stale();
+  touch_finger_tap(SM, 4, .5f, .5f);
+  CHECK(!s_tap_was_stale);
+}
+
 int main() {
+  test_stale_and_consumed_taps();
   test_empty_shield_tap_is_a_press();
   test_shield_button_toggle();
   test_action_return_window();

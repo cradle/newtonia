@@ -260,7 +260,45 @@ void touch_layout_prefs_changed() {
 #endif
 }
 
+static const int MAX_TRACKED_FINGERS = 16;
+static struct { SDL_FingerID id; bool down, stale; } s_fingers[MAX_TRACKED_FINGERS];
+static bool s_tap_stale = false, s_tap_consumed = false;
+
+void touch_finger_down(SDL_FingerID id) {
+    int slot = -1;
+    for (int i = 0; i < MAX_TRACKED_FINGERS; i++) {
+        if (s_fingers[i].down && s_fingers[i].id == id) { slot = i; break; }
+        if (!s_fingers[i].down && slot < 0) slot = i;
+    }
+    if (slot < 0) return;  // untracked: its release stays an ordinary tap
+    s_fingers[slot].id = id;
+    s_fingers[slot].down = true;
+    s_fingers[slot].stale = false;
+}
+
+void touch_fingers_mark_stale() {
+    for (int i = 0; i < MAX_TRACKED_FINGERS; i++)
+        if (s_fingers[i].down) s_fingers[i].stale = true;
+}
+
+bool touch_tap_stale() { return s_tap_stale; }
+void touch_tap_consume() { s_tap_consumed = true; }
+
+bool touch_finger_tap(StateManager *game, SDL_FingerID id, float nx, float ny) {
+    s_tap_stale = s_tap_consumed = false;
+    for (int i = 0; i < MAX_TRACKED_FINGERS; i++)
+        if (s_fingers[i].down && s_fingers[i].id == id) {
+            s_fingers[i].down = false;
+            s_tap_stale = s_fingers[i].stale;
+        }
+    game->touch_tap(nx, ny);
+    s_tap_stale = false;
+    return s_tap_consumed;
+}
+
 void touch_controls_reset(StateManager *game) {
+    // Backgrounded: the releases may never arrive.
+    for (int i = 0; i < MAX_TRACKED_FINGERS; i++) s_fingers[i].down = false;
     if(g_touch_controls.joy_active) {
         g_touch_controls.joy_active = false;
         g_touch_controls.joy_nx = 0.0f;

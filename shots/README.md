@@ -174,7 +174,7 @@ Notes:
 | `hudsize.shot` | `steam1_level1` with the HUD SIZE option at LARGEST (`hud_size 1.75`): the enlarged 1P HUD rows, for checking they keep clear of each other |
 | `specials.shot` | Labelled reference card of the special asteroid types |
 | `hazards.shot` | Pulsar, comet, seeker and a black hole, HUD off |
-| `onehand.shot` / `touchhelp.shot` | Touch-layout checks under `NEWTONIA_FORCE_TOUCH=1`: the ONE HAND resting ring + action arc, and the paused game's TOUCH CONTROLS card with its INPUT METHOD / HANDEDNESS bands (`key p`, then a `tap` on the CONTROLS band) |
+| `onehand.shot` / `touchhelp.shot` | Touch-layout checks under `NEWTONIA_FORCE_TOUCH=1`: the ONE HAND resting ring + action arc, and the paused game's TOUCH CONTROLS card with its INPUT METHOD / HANDEDNESS bands (`key p`, then a `tap` on the CONTROLS row) |
 | `lens_stress.shot` | An invisible asteroid in front of every ship — WarpPass's worst case, for the 1P-vs-4P render-cost measurement rather than for looking at (TESTING.md, FOURPLAYER.md O6) |
 | `lategame.shot` | Natural generation-14 chaos (station, black hole, full counts) |
 | `steam*.shot` | The five 1920x1080 store screenshots (levels 1, 5 co-op, 5, 14, 20) |

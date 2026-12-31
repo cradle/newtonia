@@ -182,7 +182,7 @@ struct Preferences {
     int  touch_handedness    = 1;
     // Touch controls help card: latched once the card has auto-shown (the
     // first ONE HAND game — those gestures are invisible, unlike the
-    // two-hand buttons). The pause screen's CONTROLS band reopens it any
+    // two-hand buttons). The pause screen's CONTROLS row reopens it any
     // time on either layout (GLGame::touch_help_*). Roams with the INI;
     // old builds ignore the unknown key.
     bool touch_help_done     = false;

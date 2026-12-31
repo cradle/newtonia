@@ -195,7 +195,7 @@ void Overlay::replay_hud(const GLGame *glgame) {
   } else {
     snprintf(text, sizeof(text), "REPLAY");
   }
-  Typer::draw_centered(0, touch ? -155.0f + lift : -vh + 295, text, 18);
+  Typer::draw_centered(0, touch ? -140.0f + lift : -vh + 295, text, 18);
 
   // last_slot() is bounded by the reader's slot sanity cap so this multiply
   // stays inside an int (Replay::MAX_RECORD_SLOT — the file's slot indices
@@ -209,7 +209,7 @@ void Overlay::replay_hud(const GLGame *glgame) {
   snprintf(text, sizeof(text), "%d:%02d / %d:%02d", elapsed_ms / 60000,
            (elapsed_ms / 1000) % 60, total_ms / 60000,
            (total_ms / 1000) % 60);
-  Typer::draw_centered(0, touch ? -235.0f + lift : -vh + 220, text, 14);
+  Typer::draw_centered(0, touch ? -210.0f + lift : -vh + 220, text, 16);
 
   // On-screen controls. Touch: real tap targets (one definition with the
   // hit-tests in GLGame::touch_tap — the TapBand rule). Desktop/controller:
@@ -224,7 +224,7 @@ void Overlay::replay_hud(const GLGame *glgame) {
     // Lifted with the rest: leaving the exit band on its fixed anchor
     // would put it ABOVE the transport strip in portrait, inverting the
     // stack. to_bottom still carries its tap region to the screen edge.
-    TapBand::return_to_menu.lifted(lift).draw(
+    TapBand::return_to_menu().lifted(lift).draw(
         Typer::cursored("EXIT TO MENU", true).c_str(), now);
   } else {
     if (pad_count() > 0) {
@@ -499,14 +499,21 @@ void Overlay::net_overlays(const GLGame *glgame) {
       std::string room = "ROOM " + glgame->net_room_code_;
       Typer::draw_centered(0, vh * 0.44f, room.c_str(), 18);
     }
-    if (glgame->net_lan_door_open())
-      Typer::draw_centered(0, vh * (glgame->net_signal_ ? 0.36f : 0.44f),
-                           "VISIBLE ON THIS NETWORK", 14);
+    // The touch pause rows hold those two spots, so there it waits for the
+    // notice above to clear and takes its place.
+    if (glgame->net_lan_door_open()) {
+      if (!glgame->touch_pause_rows_showing())
+        Typer::draw_centered(0, vh * (glgame->net_signal_ ? 0.36f : 0.44f),
+                             "VISIBLE ON THIS NETWORK", 14);
+      else if (glgame->net_lost_notice_ms_ <= 0)
+        Typer::draw_centered(0, banner_spot_y(glgame),
+                             "VISIBLE ON THIS NETWORK", 14);
+    }
   }
 }
 
 // The touch pause screen: the game is paused under the "Paused" title with
-// its CONTROLS and EXIT TO MENU bands — not a finished game (the GAME OVER
+// its rows (GLGame::touch_pause_rows_showing) — not a finished game (the GAME OVER
 // card owns that), not a replay (its own chrome), and not under the roster
 // or the touch controls card, which draw their own dim. The OSD answers
 // nothing while paused, yet its joystick ring and action circles were
@@ -514,7 +521,7 @@ void Overlay::net_overlays(const GLGame *glgame) {
 // where the bands hang): an automotive reviewer flagged the screen as hard
 // to read (2026-12-03). So here the frame dims behind the pause text like
 // the desktop pause menu, and the OSD keeps only its play button — the
-// resume control the subtitle names.
+// other way to resume beside the RESUME row.
 bool Overlay::touch_pause_screen(const GLGame *glgame) {
   return is_touch_mode() && !glgame->running && !glgame->all_players_out() &&
          glgame->net_mode_ != GLGame::NetReplay && !glgame->roster_open() &&
@@ -552,16 +559,26 @@ void Overlay::draw(const GLGame *glgame, const GLShip *glship) {
   bool touch_paused = touch_pause_screen(glgame);
   if (touch_paused) dim_viewport(0.6f);
   if (!replaying && !roster_up) title_text(glgame, glship);
-  level(glgame, glship);
-  god_mode(glgame, glship);
-  time_slow(glgame, glship);
-  score(glgame, glship);
-  level_cleared(glgame, glship);
-  lives(glgame, glship);
-  weapons(glgame, glship);
-  temperature(glgame, glship);
-  respawn_timer(glgame, glship);
-  spectate(glgame, glship);
+  // The pause rows are one full-window list (Overlay::paused), so a split's
+  // HUD rows, which hang off each strip's own top, would run through them.
+  // One viewport's HUD stays: it hangs clear of the rows, all but the
+  // countdowns once the room line pushes them down (room_line_drop).
+  bool rows_up = glgame->touch_pause_rows_showing();
+  bool split = glgame->num_x_viewports() * glgame->num_y_viewports() > 1;
+  if (!rows_up || !split) {
+    level(glgame, glship);
+    if (!rows_up || room_line_drop(glgame) <= 0.0f) {
+      god_mode(glgame, glship);
+      time_slow(glgame, glship);
+    }
+    score(glgame, glship);
+    level_cleared(glgame, glship);
+    lives(glgame, glship);
+    weapons(glgame, glship);
+    temperature(glgame, glship);
+    respawn_timer(glgame, glship);
+  }
+  if (!rows_up) spectate(glgame, glship);  // its line is the badge rows' spot
   if (!roster_up) net_badges(glgame, glship);
   if (!replaying && !roster_up) touch_controls(glgame, glship, touch_paused);
   if (!replaying && !roster_up) touch_zoom(glgame, glship);
@@ -717,21 +734,28 @@ void Overlay::paused(const GLGame *glgame) {
   }
 
   if(is_touch_mode()) {
-    // Touch has no cursor on any screen: the pause button resumes and the
-    // EXIT TO MENU band below leaves. Larger and more spread out than the
-    // desktop title (an automotive review asked for a more readable pause
-    // screen, 2026-12-03): the title rides above the camera-pinned ship
-    // (glyphs 80..16) and the subtitle below it (-20..-48), the descent
-    // GLGame::controls_band hangs the CONTROLS band from.
-    // A paused replay keeps the classic layout under its own chrome
-    // (replay_hud draws first; this screen's bands aren't up there).
-    if (glgame->net_mode_ == GLGame::NetReplay) {
-      Typer::draw_centered(0, 30, "Paused", 25);
-      Typer::draw_centered(0, -40, "press play to resume", 8);
+    // Large rows spread down the screen like the touch main menu's, no
+    // cursor (touch draws none on any screen). Geometry and order live in
+    // GLGame::touch_pause_row, which touch_tap answers from.
+    if (glgame->touch_pause_rows_showing()) {
+      float title_y, title_size;
+      glgame->touch_pause_title(&title_y, &title_size);
+      Typer::draw_centered(0, title_y, "Paused", title_size);
+      for (int i = 0; i < glgame->touch_pause_row_count(); i++) {
+        const char *label = "EXIT TO MENU";
+        switch (glgame->touch_pause_row_at(i)) {
+          case GLGame::PAUSE_RESUME:   label = "RESUME"; break;
+          case GLGame::PAUSE_PLAYERS:  label = "MANAGE PLAYERS"; break;
+          case GLGame::PAUSE_CONTROLS: label = "CONTROLS"; break;
+          default: break;
+        }
+        glgame->touch_pause_row(i).draw(label);
+      }
       return;
     }
-    Typer::draw_centered(0, 80, "Paused", 32);
-    Typer::draw_centered(0, -20, "press play to resume", 14);
+    // A paused replay (its own transport strip resumes, replay_hud), or the
+    // connection-lost card's screen.
+    Typer::draw_centered(0, 30, "Paused", 25);
     return;
   }
   Typer::draw_centered(0, 30, "Paused", 25);
@@ -763,7 +787,7 @@ void Overlay::paused(const GLGame *glgame) {
 // The touch controls help card (GLGame::touch_help_*): the one-hand
 // gestures — tap, tap-then-hold, cold long press — are invisible, so this
 // spells the current layout out. Auto-shown once on the first one-hand
-// game (paused under it), reopened from the pause screen's CONTROLS band
+// game (paused under it), reopened from the pause screen's CONTROLS row
 // on either layout; a tap outside the option bands closes it. Full-window
 // over its own dim, owning the screen like the roster.
 //
@@ -774,10 +798,10 @@ void Overlay::paused(const GLGame *glgame) {
 // the picked method on the same tap, which is the whole demonstration).
 //
 // Gesture left / meaning right — the STATS screen's two-column idiom.
-// Column math (count the glyphs): labels start at -360, size 13
-// (advance 26), longest "TAP, THEN HOLD" (14) ends at +4, clear of the
-// value column at 40; the longest value, "SECONDARY (SHIELD: ON/OFF)"
-// (26), ends at 716, inside the >=800 virtual half-width every aspect
+// Column math (count the glyphs): labels start at -740, size 17
+// (advance 34), longest "TAP, THEN HOLD" (14) ends at -264, clear of the
+// value column at -210; the longest value, "SECONDARY (SHIELD: ON/OFF)"
+// (26), ends at 674, inside the >=800 virtual half-width every aspect
 // guarantees (Typer pins half-WIDTH, stretching half-height in
 // portrait). Two-hand names the circles by colour — the shapes are
 // already on screen — with the halves worded per handedness, since
@@ -805,84 +829,50 @@ static const TouchHelpRow TOUCH_HELP_TWO_HANDS[] = {
   {"TOP CIRCLE", "PAUSE"},
 };
 
-// The card's vertical anchors, in Typer virtual units — fixed like the
-// roster's (the landscape half-height is 600 at every aspect; portrait
-// stretches it, leaving the card compact under the title, mid-screen).
-// Title glyphs run 350..302; the table starts 90 under the title and
-// steps its pitch by row count — ten one-hand rows at 50 end at -190
-// (glyphs to -216), seven two-hand rows at 64 at -124. The option bands
-// sit at ONE anchor for both tables, under the longer one: the band a
-// finger just tapped must not jump away when the tap swaps the table.
-// Option band metrics: a size-9 caption on the anchor (glyphs to
-// anchor-18), the size-15 value 28 under it (glyphs to anchor-58). The
-// band's own glyph size is the hit-test's, not a text size: TapBand
-// spans [y - 2*size - pad, y + pad], so the SIZE sets how far the box
-// reaches under the anchor and the PAD grows it both ways. [-410, -230]
-// here — 50 above the caption's top and 72 under the value's bottom,
-// weighted low on purpose: a thumb aimed at the value line lands UNDER
-// the glyphs. It used to be [-324, -254], the ink plus 12 above and
-// NOTHING below, and that tap fell outside both bands twice in the field
-// (2026-09-13) — where a tap CLOSES the card and resumes the game; a
-// first widening to [-374, -232] was still too tight underneath. The
-// band's top clears the ten-row table's last glyphs (-216) by 14; the
-// prompt at -450 (glyphs to -478) sits 40 under the bands, inside the
-// 600 landscape half-height.
+// The card's vertical anchors, in Typer virtual units. Two sets: the
+// landscape half-height is 600 at every aspect, portrait's stretches past
+// 1700 on a tall phone, where landscape's numbers leave a compact card
+// mid-screen with small text (three field reports, 2026-09-13/14 and
+// 2026-12-31).
 //
-// PORTRAIT scales the option block up: the virtual half-height
-// stretches to 800*h/w there (1700+ on a tall phone), so a band tuned
-// in landscape units is a thin slice of the screen with empty space
-// under the card — the field report that the bands were still too
-// small came from portrait (2026-09-13). The tap BOX scales 1.6x
-// (th_opt_scale): the anchor drops to -320 so the taller box still
-// clears the table, and the prompt to -570 under it: [-528, -240]. The
-// TEXT scales further than the box — a second portrait report
-// (2026-09-14) found the captions unreadable at 1.6x, where a size-9
-// caption lands at 14.4, barely over the table's 13: at 1600 virtual
-// units across a phone's 1080 px that is a 19 px cap height. Portrait
-// draws the caption at 18 and the value at 28, 56 under it (glyphs
-// -320..-356 and -376..-432 — 80 under the box's top, 96 over its
-// bottom; a first cut at 22/34 read as a little too big in the field,
-// same day). Width is the tight axis in portrait, and the numbers were
-// counted: the longest value, "TWO HANDS" (9 glyphs, 18 advances at
-// 28 = 504), sits centred at +-400 and ends 148 short of the 800 edge;
-// "INPUT METHOD" (12 glyphs at 18 = 414) and "HANDEDNESS" (378) clear
-// each other by 400+. The size-13 gesture table stays as it is — its
-// two columns already run -360..716 of the 800 half-width, so a
-// portrait rescale there is a layout change, not a size bump. Both the
-// draw and the two band getters go through the same helpers, so the
-// text and its tap zone can never disagree — the TapBand rule.
-static const float TH_TITLE_Y      = 350.0f;
-static const float TH_ROW_Y0       = 260.0f;
-static const float TH_ROW_SIZE     = 13.0f;
-static const float TH_OPTS_Y       = -280.0f;
-static const float TH_OPTS_Y_PORTRAIT = -320.0f;
+//                landscape                 portrait
+//   title        350 (24, to 302)          570 (34, to 502)
+//   table        260, ten rows at 50,      450, ten rows at 70,
+//                ink to -224               ink to -214
+//   option zone  [-410, -230]              [-528, -240]
+//   caption      -280 (14, to -308)        -320 (18, to -356)
+//   value        -318 (22, to -362)        -376 (28, to -432)
+//   prompt       -450 (14, to -478)        -570 (18, to -606)
+//
+// The option bands sit at ONE anchor for both tables, under the longer
+// one: the band a finger just tapped must not jump away when the tap swaps
+// the table. Their zones run well past the ink, weighted low on purpose: a
+// thumb aimed at the value line lands UNDER the glyphs, and a tap outside
+// both bands CLOSES the card and resumes the game (field, twice,
+// 2026-09-13). The band's own glyph size is the hit-test's, not a text
+// size: TapBand spans [y - 2*size - pad, y + pad]. Widths, counted: the
+// longest value, "TWO HANDS" (9 glyphs at 28 = 504), is centred at +-400
+// and "INPUT METHOD" (12 at 18 = 432) clears "HANDEDNESS" by 400. Draw and
+// band getters read the same helpers (the TapBand rule).
+static const float TH_ROW_SIZE      = 17.0f;
+static const float TH_GESTURE_X     = -740.0f;
+static const float TH_ACTION_X      = -210.0f;
 static const int   TH_OPT_BAND_SIZE = 40;
 static const float TH_OPT_BAND_PAD  = 50.0f;
-static const float TH_OPT_CAPTION_SIZE = 9.0f;
-static const float TH_OPT_VALUE_SIZE   = 15.0f;
-static const float TH_OPT_VALUE_DY  = 28.0f;
-static const float TH_OPT_CAPTION_SIZE_PORTRAIT = 18.0f;
-static const float TH_OPT_VALUE_SIZE_PORTRAIT   = 28.0f;
-static const float TH_OPT_VALUE_DY_PORTRAIT  = 56.0f;
-static const float TH_PROMPT_Y     = -450.0f;
-static const float TH_PROMPT_Y_PORTRAIT = -570.0f;
 static const float TH_OPT_PORTRAIT_SCALE = 1.6f;
 
 // Landscape pins the virtual half-height at 600 whatever the aspect;
 // anything taller is portrait's stretch.
 static bool th_portrait() { return Typer::scaled_window_height > 620.0f; }
-static float th_opt_scale() { return th_portrait() ? TH_OPT_PORTRAIT_SCALE : 1.0f; }
-static float th_opts_y() { return th_portrait() ? TH_OPTS_Y_PORTRAIT : TH_OPTS_Y; }
-static float th_prompt_y() { return th_portrait() ? TH_PROMPT_Y_PORTRAIT : TH_PROMPT_Y; }
-static float th_opt_caption_size() {
-  return th_portrait() ? TH_OPT_CAPTION_SIZE_PORTRAIT : TH_OPT_CAPTION_SIZE;
+static float th_pick(float landscape, float portrait) {
+  return th_portrait() ? portrait : landscape;
 }
-static float th_opt_value_size() {
-  return th_portrait() ? TH_OPT_VALUE_SIZE_PORTRAIT : TH_OPT_VALUE_SIZE;
-}
-static float th_opt_value_dy() {
-  return th_portrait() ? TH_OPT_VALUE_DY_PORTRAIT : TH_OPT_VALUE_DY;
-}
+static float th_opt_scale() { return th_pick(1.0f, TH_OPT_PORTRAIT_SCALE); }
+static float th_opts_y() { return th_pick(-280.0f, -320.0f); }
+static float th_prompt_y() { return th_pick(-450.0f, -570.0f); }
+static float th_opt_caption_size() { return th_pick(14.0f, 18.0f); }
+static float th_opt_value_size() { return th_pick(22.0f, 28.0f); }
+static float th_opt_value_dy() { return th_pick(38.0f, 56.0f); }
 
 static TapBand th_opt_band(float nx, float nx_min, float nx_max) {
   float k = th_opt_scale();
@@ -916,21 +906,22 @@ void Overlay::touch_help(const GLGame *glgame) {
   mesh.upload(mb, GL_DYNAMIC_DRAW);
   mesh.draw();
 
-  Typer::draw_centered(0, TH_TITLE_Y, "TOUCH CONTROLS", 24);
+  Typer::draw_centered(0, th_pick(350.0f, 570.0f), "TOUCH CONTROLS",
+                       th_pick(24.0f, 34.0f));
 
   bool one_hand = touch_one_handed();
   const TouchHelpRow *rows = one_hand ? TOUCH_HELP_ONE_HAND : TOUCH_HELP_TWO_HANDS;
   int n = (int)(one_hand
                     ? sizeof(TOUCH_HELP_ONE_HAND) / sizeof(TOUCH_HELP_ONE_HAND[0])
                     : sizeof(TOUCH_HELP_TWO_HANDS) / sizeof(TOUCH_HELP_TWO_HANDS[0]));
-  float gap = n > 9 ? 50.0f : n > 7 ? 54.0f : 64.0f;
+  float gap = n > 9 ? th_pick(50.0f, 70.0f) : th_pick(64.0f, 90.0f);
   for (int i = 0; i < n; i++) {
-    float y = TH_ROW_Y0 - (float)i * gap;
+    float y = th_pick(260.0f, 450.0f) - (float)i * gap;
     const char *gesture = rows[i].gesture;
     if (!one_hand && i == 0 && touch_layout_mirrored())
       gesture = "RIGHT HALF";
-    Typer::draw(-360, y, gesture, TH_ROW_SIZE);
-    Typer::draw(40, y, rows[i].action, TH_ROW_SIZE);
+    Typer::draw(TH_GESTURE_X, y, gesture, TH_ROW_SIZE);
+    Typer::draw(TH_ACTION_X, y, rows[i].action, TH_ROW_SIZE);
   }
 
   // The option bands: the Options screen's touch-only rows, one per half
@@ -957,7 +948,8 @@ void Overlay::touch_help(const GLGame *glgame) {
   }
 
   if ((glgame->current_time / 700) % 2 == 0)
-    Typer::draw_centered(0, th_prompt_y(), "TAP ELSEWHERE TO CONTINUE", 14);
+    Typer::draw_centered(0, th_prompt_y(), "TAP ELSEWHERE TO CONTINUE",
+                         th_pick(14.0f, 18.0f));
 }
 
 // The seat roster (offline): one row per seat showing what drives it, plus
@@ -994,7 +986,7 @@ void Overlay::seat_roster(const GLGame *glgame) {
     // roster_available gates touch to the online host's kick UI. Armed
     // zones ride roster_kick_armed_/roster_ban_, and GLGame::touch_tap
     // answers the same bands this draws.
-    Typer::draw_centered(0, 340, "PLAYERS", 20);
+    Typer::draw_centered(0, TapBand::roster_heading_y(), "PLAYERS", 30);
     int prows = (int)glgame->players->size();
     int block = 0;
     for (int i = 0; i < prows && block < TapBand::ROSTER_BLOCKS; i++) {
@@ -1009,7 +1001,7 @@ void Overlay::seat_roster(const GLGame *glgame) {
         snprintf(label, sizeof label, "PLAYER %d", i + 1);
       else
         snprintf(label, sizeof label, "PLAYER %d - %s", i + 1, who.c_str());
-      Typer::draw_centered(0, TapBand::roster_row_y(block), label, 15);
+      Typer::draw_centered(0, TapBand::roster_row_y(block), label, 20);
       bool split = glgame->roster_row_can_ban(i);
       bool armed = glgame->roster_kick_armed_ == i;
       TapBand::roster_action(block, false, split)
@@ -1022,7 +1014,7 @@ void Overlay::seat_roster(const GLGame *glgame) {
     {
       std::string anon = "ALLOW ANONYMOUS PLAYERS   ";
       anon += g_prefs.allow_anonymous ? "YES" : "NO";
-      TapBand::roster_anon.draw(anon.c_str());
+      TapBand::roster_anon().draw(anon.c_str());
     }
     // The way back to the pause screen, on the exit band's spot — the
     // label says which level it pops (GLGame::touch_tap answers it).
@@ -1342,17 +1334,21 @@ void Overlay::net_badges(const GLGame *glgame, const GLShip *glship) {
   // Bottom rows like the SPECTATING hint, clear of the touch EXIT TO MENU
   // band and the title-safe margin; hoisted whenever that band is up —
   // spectating (the camera is on the peer, exactly when the tag matters
-  // most), but also the touch pause / game-over / connection-lost states:
-  // the band's landscape label ink runs -420..-446 and the LOCAL row at
-  // vhb+168 (-432..-454) would print straight through it. The hoist must
-  // clear the WHOLE band, not just its label: the band's glyph box tops
-  // out ~-370 (anchor -420, size 13, pad 50, to_bottom below), and the old
-  // +175 spot printed the badge exactly on the band's EXIT TO MENU text
-  // (field: iPhone, 2026-07-24). +255 sits above the band's reach with air
-  // to spare (portrait's vhb+215 re-anchor stays clear too).
+  // most), but also the touch game-over and connection-lost states. The
+  // hoist must clear the WHOLE band, not just its label (field: iPhone,
+  // 2026-07-24): the landscape zone tops out at -370 = vhb+230, so vhb+255
+  // sits above it with the row's ink (22) to spare; portrait's band has
+  // its own anchor (GLGame::exit_band), so ask it. Not under the touch
+  // pause rows, which end above the un-hoisted spot.
   float vhb = -Typer::scaled_window_height / glgame->num_y_viewports();
-  bool hoist = glgame->is_spectating() || glgame->exit_band_showing();
-  float y = hoist ? vhb + 255.0f : vhb + 130.0f;
+  bool hoist = !glgame->touch_pause_rows_showing() &&
+               (glgame->is_spectating() || glgame->exit_band_showing());
+  float hoisted = vhb + 255.0f;
+  if (is_touch_mode() && Typer::scaled_window_height > 620.0f) {
+    TapBand exit = glgame->exit_band();
+    hoisted = exit.y + exit.pad + 25.0f;
+  }
+  float y = hoist ? hoisted : vhb + 130.0f;
   // NetReplay: net_active() is true but the ghosts may be anyone's (a
   // downloaded run) — keep the old single badge row when an identity is
   // known, and no fallback rows.
@@ -1497,8 +1493,8 @@ void Overlay::board_prompt(const GLGame *glgame) {
     if (touch) {
       // YES left half, NO right half (the New-game confirm's grammar). The
       // exit band underneath still exits — GLGame::touch_tap carves it out.
-      Typer::draw_centered(-150, -50, "YES", 22);
-      Typer::draw_centered(150, -50, "NO", 22);
+      Typer::draw_centered(-300, -80, "YES", 36);
+      Typer::draw_centered(300, -80, "NO", 36);
     } else {
       MenuSelect::draw_row(-40, "YES", 16, glgame->board_yes_);
       MenuSelect::draw_row(-90, "NO", 16, !glgame->board_yes_);
@@ -1793,8 +1789,9 @@ void Overlay::title_text(const GLGame *glgame, const GLShip *glship) {
 
   // Touch: exit affordance — the bottom strip is a tap band
   // (GLGame::touch_tap), same placement as the lobby's return band. Shown
-  // at GAME OVER, on the pause screen, and — online — when the LOCAL ship
-  // is fully out while the peer plays on (all-over never fires there);
+  // at GAME OVER, on a lost connection, and — online — when the LOCAL ship
+  // is fully out while the peer plays on (all-over never fires there); the
+  // pause screen has it as a row (Overlay::paused).
   // exit_band_showing() is that rule, shared with the badge rows' hoist.
   // Not under the touch roster, whose own BACK band takes the spot
   // (seat_roster draws it; two labels on one zone would lie about one).
@@ -1805,15 +1802,6 @@ void Overlay::title_text(const GLGame *glgame, const GLShip *glship) {
     glgame->exit_band().draw(
         Typer::cursored("EXIT TO MENU", true).c_str(),
         glgame->current_time);
-  // The way into the touch roster: the online host's MANAGE PLAYERS band
-  // on the pause screen, above the exit band (FOURPLAYER.md O3 touch
-  // pass — a phone host had no way to see or remove the pilots).
-  if(glgame->roster_touch_offer() && !glgame->touch_help_active())
-    glgame->roster_manage_band().draw("MANAGE PLAYERS");
-  // The way into the touch controls help card, under the "Paused" title
-  // (a fixed centre anchor, not the exit band's bottom-anchored stack).
-  if(glgame->touch_help_offer())
-    glgame->controls_band().draw("CONTROLS");
 }
 
 void Overlay::draw_circle(float cx, float cy, float r, int segs, bool filled,
@@ -2020,6 +2008,9 @@ void Overlay::touch_controls(const GLGame *glgame, const GLShip *glship,
   // is still on our own wreck but there is nothing left to control.
   if(glgame->local_player() != glship) return;
   if(glgame->spectate_arming() || glgame->is_spectating()) return;
+  // Nor on a finished game: the stick lay across the EXIT TO MENU band's
+  // row, and none of it answers any more.
+  if(glgame->all_players_out()) return;
 
   float pw = (float)Typer::window_width;
   float ph = (float)Typer::window_height;

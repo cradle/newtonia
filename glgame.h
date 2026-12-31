@@ -274,7 +274,8 @@ private:
   // advertised as joinable. Values are appended, never renumbered.
   enum PauseRow { PAUSE_RESUME = 0, PAUSE_PLAYERS = 1, PAUSE_LAYOUT = 2,
                   PAUSE_EXIT = 3, PAUSE_JOIN_INVITE = 4,
-                  PAUSE_SEND_INVITE = 5, PAUSE_ROWS = 6 };
+                  PAUSE_SEND_INVITE = 5, PAUSE_CONTROLS = 6,
+                  PAUSE_ROWS = 7 };
   int pause_selection_ = PAUSE_RESUME;
   bool pause_layout_offered() const;
   bool pause_join_invite_offered() const { return !invite_code_.empty(); }
@@ -419,22 +420,30 @@ private:
   bool roster_active_ = false;
   int roster_selection_ = 0;
   // ---- Touch host roster (FOURPLAYER.md O3, touch pass) ----
-  // Touch has no pause menu, so the kick UI opens from its own band on
-  // the pause screen; the roster then draws the shared TapBand::roster_*
+  // The kick UI opens from the touch pause screen's own row; the roster then draws the shared TapBand::roster_*
   // block layout (the lobby manage view's) and answers taps with the same
   // two-tap grammar — roster_kick_armed_/roster_ban_ carry the armed zone
   // exactly as they carry the desktop's armed row and picked action.
-  // True while the pause screen should offer MANAGE PLAYERS.
+  // True while the pause screen should offer MANAGE PLAYERS (a row of its
+  // own, touch_pause_row_at).
   bool roster_touch_offer() const;
-  // The band itself, hung above the exit band (which is portrait-aware,
-  // so this follows it). One definition for draw and hit-test.
-  TapBand roster_manage_band() const;
+  // ---- Touch pause screen ----
+  // Its rows, large and evenly spread like the touch main menu's: RESUME,
+  // MANAGE PLAYERS (online host), CONTROLS, EXIT TO MENU. No cursor (touch
+  // draws none), each row's zone meeting the next. One geometry feeds
+  // Overlay::paused and touch_tap (the TapBand rule).
+  bool touch_pause_rows_showing() const;
+  int touch_pause_row_count() const { return roster_touch_offer() ? 4 : 3; }
+  PauseRow touch_pause_row_at(int i) const;
+  TapBand touch_pause_row(int i) const;
+  void touch_pause_title(float *y, float *size) const;
+  void touch_pause_geometry(float *top, float *pitch) const;
   // ---- Touch controls help card ----
   // A full-window card spelling out the current touch layout's controls —
   // the one-hand gestures (tap / tap-then-hold / cold long press) are
   // invisible, so it auto-shows ONCE on the first offline one-hand game
   // (Preferences::touch_help_done latches) and pauses the game under it;
-  // the pause screen's CONTROLS band (touch, both layouts) reopens it any
+  // the pause screen's CONTROLS row (touch, both layouts) reopens it any
   // time. Under the gesture table it carries the INPUT METHOD and
   // HANDEDNESS prefs as tap-to-cycle bands (Overlay::touch_help_*_band),
   // so the layout can be switched mid-game on the screen that explains
@@ -445,8 +454,6 @@ private:
   // touch_zoom_active() refuses (killing tap-fire and the zoom zones),
   // and the pause chrome/exit band are suppressed under its dim.
   bool touch_help_active() const { return touch_help_active_; }
-  bool touch_help_offer() const;   // pause screen shows the CONTROLS band
-  TapBand controls_band() const;   // under the "Paused" title, centred
   void touch_help_open(bool resume_on_close);
   void touch_help_close();
   // The card's option bands: cycle the pref, save it and re-run the touch
@@ -462,7 +469,7 @@ private:
   void roster_toggle_anonymous();
   // True when the pause menu is on screen AND owns navigation input. Touch
   // is excluded: it draws no cursor anywhere and already has both actions
-  // (the pause button resumes, the EXIT TO MENU band leaves).
+  // (its own rows, touch_pause_row).
   bool pause_menu_active() const;
   // A replay offers EXIT TO MENU from two different cards — see the
   // definition in glgame.cpp.
@@ -504,8 +511,9 @@ private:
   // portrait re-anchors it near the true bottom, clear of the touch
   // controls (see the definition for the geometry story).
   TapBand exit_band() const;
-  // Whether that strip is on screen right now (touch only): GAME OVER, the
-  // pause screen, online a fully-out local ship while the peer plays on, or
+  // Whether that strip is on screen right now (touch only): GAME OVER, a
+  // pause with no rows of its own (touch_pause_rows_showing draws the exit
+  // as its last row), online a fully-out local ship while the peer plays on, or
   // the connection-lost card. ONE rule shared by the band's draw site
   // (Overlay) and the badge rows' hoist decision (Overlay::net_badges) —
   // the unhoisted local row would print through the band's label.

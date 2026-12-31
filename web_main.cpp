@@ -99,6 +99,7 @@ static void record_touch_key(unsigned char key) {
 }
 
 static void finger_down(SDL_FingerID id, float x, float y) {
+    touch_finger_down(id);
     // Beta skip corner, BEFORE the pause zones — the corner sits inside the
     // pause hit region, so with pause first the skip tap only ever paused.
     if (s_game->debug_skip_corner_tap(x, y)) return;
@@ -141,11 +142,13 @@ static void finger_down(SDL_FingerID id, float x, float y) {
 
 static void finger_up(SDL_FingerID id, float x, float y) {
     // Forward tap position on finger-up so menu selections fire on release, not press
-    s_game->touch_tap(x, y);
+    // (consumed: a pause-screen row over the centre pause zone took it, so
+    // the zone's own 'p' must not follow — touch_controls.h).
+    bool consumed = touch_finger_tap(s_game, id, x, y);
 
     if(s_pause_active && s_pause_finger == id) {
         s_pause_active = false;
-        s_game->keyboard_up('p', 0, 0);
+        if(!consumed) s_game->keyboard_up('p', 0, 0);
         return;
     }
     for (int i = 0; i < s_finger_count; i++) {

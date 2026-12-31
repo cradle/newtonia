@@ -456,7 +456,7 @@ static int menu_screen_heading_y() {
 // hit-test (the TapBand rule).
 static float menu_band_lift() { return (float)(600 - menu_half_height()); }
 static TapBand menu_exit_band() {
-  return TapBand::return_to_menu.lifted(menu_band_lift());
+  return TapBand::return_to_menu().lifted(menu_band_lift());
 }
 // The same band for the hit-test: off touch a mouse gets the glyph box
 // rather than the finger-sized strip that runs to the screen edge (see
@@ -471,9 +471,11 @@ static TapBand menu_exit_hit() { return menu_exit_band().for_pointer(); }
 // touchscreen reaches the desktop build as pointer clicks (glut.cpp
 // forwards them as taps), so the desktop layout needs the same
 // draw/hit-test pairing the touch layout has. Landscape values: touch
-// 250..-210, desktop 250..-300.
+// 250..-350 (the exit zone starts at -370), desktop 250..-300. Touch text
+// is drawn half its height above the row centre (glyphs descend 2x the size
+// from their anchor), so the ink sits in the middle of its tap zone.
 static float touch_opt_top()    { return (float)(menu_half_height() - 350); }
-static float touch_opt_bottom() { return -(float)(menu_half_height() - 390); }
+static float touch_opt_bottom() { return -(float)(menu_half_height() - 250); }
 static float desk_opt_top()     { return (float)(menu_half_height() - 350); }
 static float desk_opt_bottom()  { return -(float)(menu_half_height() - 300); }
 static int opt_row_center(int i, int n, float top, float bottom) {
@@ -984,12 +986,14 @@ void Menu::draw() {
       snprintf(level_buf, sizeof(level_buf), "LEVEL %u", r.level);
       if (touch) {
         int cy = touch_opt_center(i, n);
-        Typer::draw(-500, cy, r.label.c_str(), 16);
+        // "CURRENT RUN" (11 glyphs) ends at -300, a seven-digit score spans
+        // +-234, the ten-glyph date runs 290..570.
+        Typer::draw(-740, cy + 20, r.label.c_str(), 20);
         if (r.ok) {
-          Typer::draw_centered(60, cy, score_buf, 14);
-          Typer::draw(320, cy, r.date.c_str(), 11);
+          Typer::draw_centered(0, cy + 18, score_buf, 18);
+          Typer::draw(290, cy + 14, r.date.c_str(), 14);
         } else {
-          Typer::draw_centered(145, cy, replay_status_text(r.status), 14);
+          Typer::draw_centered(200, cy + 18, replay_status_text(r.status), 18);
         }
         continue;
       }
@@ -1122,24 +1126,24 @@ void Menu::draw() {
         if (opener) {
           // Sub-menu opener: name + an ellipsis where a value would sit,
           // the row-list idiom for "this opens a screen".
-          Typer::draw(-360, cy, r.name, 13);
-          Typer::draw_centered(320, cy, "...", 18);
+          Typer::draw(-640, cy + 18, r.name, 18);
+          Typer::draw_centered(430, cy + 22, "...", 22);
           continue;
         }
         // Name left, value right. Name font sized so the LONGEST label fits
         // clear of the value column: Typer's advance is 2x the size, so at
-        // size 13 "LEADERBOARD PROMPT" (18 glyphs) spans -360..+108, clear
-        // of the value centred at 320 (field, 2026-08-03: it ran straight
-        // over ON/OFF at size 16 from -315). Recheck this pairing — name
-        // length x 26 vs the value's left edge — whenever a row is added.
-        Typer::draw(-360, cy, r.name, 13);               // name, left-aligned
-        Typer::draw_centered(320, cy, lbl[cur_idx], 18); // value
+        // size 18 "LEADERBOARD UPLOAD" (18 glyphs) spans -640..+8, clear of
+        // the widest value, "TWO HANDS" at 232..628 (field, 2026-08-03: a
+        // name ran straight over ON/OFF). Recheck this pairing — name
+        // length x 36 vs the value's left edge — whenever a row is added.
+        Typer::draw(-640, cy + 18, r.name, 18);               // name, left
+        Typer::draw_centered(430, cy + 22, lbl[cur_idx], 22); // value
         // Which WAY the env forces it, after the stored value: "OFF ENV ON"
         // reads as "you set OFF, the environment is forcing ON". Smaller
         // than the value so it clears the name column — at value size it
         // would run into "RECORD REPLAYS".
         if (rec_override >= 0)
-          Typer::draw(320 + (int)strlen(lbl[cur_idx]) * 18 + 14, cy,
+          Typer::draw(430 + (int)strlen(lbl[cur_idx]) * 22 + 14, cy + 11,
                       rec_override == 1 ? "ENV ON" : "ENV OFF", 11);
         continue;
       }
@@ -1276,12 +1280,13 @@ void Menu::draw() {
     int n = (int)rows.size();
     float top    = touch ? touch_opt_top()    : desk_opt_top();
     float bottom = touch ? touch_opt_bottom() : desk_opt_bottom();
-    const int sz = touch ? 13 : 12;
+    const int sz = touch ? 18 : 12;
+    const int label_x = touch ? -640 : -360;  // 19 glyphs at 18 end at 44
     for (int i = 0; i < n; i++) {
-      int y = opt_row_center(i, n, top, bottom);
+      int y = opt_row_center(i, n, top, bottom) + (touch ? sz : 0);
       // Values share one right column ("ASTEROIDS DESTROYED" at 19 glyphs
       // ends at 2*sz*19 - 360 = 96 desktop, clear of the column at 160).
-      Typer::draw(-360, y, rows[i].label.c_str(), sz);
+      Typer::draw(label_x, y, rows[i].label.c_str(), sz);
       Typer::draw(160, y, rows[i].value.c_str(), sz);
     }
     // The band is this screen's only interactive element, so it always

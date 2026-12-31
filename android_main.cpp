@@ -181,6 +181,7 @@ static void finger_down(SDL_FingerID id, float x, float y) {
     // keys — '\r', 'x', 'n' would leak into the code field (X and N are
     // code-alphabet letters) or arm the pause zone. touch_tap on release
     // still fires, which is all the lobby needs (re-summon keyboard etc).
+    touch_finger_down(id);
     if (SDL_IsTextInputActive()) return;
 
     float px = x * (float)s_w;
@@ -434,11 +435,13 @@ static void apply_audio_focus() {
 
 static void finger_up(SDL_FingerID id, float x, float y) {
     // Forward tap position on finger-up so menu selections fire on release, not press
-    s_game->touch_tap(x, y);
+    // (consumed: a pause-screen row over the centre pause zone took it, so
+    // the zone's own 'p' must not follow — touch_controls.h).
+    bool consumed = touch_finger_tap(s_game, id, x, y);
 
     if(g_touch_controls.pause_active && g_touch_controls.pause_finger == id) {
         g_touch_controls.pause_active = false;
-        s_game->keyboard_up('p', 0, 0);
+        if(!consumed) s_game->keyboard_up('p', 0, 0);
         return;
     }
     // One-handed mode: the gesture layer owns its fingers (joystick

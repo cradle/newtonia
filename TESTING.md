@@ -1503,6 +1503,9 @@ bash test/unit/tutorial.sh # Real GLGame/Tutorial integration with an isolated
                      # coasting past practice targets, fresh BOOST/SECONDARY
                      # actions, save/stat preservation, controller ownership,
                      # touch resume after a pad disconnect during INPUT/HAND,
+                     # the touch pause screen's rows at three window sizes (each
+                     # row's tap, a finger that was down before the pause, the
+                     # online host's four rows clear of the badge rows),
                      # and the asteroid count after the tutorial-to-game swap.
 test/e2e/tutorial.sh # The first-time pilot's start screen + tutorial
                      # (tutorial.h), solo, no relay: a FRESH pref dir must
